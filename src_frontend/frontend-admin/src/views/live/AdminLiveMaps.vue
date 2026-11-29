@@ -30,7 +30,7 @@ type LiveMap = {
 type ConfirmAction = "rotate" | "revoke" | null;
 
 const palette = ["#1a73e8", "#cf222e", "#1a7f37", "#9a6700", "#8250df", "#bf3989"];
-const MAX_LIVE_MAP_MEMBERS = 20;
+const MAX_LIVE_MAP_MEMBERS = 100;
 const accounts = ref<LiveAccount[]>([]);
 const layerCandidates = ref<Array<{ id: string; layer_name: string }>>([]);
 const layerDraft = ref<string[] | null>(null);

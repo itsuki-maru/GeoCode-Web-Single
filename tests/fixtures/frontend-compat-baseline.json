@@ -1,7 +1,7 @@
 {
   "format": 1,
   "repository": "itsuki-maru/GeoCode-Web",
-  "source_ref": "9bfb91e9846b817ce3f061b0c44030d26ee6d7bf",
+  "source_ref": "eb1f2c3bc9222f3411a559d0648d83cb884877b4",
   "normalization": "utf8-crlf-and-product-version-v1",
   "files": {
     "src_frontend/frontend-admin/.eslintrc.cjs": "4723502f59a8dd86b6104aad965b4f510b80053983a3597a655b85017bd54dd6",
@@ -55,8 +55,8 @@
     "src_frontend/frontend-admin/src/views/auth/LoginViewAdmin.vue": "8e6541f4e4a22400599a30f7466a922adafeb4edef3dc67a804f3af204b27554",
     "src_frontend/frontend-admin/src/views/BackgroundMaps.vue": "fe1d48718d9982348db6fb64eeb36ee63c7e2d9a0a7195d3e90cb6d996ca9f18",
     "src_frontend/frontend-admin/src/views/GoogleMapsSettings.vue": "cec2a255f2ee4fb8c66d9bc09953bda1c31a71ee8e3b861903c568a211de88d6",
-    "src_frontend/frontend-admin/src/views/live/__tests__/AdminLiveMaps.spec.ts": "d33fc45b16cac4ca4ca22349962262025b358af963a9c1077c179335108930f3",
-    "src_frontend/frontend-admin/src/views/live/AdminLiveMaps.vue": "2cb0c5d428497ed295e3468ad3e1d010830b9e29968e63a57d5b3898d340d7fa",
+    "src_frontend/frontend-admin/src/views/live/__tests__/AdminLiveMaps.spec.ts": "649a9d017e5e06bde311ff0a30a013859b7c4c2eb8dc922e2ca2440e372e0fe2",
+    "src_frontend/frontend-admin/src/views/live/AdminLiveMaps.vue": "14869ce57a1a08c235522ef523810186493b3cebf4cbb442201366a5f2100219",
     "src_frontend/frontend-admin/src/views/MapDisplaySettings.vue": "621e9c9e6809a5bbdf9c8b517eeee644f4dba9bb4e59ba3c7fb14829a7ad6f90",
     "src_frontend/frontend-admin/src/views/NotFoundAdmin.vue": "02072860c617c04b652ec857af61e7b19cd5d5107c9d7fc4791d6f829e450d42",
     "src_frontend/frontend-admin/src/views/OsrmSettings.vue": "99e4cc56309cde0916aff8c577aa84197e31a2fa33a244ae526c019e5d5f2a58",

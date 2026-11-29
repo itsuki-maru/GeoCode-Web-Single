@@ -156,8 +156,8 @@ describe("現在位置共有マップ管理画面", () => {
     );
   });
 
-  it("共有対象は最大20件まで選択できる", async () => {
-    const locationAccounts = Array.from({ length: 21 }, (_, index) => ({
+  it("共有対象は最大100件まで選択できる", async () => {
+    const locationAccounts = Array.from({ length: 101 }, (_, index) => ({
       ...account,
       user_id: `user-${index + 1}`,
       username: `location-user-${index + 1}`,
@@ -169,13 +169,13 @@ describe("現在位置共有マップ管理画面", () => {
     const checkboxes = wrapper.findAll<HTMLInputElement>(
       'input[type="checkbox"][aria-label$="を共有対象にする"]',
     );
-    expect(checkboxes).toHaveLength(21);
-    expect(checkboxes.filter((checkbox) => checkbox.element.checked)).toHaveLength(20);
-    expect(checkboxes[20]!.element.disabled).toBe(true);
-    expect(wrapper.text()).toContain("20 / 最大20件を選択");
+    expect(checkboxes).toHaveLength(101);
+    expect(checkboxes.filter((checkbox) => checkbox.element.checked)).toHaveLength(100);
+    expect(checkboxes[100]!.element.disabled).toBe(true);
+    expect(wrapper.text()).toContain("100 / 最大100件を選択");
 
     await checkboxes[0]!.setValue(false);
-    expect(checkboxes[20]!.element.disabled).toBe(false);
+    expect(checkboxes[100]!.element.disabled).toBe(false);
   });
 });
 

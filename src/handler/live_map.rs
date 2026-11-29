@@ -35,7 +35,7 @@ use crate::{
 
 const VIEWER_COOKIE_NAME: &str = "live_map_access";
 const VIEWER_TOKEN_PURPOSE: &str = "live_map_access";
-const MAX_LIVE_MAP_MEMBERS: usize = 20;
+const MAX_LIVE_MAP_MEMBERS: usize = 100;
 
 #[derive(FromRow)]
 pub(crate) struct LiveMapAccessRow {
@@ -1138,8 +1138,9 @@ mod tests {
 
     #[test]
     fn validates_live_map_member_count() {
-        assert!(validate_map_payload(&map_payload(20)).is_ok());
+        assert!(validate_map_payload(&map_payload(1)).is_ok());
+        assert!(validate_map_payload(&map_payload(100)).is_ok());
         assert!(validate_map_payload(&map_payload(0)).is_err());
-        assert!(validate_map_payload(&map_payload(21)).is_err());
+        assert!(validate_map_payload(&map_payload(101)).is_err());
     }
 }
