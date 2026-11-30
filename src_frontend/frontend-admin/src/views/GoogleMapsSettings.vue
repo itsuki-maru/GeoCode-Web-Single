@@ -31,6 +31,8 @@ const form = reactive({
 const routesForm = reactive({ enabled: false, requestsPerMinute: 60 });
 const tilesState = reactive<RequestState>({ busy: false, message: "", error: "" });
 const routesState = reactive<RequestState>({ busy: false, message: "", error: "" });
+const encryptionKeyIssue =
+  "Google Maps用の暗号鍵を確認してください。環境変数 GOOGLE_MAPS_ENCRYPTION_KEY は設定JSONの google_maps_encryption_key より優先されます。";
 const routesKeyIssue = computed(() => {
   if (!settings.value) {
     return tilesState.error
@@ -38,7 +40,7 @@ const routesKeyIssue = computed(() => {
       : "Google Maps APIキーの設定を確認しています。";
   }
   if (!settings.value.keyStorageConfigured) {
-    return "経路検索を有効にするには、サーバーにGOOGLE_MAPS_ENCRYPTION_KEYを設定してください。";
+    return encryptionKeyIssue;
   }
   if (!settings.value.hasApiKey) {
     return "経路検索を有効にするには、Map Tiles API欄でGoogle Maps APIキーを保存してください。";
@@ -159,7 +161,7 @@ onMounted(() => {
             />
           </div>
           <p v-if="!settings.keyStorageConfigured" role="alert">
-            APIキーを保存するには、サーバーにGOOGLE_MAPS_ENCRYPTION_KEYを設定してください。
+            {{ encryptionKeyIssue }}
           </p>
           <div class="field">
             <label class="field-label" for="google-language">表示言語</label>

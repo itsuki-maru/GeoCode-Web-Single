@@ -146,6 +146,7 @@ describe("Google Maps settings", () => {
     const routes = wrapper.get(".routes-settings");
     const enabled = routes.get<HTMLInputElement>("#google-routes-enabled");
     expect(routes.get("#google-routes-key-issue").text()).toContain("GOOGLE_MAPS_ENCRYPTION_KEY");
+    expect(routes.get("#google-routes-key-issue").text()).toContain("google_maps_encryption_key");
     expect(enabled.element.disabled).toBe(false);
     await routes.get("#google-routes-limit").setValue("24");
     await routes.get("form").trigger("submit");
