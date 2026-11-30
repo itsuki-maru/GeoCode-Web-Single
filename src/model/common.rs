@@ -51,6 +51,7 @@ macro_rules! deployment_key {
 }
 
 deployment_key!(AiEncryptionKey, "AI");
+deployment_key!(GoogleMapsEncryptionKey, "Google Maps");
 deployment_key!(OsrmEncryptionKey, "OSRM");
 
 // アプリケーション設定情報構造体
@@ -80,6 +81,8 @@ pub struct ApplicationInitSetup {
     pub vector_tile_allowed_origins: String,
     pub tile_proxy_allowed_origins: String,
     pub tile_settings_encryption_key: String,
+    #[serde(default)]
+    pub google_maps_encryption_key: Option<GoogleMapsEncryptionKey>,
     #[serde(default)]
     pub ai_encryption_key: Option<AiEncryptionKey>,
     #[serde(default)]

@@ -124,6 +124,7 @@ PostgreSQL から SQLite を使用することによる差分吸収は **全て�
 - `VECTOR_TILE_ALLOWED_ORIGINS`
 - `TILE_PROXY_ALLOWED_ORIGINS`
 - `TILE_SETTINGS_ENCRYPTION_KEY`
+- `GOOGLE_MAPS_ENCRYPTION_KEY`（起動時に指定すると設定JSONのGoogle Maps用暗号鍵より優先）
 - `OSRM_ALLOWED_ORIGINS`（設定JSONの `osrm_allowed_origins` から反映する、呼び出し側の接続許可オリジン）
 - `OSRM_ENCRYPTION_KEY`（OSRM暗号鍵の任意の実行時優先指定）
 - `REDIS_URL`
@@ -181,6 +182,7 @@ Redisは現在位置共有機能の必須構成ではない。接続がない場
 - `vector_tile_allowed_origins`（既定空、HTTPSオリジンをカンマ区切りで指定）
 - `tile_proxy_allowed_origins`（既定空、HTTP・LANの中継先を許可する場合に指定）
 - `tile_settings_encryption_key`（項目省略・`null`の場合は生成して設定JSONへ保存。不正な文字列は起動時に拒否）
+- `google_maps_encryption_key`（Google Maps専用の32バイトの暗号鍵をBase64で指定。環境変数`GOOGLE_MAPS_ENCRYPTION_KEY`が優先され、両方とも未指定の場合は`tile_settings_encryption_key`を使用）
 - `ai_encryption_key`（項目省略・`null`の場合は既存の環境変数から継承、または安全を確認して生成・保存。不正な明示鍵は起動時に拒否）
 - `osrm_allowed_origins`（既定は空文字列。OSRMへのHTTP・内部ネットワーク接続を許可するオリジンをカンマ区切りで指定）
 - `osrm_encryption_key`（項目省略・`null`の場合は既存の環境変数から継承、または暗号化済みのOSRM APIキーがないことを確認して生成・保存）
@@ -535,7 +537,7 @@ JSON として不正な場合、または必須項目が欠落している場合
 - Google・ベクタ背景への切替は描画準備が完了してから確定する。初期選択や表示中の背景が利用できなくなった場合は、その用途の代替背景に切り替える。印刷は表示元と同じ候補を使う。
 - 閲覧時は発行済みのスナップショットからも、無効・削除済み・共有不可の背景を除外する。保存時の選択が利用できない場合は共有用の代替背景を指定する。閲覧時の調整は共有の保存内容に書き戻さない。
 - 起動時マイグレーション28でGoogleの背景種別と接続設定を追加し、29で背景の利用可否と公開先別の代替設定を追加する。既存の背景を有効・共有可・ライブ利用可として移行する。管理画面とローカル地図登録は`BEGIN IMMEDIATE`で確保した同じ書き込み接続上で採番し、削除済みの背景IDを再利用しない。
-- 「Google Maps設定」でMap Tiles APIのキーと言語・地域・利用上限を保存できる。キーはSQLiteに暗号化して保存する。暗号鍵は通常、設定JSONの`tile_settings_encryption_key`を使用し、起動時に`GOOGLE_MAPS_ENCRYPTION_KEY`を明示した場合はそちらを優先する。中継は閲覧先と登録背景IDを確認し、タイル・出典取得のたびに利用可否を再検証する。
+- 「Google Maps設定」でMap Tiles APIのキーと言語・地域・利用上限を保存できる。キーはSQLiteに暗号化して保存する。暗号鍵は環境変数`GOOGLE_MAPS_ENCRYPTION_KEY`、設定JSONの`google_maps_encryption_key`、同JSONの`tile_settings_encryption_key`の順に使用する。中継は閲覧先と登録背景IDを確認し、タイル・出典取得のたびに利用可否を再検証する。
 - 起動時マイグレーション30で、Google Routes APIの有効化と利用上限を追加する。Map Tiles API用に暗号化して保存済みのキーを共用する。経路検索の既定値は無効、プロセスあたり60回/分。ログイン後の通常地図とPCの全画面地図で、利用可能なGoogle背景を選んだときに経路を検索できる。座標・経路は保存せず、PC印刷プレビューへ一時的に引き継ぐ。詳細は[Google背景地図と経路検索](docs/GOOGLE_MAPS.md)を参照する。
 - 起動時マイグレーション31・32で、OSRMの設定版、車・徒歩別の接続先URLと任意の暗号化APIキーを保存する。ログイン後の通常地図とPCの全画面地図で、有効な非Google背景を選ぶと設定済みの移動手段を利用できる。中継はプロセスあたり60回/分、アカウントあたり10回/分、同時8件。座標・結果を保存せず、印刷には元の背景とOpenStreetMapの出典を引き継ぐ。[OSRMによる経路検索](docs/OSRM.md)
 - 起動時マイグレーション25で`tile_server_settings`を追加し、ラスタ中継先・暗号化したAPIキー・ベクタ配信元の許可を管理する。中継先の接続確認・保存、設定版による更新競合検出、設定版ごとのタイルキャッシュを使用する。
