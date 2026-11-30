@@ -1,4 +1,6 @@
-use crate::model::{AiEncryptionKey, ApplicationInitSetup, OsrmEncryptionKey};
+use crate::model::{
+    AiEncryptionKey, ApplicationInitSetup, GoogleMapsEncryptionKey, OsrmEncryptionKey,
+};
 use crate::routing::osrm_origins;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dirs::home_dir;
@@ -99,6 +101,7 @@ struct ApplicationInitSetupPartial {
     vector_tile_allowed_origins: Option<String>,
     tile_proxy_allowed_origins: Option<String>,
     tile_settings_encryption_key: Option<String>,
+    google_maps_encryption_key: Option<GoogleMapsEncryptionKey>,
     ai_encryption_key: Option<AiEncryptionKey>,
     osrm_encryption_key: Option<OsrmEncryptionKey>,
     osrm_allowed_origins: Option<String>,
@@ -453,6 +456,7 @@ pub fn build_env_settings(
         vector_tile_allowed_origins: String::new(),
         tile_proxy_allowed_origins: String::new(),
         tile_settings_encryption_key: generate_tile_settings_key(),
+        google_maps_encryption_key: None,
         ai_encryption_key,
         osrm_encryption_key,
         osrm_allowed_origins: String::new(),
@@ -539,6 +543,7 @@ fn env_json_requires_migration(value: &serde_json::Value) -> bool {
         "vector_tile_allowed_origins",
         "tile_proxy_allowed_origins",
         "tile_settings_encryption_key",
+        "google_maps_encryption_key",
         "ai_encryption_key",
         "osrm_encryption_key",
         "osrm_allowed_origins",
@@ -718,6 +723,7 @@ fn complete_env(
         vector_tile_allowed_origins,
         tile_proxy_allowed_origins,
         tile_settings_encryption_key,
+        google_maps_encryption_key: partial.google_maps_encryption_key,
         ai_encryption_key: partial.ai_encryption_key,
         osrm_encryption_key: partial.osrm_encryption_key,
         osrm_allowed_origins,
@@ -1113,6 +1119,51 @@ mod tests {
     }
 
     #[test]
+    fn google_maps_encryption_key_is_preserved_during_configuration_migration() {
+        let directory = tempfile::tempdir().unwrap();
+        let setup_dir = directory.path().to_path_buf();
+        let path = setup_dir.join("geocode-web-single.env.json");
+        let mut config = minimum_required_env_json();
+        let key = STANDARD.encode([1_u8; 32]);
+        config["google_maps_encryption_key"] = json!(key);
+        write_env_json(&setup_dir, config);
+
+        let migrated = read_env_json_at(&setup_dir, &path, true, |_| None).unwrap();
+        assert_eq!(
+            migrated.google_maps_encryption_key,
+            Some(GoogleMapsEncryptionKey::new(key).unwrap())
+        );
+        let reloaded = read_env_json_readonly(&path).unwrap();
+        assert_eq!(
+            reloaded.google_maps_encryption_key,
+            migrated.google_maps_encryption_key
+        );
+    }
+
+    #[test]
+    fn invalid_google_maps_encryption_key_is_rejected_without_exposing_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let setup_dir = directory.path().to_path_buf();
+        let path = setup_dir.join("geocode-web-single.env.json");
+        let mut config = minimum_required_env_json();
+        for value in [
+            json!("invalid-google-secret"),
+            json!(STANDARD.encode([1_u8; 31])),
+            json!(123),
+        ] {
+            config["google_maps_encryption_key"] = value;
+            write_env_json(&setup_dir, config.clone());
+            let error = read_env_json_at(&setup_dir, &path, true, |_| None).unwrap_err();
+            assert!(matches!(
+                error,
+                EnvJsonReadError::InvalidJson(message)
+                    if message == GoogleMapsEncryptionKey::INVALID_MESSAGE
+            ));
+            assert_eq!(read_env_value(&path).unwrap(), config);
+        }
+    }
+
+    #[test]
     // 旧設定を補完した暗号鍵は再読込でも保持し、手動指定の配信元も検証する。
     fn tile_settings_configuration_migrates_and_keeps_its_encryption_key() {
         let setup_dir = test_setup_dir("tile-settings-migration");
@@ -1121,6 +1172,7 @@ mod tests {
         original["tile_server_api_key"] = json!("legacy-fixture-key");
         write_env_json(&setup_dir, original.clone());
         let first = read_env_json(&setup_dir).unwrap();
+        assert!(first.google_maps_encryption_key.is_none());
         let backup = fs::read(setup_dir.join("geocode-web-single.env.json.bak")).unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&backup).unwrap(),
@@ -1137,6 +1189,7 @@ mod tests {
             32
         );
         let second = read_env_json(&setup_dir).unwrap();
+        assert!(second.google_maps_encryption_key.is_none());
         assert_eq!(
             first.tile_settings_encryption_key,
             second.tile_settings_encryption_key
@@ -1209,6 +1262,7 @@ mod tests {
         let saved_json: serde_json::Value = serde_json::from_str(&saved_text).unwrap();
         assert_eq!(saved_json["osrm_allowed_origins"], "");
         for key in [
+            "google_maps_encryption_key",
             "camera_sharing_enabled",
             "camera_turn_provider",
             "camera_stun_urls",

@@ -10,7 +10,15 @@ Google Map Tiles APIの道路・衛星・地形背景を表示する。経路検
 2. 初回はGoogle Cloudで課金とMap Tiles APIを有効にし、Google Maps APIキーを作る。キーのAPI制限にMap Tiles API、アプリケーション制限にサーバーの外向きIPを指定する。管理画面の「Google Maps設定」の「Map Tiles API」でキーと言語・地域・利用上限を保存し、「背景地図設定」でGoogleの背景を登録する。
 3. 経路検索を使う場合は、Google Cloudの同じプロジェクトでRoutes APIを有効にし、既存キーのAPI制限にMap Tiles APIとRoutes APIの両方を指定する。管理画面の「Routes API」で「経路検索を有効にする」をオンにして保存する。キーを更新すると両APIに反映する。
 
-APIキーはSQLiteに暗号化して保存する。通常は実行時設定JSONの `tile_settings_encryption_key` を暗号鍵として使用する。起動時に `GOOGLE_MAPS_ENCRYPTION_KEY` があれば優先する。バックアップ時は本体DBと設定JSON、環境変数で指定した場合はその暗号鍵を保管する。
+### APIキーの暗号鍵
+
+Google Maps APIキーはSQLiteに暗号化して保存する。起動時に次の順で暗号鍵を選び、最初に指定されているものを使う。
+
+1. 環境変数 `GOOGLE_MAPS_ENCRYPTION_KEY`
+2. 実行時設定ファイル `geocode-web-single.env.json` の `google_maps_encryption_key`（Google Maps専用。32バイトの鍵をBase64で指定）
+3. 同じ設定ファイルの `tile_settings_encryption_key`（タイル設定と共用）
+
+環境変数が未設定で、JSONの専用鍵を省略するか `null` にした場合は、従来どおり共用鍵を使う。使用する暗号鍵の値を変更した場合は、再起動後に管理画面の「Google Maps設定」でAPIキーを再入力して保存する。バックアップには本体DBと設定JSONを含め、環境変数を使う場合はその鍵も保管する。
 
 ## 利用する
 

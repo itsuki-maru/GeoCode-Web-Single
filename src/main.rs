@@ -118,6 +118,12 @@ unsafe fn apply_env_vars(env: &ApplicationInitSetup, server_addr: &str) {
         // 設定の読込時に検証・永続化を済ませてから、単一スレッドの起動処理で反映する。
         for (name, key) in [
             (
+                "GOOGLE_MAPS_ENCRYPTION_KEY",
+                env.google_maps_encryption_key
+                    .as_ref()
+                    .map(|key| key.as_str()),
+            ),
+            (
                 "AI_ENCRYPTION_KEY",
                 env.ai_encryption_key.as_ref().map(|key| key.as_str()),
             ),
@@ -896,3 +902,6 @@ mod ai_key_settings_tests;
 
 #[cfg(test)]
 mod osrm_key_settings_tests;
+
+#[cfg(test)]
+mod google_maps_key_settings_tests;

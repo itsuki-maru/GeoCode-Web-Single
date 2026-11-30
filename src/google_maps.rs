@@ -107,7 +107,9 @@ impl GoogleMaps {
 
     fn encrypt(&self, key: &str) -> Result<Vec<u8>, AppError> {
         let cipher = self.cipher.as_ref().ok_or_else(|| {
-            AppError::Validation("GOOGLE_MAPS_ENCRYPTION_KEYを設定してください。".into())
+            AppError::Validation(
+                "Google Maps用の暗号鍵を確認してください。環境変数 GOOGLE_MAPS_ENCRYPTION_KEY は設定JSONの google_maps_encryption_key より優先されます。".into(),
+            )
         })?;
         let mut nonce = [0; aead::NONCE_LEN];
         SystemRandom::new()
