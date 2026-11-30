@@ -2,7 +2,10 @@
 import { evaluateMapAnalysis } from "./common/map-analysis";
 import { createAiChat } from "../ai/chat";
 import { createAiLauncher } from "../ai/launcher";
-import { observeAiSuggestionDataChanges } from "../ai/suggestion-events";
+import {
+  notifyAiSuggestionDataChanged,
+  observeAiSuggestionDataChanges,
+} from "../ai/suggestion-events";
 import { aiFetchTransport, type AiExecutionResult } from "../ai/types";
 import { intersectTargetMasks } from "../ai/map-state";
 import { installAnswerColoring, type AnswerColoring } from "./answer-coloring";
@@ -1512,6 +1515,8 @@ export function initializeReadOnlyMapPage(
           markerLayerControl.layerControlOverlayLayers.push(group);
         synchronizedAiLayers.add(layer.id);
       },
+      onCommonFormCreated: () =>
+        notifyAiSuggestionDataChanged(bootstrap.tileVisibilityAccountId || ""),
       apply: applyAiDisplay,
       evaluatePreset: (definition) => getPresetData().evaluate(definition),
       applyPreset: (result, signal) => applyAiDisplay(result, signal, true),

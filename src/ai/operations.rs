@@ -1,6 +1,7 @@
 //! 確認済みの永続操作。確認内容・所有者・設定版を操作IDに固定し、二重作成を防ぐ。
 use super::{
     actions::{AiAction, MapContext},
+    form_draft::{CommonFormDraft, common_form_config},
     settings::AiConfig,
 };
 use crate::{
@@ -9,7 +10,9 @@ use crate::{
         ai::{acquire_request, validate_account},
         answer_map_presets::{self, CreatePreset, PresetKind},
         layers::{create_layer_tx, validate_layer_name},
+        marker_forms::create_common_form_tx,
     },
+    model::MarkerFormSchema,
 };
 use axum::{
     Json,
@@ -32,6 +35,7 @@ const OPERATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum WriteAction {
     CreateLayer { name: String },
+    CreateCommonForm(CommonFormDraft),
     SavePreset { name: String, kind: PresetKind },
 }
 
@@ -70,6 +74,11 @@ struct CommitRequest {
 enum PreparedAction {
     CreateLayer {
         name: String,
+    },
+    CreateCommonForm {
+        name: String,
+        description: String,
+        form_schema: MarkerFormSchema,
     },
     SavePreset {
         name: String,
@@ -163,6 +172,14 @@ fn normalize(input: PrepareRequest) -> Result<(Uuid, Uuid, PreparedPayload, Stri
         WriteAction::CreateLayer { name } => PreparedAction::CreateLayer {
             name: validate_layer_name(&name)?,
         },
+        WriteAction::CreateCommonForm(draft) => {
+            let config = draft.prepare(input.operation_id)?;
+            PreparedAction::CreateCommonForm {
+                name: config.form_title,
+                description: config.form_description,
+                form_schema: config.form_schema,
+            }
+        },
         WriteAction::SavePreset { name, kind } => {
             let name = name.trim();
             if name.is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
@@ -206,7 +223,7 @@ fn normalize(input: PrepareRequest) -> Result<(Uuid, Uuid, PreparedPayload, Stri
 impl PreparedAction {
     fn preset(&self) -> Result<Option<CreatePreset>, AppError> {
         match self {
-            Self::CreateLayer { .. } => Ok(None),
+            Self::CreateLayer { .. } | Self::CreateCommonForm { .. } => Ok(None),
             Self::SavePreset {
                 name,
                 kind,
@@ -226,6 +243,14 @@ impl PreparedAction {
             Self::CreateLayer { name } => json!({
                 "type":"create_layer","name":name,
                 "description":format!("「{name}」のレイヤーを作成します。")
+            }),
+            Self::CreateCommonForm {
+                name,
+                description,
+                form_schema,
+            } => json!({
+                "type":"create_common_form","name":name,
+                "description":description,"fields":form_schema.fields
             }),
             Self::SavePreset {
                 name,
@@ -353,7 +378,7 @@ pub async fn prepare(
         .get("action")
         .and_then(|a| a.get("type"))
         .and_then(Value::as_str)
-        .is_some_and(|kind| !matches!(kind, "create_layer" | "save_preset"))
+        .is_some_and(|kind| !matches!(kind, "create_layer" | "create_common_form" | "save_preset"))
     {
         return Err(AppError::AiOperationNotAllowed);
     }
@@ -526,6 +551,16 @@ pub async fn commit(
             PreparedAction::CreateLayer { name } => {
                 let id = create_layer_tx(&mut tx, &user, name).await?;
                 json!({"type":"create_layer","id":id,"name":name})
+            },
+            PreparedAction::CreateCommonForm {
+                name,
+                description,
+                form_schema,
+            } => {
+                let config =
+                    common_form_config(name.clone(), description.clone(), form_schema.clone());
+                let id = create_common_form_tx(&mut tx, &user, &config).await?;
+                json!({"type":"create_common_form","id":id,"name":name})
             },
             PreparedAction::SavePreset { name, kind, .. } => {
                 let preset = answer_map_presets::create_preset_tx(

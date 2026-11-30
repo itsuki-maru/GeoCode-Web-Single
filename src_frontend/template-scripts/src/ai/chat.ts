@@ -39,6 +39,7 @@ interface ChatOptions {
   onEnabledChange?(enabled: boolean): void;
   onAccountChanged?(): void;
   onLayerCreated?(layer: { id: string; name: string }, signal: AbortSignal): Promise<void>;
+  onCommonFormCreated?(): void;
   onRecallPreset?(preset: SavedMapPreset): void | Promise<void>;
   preparePresetPage?(presets: SavedMapPreset[], signal: AbortSignal): Promise<void>;
 }
@@ -69,6 +70,78 @@ const node = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", tex
   element.textContent = text;
   return element;
 };
+const writeActions = {
+  create_layer: {
+    title: "レイヤーを作成しますか？",
+    button: "確定する",
+    success: "レイヤーを作成しました：",
+  },
+  save_preset: {
+    title: "条件を保存しますか？",
+    button: "確定する",
+    success: "条件を保存しました：",
+  },
+  create_common_form: {
+    title: "共通フォームを保存しますか？",
+    button: "共通フォームを保存",
+    success: "共通フォームを保存しました：",
+  },
+};
+const isWriteAction = (type: unknown): type is keyof typeof writeActions =>
+  typeof type === "string" && Object.prototype.hasOwnProperty.call(writeActions, type);
+
+function commonFormFields(value: unknown): HTMLOListElement {
+  const types = {
+    text: "1行テキスト",
+    textarea: "複数行テキスト",
+    number: "数値",
+    date: "日付",
+    select: "セレクト",
+    radio: "ラジオボタン",
+    checkbox: "チェックボックス",
+    image: "画像",
+  };
+  const invalid = () => Error("共通フォームの確認内容が不正です。");
+  if (!Array.isArray(value) || !value.length || value.length > 30) throw invalid();
+  const list = node("ol", "ai-form-fields");
+  for (const field of value) {
+    if (
+      !field ||
+      typeof field !== "object" ||
+      typeof field.id !== "string" ||
+      !field.id ||
+      typeof field.label !== "string" ||
+      !field.label.trim() ||
+      typeof field.type !== "string" ||
+      !Object.prototype.hasOwnProperty.call(types, field.type) ||
+      typeof field.required !== "boolean" ||
+      !Array.isArray(field.choices) ||
+      field.choices.length > 30 ||
+      !field.choices.every((c: unknown) => typeof c === "string" && c.trim()) ||
+      (field.max_length !== null &&
+        (!Number.isInteger(field.max_length) || field.max_length < 1 || field.max_length > 5000))
+    ) {
+      throw invalid();
+    }
+    const choiceField = field.type === "select" || field.type === "radio";
+    const textField = field.type === "text" || field.type === "textarea";
+    const hasChoices = field.choices.length > 0;
+    if (choiceField !== hasChoices || (!textField && field.max_length !== null)) throw invalid();
+    const details = [types[field.type as keyof typeof types], field.required ? "必須" : "任意"];
+    if (textField)
+      details.push(`最大${field.max_length ?? (field.type === "textarea" ? 2000 : 200)}文字`);
+    const item = node("li");
+    item.append(node("strong", "", field.label), node("p", "", details.join(" · ")));
+    if (choiceField) {
+      const choices = node("ul");
+      choices.setAttribute("aria-label", "選択肢");
+      for (const choice of field.choices) choices.append(node("li", "", choice));
+      item.append(choices);
+    }
+    list.append(item);
+  }
+  return list;
+}
 function describeDefinition(value: unknown): string {
   const definition = validateDefinition(value);
   const conditions = (value: unknown) =>
@@ -155,7 +228,7 @@ export function createAiChat(options: ChatOptions) {
   const note = node(
     "p",
     "ai-note",
-    "検索・色分け・保存条件・分析方法を相談できます。作成・保存は内容を確認して確定します。入力と必要な属性情報を、管理者が設定したAIへ送信します。",
+    "検索・色分け・保存条件・分析方法や共通フォームの作成を相談できます。作成・保存は内容を確認して確定します。入力と必要な属性情報を、管理者が設定したAIへ送信します。",
   );
   const log = node("div", "ai-log");
   log.setAttribute("role", "log");
@@ -766,8 +839,9 @@ export function createAiChat(options: ChatOptions) {
       throw Error("AI設定が変更されました。指示を送り直してください。");
     const protocol = current.protocol_version === 2;
     const command = action as { type?: unknown; kind?: unknown };
-    if (protocol && ["create_layer", "save_preset"].includes(String(command?.type))) {
-      if (!current.write_enabled) throw Error(AI_OPERATION_NOT_ALLOWED);
+    if (isWriteAction(command?.type)) {
+      if (!protocol || !current.write_enabled) throw Error(AI_OPERATION_NOT_ALLOWED);
+      const labels = writeActions[command.type];
       const operationId = createAiOperationId();
       const state = structuredClone(appliedState);
       const data = (await options.transport(
@@ -796,6 +870,7 @@ export function createAiChat(options: ChatOptions) {
         kind?: unknown;
         definition?: unknown;
         description?: unknown;
+        fields?: unknown;
       };
       if (
         summary.type !== command.type ||
@@ -812,19 +887,25 @@ export function createAiChat(options: ChatOptions) {
         )
           throw Error("保存する条件の種類が一致しません。");
       }
+      let fields: HTMLOListElement | undefined;
+      if (summary.type === "create_common_form") {
+        if (typeof summary.description !== "string")
+          throw Error("共通フォームの確認内容が不正です。");
+        fields = commonFormFields(summary.fields);
+      }
       const pending = { attempted: false };
       pendingWrite = pending;
       recordAction(entry, action, "確認待ち・未実行");
+      // 長い項目一覧で履歴の高さが縮んでも、読み進めている利用者には分析の説明を残す。
+      const followFormReply =
+        fields &&
+        !dialog.hasAttribute("data-compact") &&
+        log.scrollHeight - log.clientHeight - log.scrollTop <= 32;
       clearPresetPage();
-      panel.replaceChildren(
-        node(
-          "h3",
-          "",
-          summary.type === "create_layer" ? "レイヤーを作成しますか？" : "条件を保存しますか？",
-        ),
-        node("p", "", summary.name),
-      );
-      if (typeof summary.description === "string") panel.append(node("p", "", summary.description));
+      panel.replaceChildren(node("h3", "", labels.title), node("p", "", summary.name));
+      if (typeof summary.description === "string" && summary.description)
+        panel.append(node("p", "ai-definition", summary.description));
+      if (fields) panel.append(fields);
       if (summary.definition)
         panel.append(node("p", "ai-definition", describeDefinition(summary.definition)));
       const finish = async (response: unknown, controller: AbortSignal, sequenceId: number) => {
@@ -846,10 +927,9 @@ export function createAiChat(options: ChatOptions) {
         pendingWrite = undefined;
         recordAction(entry, action, "作成・保存完了。結果ID：" + value.result.id);
         const result = value.result;
-        const label =
-          result.type === "create_layer" ? "レイヤーを作成しました：" : "条件を保存しました：";
-        panel.replaceChildren(node("p", "", label + result.name));
-        setStatus(label + result.name);
+        panel.replaceChildren(node("p", "", labels.success + result.name));
+        setStatus(labels.success + result.name);
+        if (result.type === "create_common_form") options.onCommonFormCreated?.();
         if (result.type === "create_layer" && options.onLayerCreated) {
           const layer = { id: result.id as string, name: result.name as string };
           const refresh = async (refreshSignal: AbortSignal) => {
@@ -881,7 +961,7 @@ export function createAiChat(options: ChatOptions) {
         });
       panel.append(
         panelButton(
-          "確定する",
+          labels.button,
           () =>
             void withPanelRequest(key, async (controller, sequenceId) => {
               pending.attempted = true;
@@ -921,7 +1001,8 @@ export function createAiChat(options: ChatOptions) {
           update();
         }),
       );
-      setStatus("内容を確認し、「確定する」を押してください。");
+      setStatus(`内容を確認し、「${labels.button}」を押してください。`);
+      if (followFormReply) log.scrollTop = log.scrollHeight;
       return;
     }
     const raw = await options.transport(
@@ -1148,12 +1229,11 @@ export function createAiChat(options: ChatOptions) {
         plannedAction = response.action;
         rememberAction("適用待ち・未実行");
         const type = (response.action as { type?: unknown }).type;
-        const progress =
-          type === "create_layer" || type === "save_preset"
-            ? "確認内容を準備中…"
-            : type === "list_presets"
-              ? "保存条件を取得中…"
-              : "地図に反映中…";
+        const progress = isWriteAction(type)
+          ? "確認内容を準備中…"
+          : type === "list_presets"
+            ? "保存条件を取得中…"
+            : "地図に反映中…";
         setReplyStatus(reply, progress, "waiting");
         await execute(
           response.action,

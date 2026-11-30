@@ -6,7 +6,7 @@ use axum::{
     Router,
     body::{Body, to_bytes},
     http::{HeaderMap, Request, StatusCode},
-    response::IntoResponse,
+    response::{IntoResponse, Response},
 };
 use geocode_web_single::auth::create_token;
 use serde_json::{Value, json};
@@ -149,16 +149,15 @@ async fn request(
     path: &str,
     body: Value,
 ) -> (StatusCode, Value) {
-    let token = create_token(&user.to_owned(), 30, "access_token", 0).unwrap();
-    let request = Request::builder()
-        .method(method)
-        .uri(path)
-        .header("content-type", "application/json")
-        .header("cookie", format!("access_token={token}"))
-        .header("x-ai-account-id", user.to_string())
-        .body(Body::from(serde_json::to_vec(&body).unwrap()))
-        .unwrap();
-    let response = app.clone().oneshot(request).await.unwrap();
+    let response = send(
+        app,
+        user,
+        method,
+        path,
+        "application/json",
+        Body::from(serde_json::to_vec(&body).unwrap()),
+    )
+    .await;
     let status = response.status();
     assert_eq!(
         response
@@ -171,6 +170,25 @@ async fn request(
         .await
         .unwrap();
     (status, serde_json::from_slice(&bytes).unwrap())
+}
+async fn send(
+    app: &Router,
+    user: &str,
+    method: &str,
+    path: &str,
+    content_type: &str,
+    body: Body,
+) -> Response {
+    let token = create_token(&user.to_owned(), 30, "access_token", 0).unwrap();
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", content_type)
+        .header("cookie", format!("access_token={token}"))
+        .header("x-ai-account-id", user)
+        .body(body)
+        .unwrap();
+    app.clone().oneshot(request).await.unwrap()
 }
 async fn insert_marker(pool: &SqlitePool, user: &str, name: &str, secret: &str) -> Uuid {
     let layer = common::master_layer_id(pool, &user).await;
@@ -709,6 +727,165 @@ async fn protocol_two_preserves_applied_definitions_through_confirmed_save_and_r
 }
 
 #[tokio::test]
+async fn proposed_common_form_can_be_confirmed_and_used_for_filtering_and_coloring() {
+    let pool = common::test_pool().await;
+    let mock = mock_server();
+    let route = Uuid::new_v4().simple().to_string();
+    let admin = common::create_test_admin(&pool, "ai-form-admin").await;
+    let user = common::create_test_user(&pool, "ai-form-owner").await;
+    let repair = insert_marker(&pool, &user, "設備A", "").await;
+    let good = insert_marker(&pool, &user, "設備B", "").await;
+    let app = app(&pool);
+    let (status, settings) = request(
+        &app,
+        &admin,
+        "PUT",
+        "/admin/ai-settings",
+        json!({
+            "revision":null,"enabled":true,"writeEnabled":true,
+            "baseUrl":mock.base_url(&route),"model":"mock-model","apiKey":"form-mock-key"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{settings}");
+    let draft = json!({"type":"create_common_form","name":"設備点検","description":"設備の定期点検",
+    "fields":[
+        {"label":"判定","type":"select","required":true,"choices":["良好","要修理"]},
+        {"label":"点検日","type":"date","required":true}
+    ]});
+    mock.set_output(
+        &route,
+        json!({"outcome":"action",
+        "message":"点検日から点検月を絞り込み、判定が要修理の設備を色分けできます。","action":draft}),
+    );
+    let (status, chat) = request(
+        &app,
+        &user,
+        "POST",
+        "/ai/chat",
+        json!({
+            "protocol_version":2,"message":"点検月で絞り込み、要修理の設備を色分けできる共通フォームを作って",
+            "context":{"layer_ids":null}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{chat}");
+    assert_eq!(chat["action"]["type"], "create_common_form");
+    assert_eq!(
+        chat["action"]["fields"][0]["choices"],
+        draft["fields"][0]["choices"]
+    );
+    let mut operation = json!({"operation_id":Uuid::new_v4(),"protocol_version":2,
+        "revision":settings["revision"],"context":{"layer_ids":null}});
+    operation["action"] = chat["action"].clone();
+    let (status, prepared) = request(
+        &app,
+        &user,
+        "POST",
+        "/ai/operations/prepare",
+        operation.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{prepared}");
+    assert_eq!(prepared["status"], "prepared");
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM common_form_model WHERE user_id=$1")
+        .bind(&user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    operation.as_object_mut().unwrap().remove("action");
+    let (status, completed) =
+        request(&app, &user, "POST", "/ai/operations/commit", operation).await;
+    assert_eq!(status, StatusCode::OK, "{completed}");
+    let id = completed["result"]["id"].as_str().unwrap();
+
+    // 所有者が通常画面と同じ経路でひな型を適用し、設備ごとに回答を登録する。
+    let form_request = async |method: &str, path: &str, content_type: &str, body: Body| {
+        let response = send(&app, &user, method, path, content_type, body).await;
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{path}: {}",
+            String::from_utf8_lossy(&bytes)
+        );
+        serde_json::from_slice::<Value>(&bytes).unwrap()
+    };
+    let form = form_request(
+        "GET",
+        &format!("/common-forms/{id}"),
+        "application/json",
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(form["form_title"], draft["name"]);
+    assert_eq!(form["form_description"], draft["description"]);
+    assert_eq!(form["applied_target_count"], 0);
+    let fields = &form["form_schema"]["fields"];
+    assert_eq!(fields[0]["label"], "判定");
+    assert_eq!(fields[1]["label"], "点検日");
+    let judgement = fields[0]["id"].as_str().unwrap();
+    let date = fields[1]["id"].as_str().unwrap();
+    let config = json!({"enabled":false,"form_title":form["form_title"],
+        "form_description":form["form_description"],"form_schema":form["form_schema"],
+        "source_form":{"id":id,"version":form["version"]},"password_mode":"keep"});
+    for (marker, result, inspected_on) in [
+        (repair, "要修理", "2026-10-31"),
+        (good, "良好", "2026-11-01"),
+    ] {
+        let path = format!("/marker/{marker}/form");
+        form_request(
+            "PUT",
+            &path,
+            "application/json",
+            Body::from(config.to_string()),
+        )
+        .await;
+        let input = form_request(
+            "GET",
+            &format!("{path}/input"),
+            "application/json",
+            Body::empty(),
+        )
+        .await;
+        let submission = json!({"config_token":input["config_token"],
+            "values":{(judgement):result,(date):inspected_on}});
+        let multipart = format!(
+            "--boundary\r\nContent-Disposition: form-data; name=\"submission\"\r\n\r\n{submission}\r\n--boundary--\r\n"
+        );
+        form_request(
+            "POST",
+            &format!("{path}/submissions"),
+            "multipart/form-data; boundary=boundary",
+            Body::from(multipart),
+        )
+        .await;
+    }
+
+    let execute = |action: Value| {
+        json!({"protocol_version":2,"revision":settings["revision"],
+        "context":{"layer_ids":null},"action":action})
+    };
+    let filter = json!({"type":"filter","expression":{"op":"attribute","common_form_id":id,
+        "conditions":[{"field_id":date,"field_type":"date","op":"between",
+            "value":"2026-10-01","upper":"2026-10-31"}]}});
+    let (status, filtered) =
+        request(&app, &user, "POST", "/ai/assist/execute", execute(filter)).await;
+    assert_eq!(status, StatusCode::OK, "{filtered}");
+    let key = format!("marker:{repair}");
+    assert_eq!(filtered["targets"], json!([key]));
+    let color = json!({"type":"color","common_form_id":id,
+        "rules":[{"id":"repair","label":"要修理","color":"#bb0000",
+            "conditions":[{"field_id":judgement,"field_type":"select","op":"in","value":["要修理"]}]}]});
+    let (status, colored) =
+        request(&app, &user, "POST", "/ai/assist/execute", execute(color)).await;
+    assert_eq!(status, StatusCode::OK, "{colored}");
+    assert_eq!(colored["coloring"]["targets"], json!({(key):"repair"}));
+}
+
+#[tokio::test]
 async fn denial_and_old_protocol_never_execute_persistent_commands() {
     let pool = common::test_pool().await;
     let mock = mock_server();
@@ -769,6 +946,13 @@ async fn denial_and_old_protocol_never_execute_persistent_commands() {
     for (path, action, protocol) in [
         ("/ai/execute", json!({"type":"delete"}), None),
         ("/ai/assist/execute", json!({"type":"delete"}), Some(2)),
+        ("/ai/execute", json!({"type":"create_common_form"}), None),
+        (
+            "/ai/assist/execute",
+            json!({"type":"create_common_form","name":"設備点検",
+            "description":"","fields":[{"label":"点検日","type":"date","required":true}]}),
+            Some(2),
+        ),
         (
             "/ai/assist/execute",
             json!({"type":"create_layer","name":"迂回"}),

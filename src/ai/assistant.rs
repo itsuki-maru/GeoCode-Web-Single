@@ -1,6 +1,7 @@
 //! Protocol 2 の提案と読み取り操作。永続変更は operations の確認・確定経路だけで行う。
 use super::{
     actions::{self, AiAction, ColorRule, Expression, MapContext},
+    form_draft::{self, CommonFormDraft},
     settings::{self, AiConfig},
 };
 use crate::{
@@ -119,6 +120,7 @@ pub enum Command {
     CreateLayer {
         name: String,
     },
+    CreateCommonForm(CommonFormDraft),
     SavePreset {
         name: String,
         kind: PresetKind,
@@ -181,11 +183,20 @@ pub fn parse_command(value: Value, config: &AiConfig) -> Result<Command, AppErro
                 | "reset"
                 | "focus"
                 | "create_layer"
+                | "create_common_form"
                 | "save_preset"
                 | "list_presets"
                 | "apply_preset"
         )
     }) {
+        return Err(AppError::AiOperationNotAllowed);
+    }
+    if !config.write_enabled
+        && matches!(
+            kind,
+            Some("create_layer" | "create_common_form" | "save_preset")
+        )
+    {
         return Err(AppError::AiOperationNotAllowed);
     }
     let mut command: Command = serde_json::from_value(value)
@@ -195,11 +206,9 @@ pub fn parse_command(value: Value, config: &AiConfig) -> Result<Command, AppErro
     }
     match &command {
         Command::CreateLayer { name } | Command::SavePreset { name, .. } => {
-            if !config.write_enabled {
-                return Err(AppError::AiOperationNotAllowed);
-            }
             validate_name(name)?;
         },
+        Command::CreateCommonForm(draft) => draft.validate()?,
         Command::ListPresets { page, name, .. } => {
             if page.is_some_and(|page| !(1..=1_000_000).contains(&page)) {
                 return Err(settings::invalid("ページの指定が不正です。"));
@@ -298,9 +307,13 @@ list_presetsは実データの一覧取得です。絞り込み一覧はkind:fil
 apply_presetは利用者指定の保存名(name)または一覧で取得したpreset_idで指定。名前からIDを推測せず、複数候補はアプリが選択表示します。適用範囲は現在のcontext.scope。保存条件の内容を再生成しません。
 作成・保存はアプリの確認後に確定します。提案時に保存済み・作成済みと宣言しないでください。"#);
     result.push_str(if write_enabled {
-        "\n管理者はレイヤー作成・条件保存を許可しています。"
+        r#"
+管理者はレイヤー作成・条件保存・共通フォームの新規作成を許可しています。
+「設備点検用の共通フォームを作って」「設備点検用の共通フォーム案（ひな型）を提案して」なら、用途・要件に合わせてフォーム名、説明、入力順の項目を組み立て、outcome:actionでcreate_common_formを返します。「設備点検にはどんな項目が良いか教えて」のように助言だけを求める相談はoutcome:answer,action:null。用途が分からず設計できない場合はclarify。
+分類には選択式（select・radio）、真偽にはcheckbox、しきい値には単位を明示したnumber、期間にはdate、自由記述にはtext・textareaを使い、必須・任意を選んでください。必須のcheckboxはチェックしたときだけ登録できるため、「はい」「いいえ」の両方を必須回答にするなら選択式にします。画像は3項目までで、画像内容による分類には使えません。messageに、どの項目で何を絞り込み・色分けできるか具体的に示してください。
+作成対象は新規の共通フォームです。保存済みフォームの変更、公開、パスワード設定、レイヤー・地物への適用は許可されていません。"#
     } else {
-        "\n管理者はレイヤー作成・条件保存を許可していません。この要求はoutcome:deniedにしてください。"
+        "\n管理者はレイヤー作成・条件保存・共通フォーム作成を許可していません。これらの作成・保存要求はoutcome:deniedにしてください。フォームの項目設計の相談にはoutcome:answer,action:nullで回答できます。"
     });
     result
 }
@@ -318,6 +331,7 @@ pub fn schema(write_enabled: bool) -> Value {
         "type":{"const":"apply_preset"},"preset_id":{"type":"string"},"name":{"type":"string","maxLength":100},
         "kind":{"type":"string","enum":["filter","coloring"]}}}));
     if write_enabled {
+        actions.push(form_draft::action_schema());
         actions.push(json!({"type":"object","additionalProperties":false,"required":["type","name"],"properties":{
             "type":{"const":"create_layer"},"name":{"type":"string","minLength":1,"maxLength":100}}}));
         actions.push(json!({"type":"object","additionalProperties":false,"required":["type","name","kind"],"properties":{
@@ -411,7 +425,7 @@ async fn run(
             };
             presets::validate_saved_preset(pool, user, &saved).await?
         },
-        Command::CreateLayer { .. } | Command::SavePreset { .. } => {
+        Command::CreateLayer { .. } | Command::CreateCommonForm(_) | Command::SavePreset { .. } => {
             return Err(AppError::AiOperationNotAllowed);
         },
         command => command
@@ -446,7 +460,7 @@ pub async fn execute(
     let command = parse_command(request.action, &settings.config)?;
     if matches!(
         command,
-        Command::CreateLayer { .. } | Command::SavePreset { .. }
+        Command::CreateLayer { .. } | Command::CreateCommonForm(_) | Command::SavePreset { .. }
     ) {
         return Err(AppError::AiOperationNotAllowed);
     }
@@ -484,6 +498,8 @@ mod tests {
         for value in [
             json!({"type":"delete"}),
             json!({"type":"create_layer","name":"学校"}),
+            json!({"type":"create_common_form","name":"点検","description":"",
+                "fields":[{"type":"date","label":"点検日","required":true}]}),
             json!({"type":"save_preset","name":"学校","kind":"filter"}),
         ] {
             assert!(matches!(
@@ -492,6 +508,43 @@ mod tests {
             ));
         }
         assert!(parse_command(json!({"type":"list_presets","kind":"filter"}), &config).is_ok());
+    }
+    // 書き込み許可のある新プロトコルだけに操作を提示する。項目設計の相談は許可に依存しない。
+    #[test]
+    fn common_form_creation_is_available_only_on_the_writable_protocol_two_schema() {
+        let offers_creation = |schema: Value| {
+            schema["$defs"]["action"]["oneOf"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|action| action["properties"]["type"]["const"] == "create_common_form")
+        };
+        assert!(offers_creation(schema(true)));
+        assert!(!offers_creation(schema(false)));
+        assert!(!offers_creation(actions::tool_schema()));
+        let output = json!({"outcome":"action","message":"作成案です。","action":{
+            "type":"create_common_form","name":"点検","description":"",
+            "fields":[{"label":"点検日","type":"date","required":true}]}});
+        let writable = AiConfig {
+            write_enabled: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            reply(&output, 1, &writable),
+            Err(AppError::AiOperationNotAllowed)
+        ));
+        assert!(matches!(
+            reply(&output, 2, &AiConfig::default()),
+            Err(AppError::AiOperationNotAllowed)
+        ));
+        assert!(
+            reply(
+                &json!({"outcome":"answer","message":"判定には選択式が使えます。","action":null}),
+                2,
+                &AiConfig::default()
+            )
+            .is_ok()
+        );
     }
     #[test]
     fn denial_is_fixed_and_cannot_smuggle_an_allowed_action() {

@@ -6,7 +6,10 @@ import { useMapObjectStore } from "@/stores/mapobjects";
 import { useShapeStore } from "@/stores/shapes";
 import { createAiChat } from "../../../template-scripts/src/ai/chat";
 import { createAiLauncher } from "../../../template-scripts/src/ai/launcher";
-import { observeAiSuggestionDataChanges } from "../../../template-scripts/src/ai/suggestion-events";
+import {
+  notifyAiSuggestionDataChanged,
+  observeAiSuggestionDataChanges,
+} from "../../../template-scripts/src/ai/suggestion-events";
 import { assetsUrl } from "@/setting";
 import type { ManualConditionReplacement } from "../../../template-scripts/src/ai/map-state";
 import { aiFailureMessage } from "../../../template-scripts/src/ai/types";
@@ -262,6 +265,7 @@ export function useAiAssistant(
       },
       onRecallPreset,
       preparePresetPage: bridge.preparePresetPage,
+      onCommonFormCreated: () => notifyAiSuggestionDataChanged(auth.accountId),
       onLayerCreated: async (_layer, signal) => {
         const key = identity();
         const accountId = auth.accountId;

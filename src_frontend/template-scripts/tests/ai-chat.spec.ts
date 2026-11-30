@@ -566,6 +566,133 @@ it("preserves applied definitions separately, saves the actual state after confi
   expect(undo).toHaveBeenCalledOnce();
 });
 
+const proposedForm = {
+  type: "create_common_form",
+  name: "道路点検",
+  description: "状態を記録します。",
+  fields: [
+    { label: "点検結果", type: "select", required: true, choices: ["良好", "<b>要修理</b>"] },
+    { label: "補足", type: "textarea", required: false, max_length: 350 },
+  ],
+};
+const preparedFields = proposedForm.fields.map((field, index) => ({
+  ...field,
+  id: "field_" + index,
+  choices: field.choices ?? [],
+  max_length: field.max_length ?? null,
+}));
+
+it("正規化した共通フォーム案を項目順に表示し、取消後の再提案を確定して結果を照会する", async () => {
+  const preparations: string[] = [];
+  const onCommonFormCreated = vi.fn();
+  const apply = vi.fn();
+  const transport = vi.fn(async (path: string, body?: any) => {
+    if (path === "/ai/capabilities") return modernCapabilities;
+    if (path === "/ai/chat")
+      return {
+        outcome: "action",
+        revision: "r1",
+        action: proposedForm,
+        message: "点検結果で色分けできます。",
+      };
+    if (path === "/ai/operations/prepare") {
+      preparations.push(body.operation_id);
+      return {
+        operation_id: body.operation_id,
+        status: "prepared",
+        summary: { ...proposedForm, fields: preparedFields },
+      };
+    }
+    if (path === "/ai/operations/commit") throw Error("確定後に通信が切れました。");
+    if (path === "/ai/operations/" + preparations.at(-1))
+      return {
+        operation_id: preparations.at(-1),
+        status: "completed",
+        result: { type: proposedForm.type, name: proposedForm.name, id: "form-id" },
+      };
+    throw Error("unexpected path");
+  });
+  chat = createAiChat({
+    transport,
+    getContext: () => ({ layer_ids: null }),
+    getContextKey: () => "owner",
+    apply,
+    onCommonFormCreated,
+  });
+  const button = (text: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>(".ai-panel button")].find(
+      (el) => el.textContent === text,
+    )!;
+  chat.open();
+  await flush();
+  submit("道路の点検用フォームを提案して");
+  await flush();
+  const panel = document.querySelector(".ai-panel")!;
+  expect(panel.textContent).toContain("道路点検");
+  expect(panel.textContent).toContain("状態を記録します。");
+  expect(document.querySelector(".ai-log")!.textContent).toContain("点検結果で色分けできます。");
+  expect([...panel.querySelectorAll(".ai-form-fields > li")].map((li) => li.textContent)).toEqual([
+    "点検結果セレクト · 必須良好<b>要修理</b>",
+    "補足複数行テキスト · 任意 · 最大350文字",
+  ]);
+  expect(panel.querySelector("b")).toBeNull();
+  button("取り消す").click();
+  expect(onCommonFormCreated).not.toHaveBeenCalled();
+  expect(transport.mock.calls.some(([path]) => path === "/ai/operations/commit")).toBe(false);
+  submit("もう一度提案して");
+  await flush();
+  expect(new Set(preparations).size).toBe(2);
+  button("共通フォームを保存").click();
+  await flush();
+  expect(
+    transport.mock.calls
+      .filter(([path]) => path === "/ai/operations/commit")
+      .map(([, body]) => body.operation_id),
+  ).toEqual([preparations[1]]);
+  expect(panel.textContent).toContain("共通フォームを保存しました：道路点検");
+  expect(onCommonFormCreated).toHaveBeenCalledOnce();
+  expect(apply).not.toHaveBeenCalled();
+});
+
+it.each(["権限無効", "確認内容不正"] as const)(
+  "共通フォームの%sでは保存を許可しない",
+  async (reason) => {
+    const transport = vi.fn(async (path: string, body?: any) => {
+      if (path === "/ai/capabilities")
+        return { ...modernCapabilities, write_enabled: reason !== "権限無効" };
+      if (path === "/ai/chat")
+        return { message: "提案します", outcome: "action", revision: "r1", action: proposedForm };
+      if (path === "/ai/operations/prepare")
+        return {
+          operation_id: body.operation_id,
+          status: "prepared",
+          summary: { ...proposedForm, fields: [{ ...preparedFields[0], required: "true" }] },
+        };
+      throw Error("unexpected path");
+    });
+    chat = createAiChat({
+      transport,
+      getContext: () => ({ layer_ids: null }),
+      getContextKey: () => "owner",
+      apply: vi.fn(),
+    });
+    chat.open();
+    await flush();
+    submit("フォームを作成して");
+    await flush();
+    expect(document.querySelector(".ai-panel button")).toBeNull();
+    expect(transport.mock.calls.some(([path]) => path === "/ai/operations/commit")).toBe(false);
+    expect(transport.mock.calls.some(([path]) => path === "/ai/operations/prepare")).toBe(
+      reason === "確認内容不正",
+    );
+    expect(document.querySelector(".ai-log")!.textContent).toContain(
+      reason === "権限無効"
+        ? "要求された操作は許可されていません。"
+        : "共通フォームの確認内容が不正です。",
+    );
+  },
+);
+
 it("recovers a committed write by operation ID and retries only the layer list after synchronization fails", async () => {
   let operationId = "";
   const name = "<img src=x onerror=alert(1)>";

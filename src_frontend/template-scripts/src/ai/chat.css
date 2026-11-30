@@ -238,6 +238,24 @@
   font-size: 13px;
   white-space: pre-wrap;
 }
+.geocode-ai-chat .ai-form-fields {
+  margin: 8px 0;
+  padding-inline-start: 1.7em;
+  list-style: decimal;
+}
+.geocode-ai-chat .ai-form-fields > li {
+  padding: 6px 0;
+  border-bottom: 1px solid #ccc;
+}
+.geocode-ai-chat .ai-form-fields p,
+.geocode-ai-chat .ai-form-fields ul {
+  margin: 2px 0;
+  font-size: 14px;
+}
+.geocode-ai-chat .ai-form-fields ul {
+  padding-inline-start: 1.3em;
+  list-style: disc;
+}
 .geocode-ai-chat .ai-form {
   flex: none;
   padding: 12px 16px 16px;

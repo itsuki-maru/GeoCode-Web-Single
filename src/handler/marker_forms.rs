@@ -28,7 +28,7 @@ use bcrypt::{DEFAULT_COST, hash, verify};
 use chrono::{NaiveDate, Utc};
 use image::{GenericImageView, ImageReader, codecs::jpeg::JpegEncoder};
 use serde_json::{Value as JsonValue, json};
-use sqlx::{FromRow, SqlitePool, types::Json as SqlJson};
+use sqlx::{FromRow, Sqlite, SqlitePool, Transaction, types::Json as SqlJson};
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::path::PathBuf;
@@ -2336,12 +2336,24 @@ pub async fn create_common_form_handler(
     Extension(pool): Extension<SqlitePool>,
     Json(payload): Json<CommonFormUpdate>,
 ) -> Result<Json<CommonForm>, AppError> {
-    validate_config(&payload.config)?;
-    if payload.config.form_schema.fields.is_empty() {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let id = create_common_form_tx(&mut tx, &user_id, &payload.config).await?;
+    tx.commit().await?;
+    get_common_form_handler(Extension(user_id), Extension(pool), Path(id)).await
+}
+
+/// 書き込み権を確保済みのトランザクションで共通フォームと初版を作成する。
+pub(crate) async fn create_common_form_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    user_id: &str,
+    config: &MarkerFormConfigUpdate,
+) -> Result<String, AppError> {
+    validate_config(config)?;
+    if config.form_schema.fields.is_empty() {
         return Err(AppError::Validation("入力項目を追加してください。".into()));
     }
     let id = Uuid::new_v4().to_string();
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let password_hash = resolve_password_hash(config, None).await?;
     sqlx::query(
         r#"
         INSERT INTO common_form_model (
@@ -2350,6 +2362,7 @@ pub async fn create_common_form_handler(
             form_title,
             form_description,
             form_schema,
+            password_hash,
             create_at,
             update_at
         ) VALUES (
@@ -2359,17 +2372,19 @@ pub async fn create_common_form_handler(
             $4,
             $5,
             $6,
-            $6
+            $7,
+            $7
         )
         "#,
     )
     .bind(&id)
-    .bind(&user_id)
-    .bind(&payload.config.form_title.trim())
-    .bind(&payload.config.form_description.trim())
-    .bind(&SqlJson(&payload.config.form_schema))
-    .bind(&Utc::now().naive_utc())
-    .execute(&mut *tx)
+    .bind(user_id)
+    .bind(config.form_title.trim())
+    .bind(config.form_description.trim())
+    .bind(SqlJson(&config.form_schema))
+    .bind(password_hash)
+    .bind(Utc::now().naive_utc())
+    .execute(&mut **tx)
     .await?;
     sqlx::query(
         r#"
@@ -2385,24 +2400,10 @@ pub async fn create_common_form_handler(
         "#,
     )
     .bind(&id)
-    .bind(&SqlJson(&payload.config.form_schema))
-    .execute(&mut *tx)
+    .bind(SqlJson(&config.form_schema))
+    .execute(&mut **tx)
     .await?;
-    let password_hash = resolve_password_hash(&payload.config, None).await?;
-    sqlx::query(
-        r#"
-        UPDATE common_form_model
-        SET
-            password_hash = $1
-        WHERE id = $2
-        "#,
-    )
-    .bind(password_hash)
-    .bind(&id)
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    get_common_form_handler(Extension(user_id), Extension(pool), Path(id)).await
+    Ok(id)
 }
 
 pub async fn update_common_form_handler(
