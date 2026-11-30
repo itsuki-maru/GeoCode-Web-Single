@@ -294,7 +294,7 @@ onBeforeUnmount(() => {
           <p class="hint">無効にすると、AIへの新しい送信と追加操作を停止します。</p>
           <label class="check-row" for="ai-write-enabled">
             <input id="ai-write-enabled" v-model="draft.writeEnabled" type="checkbox" />
-            AIによるレイヤー作成・条件保存を許可する
+            AIによるレイヤー作成・共通フォーム作成・条件保存を許可する
           </label>
           <p class="hint">
             初期状態は不許可です。許可した場合も、チャットで名前と内容を確認してから確定します。

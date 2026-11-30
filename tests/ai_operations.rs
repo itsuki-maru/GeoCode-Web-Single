@@ -110,6 +110,19 @@ fn commit(id: Uuid, revision: Uuid) -> Value {
     json!({"operation_id":id,"protocol_version":2,"revision":revision,"context":{"layer_ids":null}})
 }
 
+fn prepare_common_form(id: Uuid, revision: Uuid) -> Value {
+    json!({
+        "operation_id":id, "protocol_version":2, "revision":revision, "context":{"layer_ids":null},
+        "action":{
+            "type":"create_common_form","name":" 道路点検 ","description":" 路線ごとの危険箇所を記録 ",
+            "fields":[
+                {"label":" 危険度 ","type":"select","required":true,"choices":[" 低 ","中","高"]},
+                {"label":"補足","type":"textarea","required":false,"max_length":500}
+            ]
+        }
+    })
+}
+
 async fn layer_count(pool: &SqlitePool, user: &str, name: &str) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM layer_model WHERE user_id=$1 AND layer_name=$2")
         .bind(&user)
@@ -214,6 +227,188 @@ async fn confirmed_layer_creation_is_exactly_once_and_remains_queryable_when_dis
     assert_eq!(status, StatusCode::OK);
     assert_eq!(result, first.1);
     common::close_file_test_pool(pool, path).await;
+}
+
+#[tokio::test]
+async fn confirmed_common_form_and_first_revision_match_preview_exactly_once() {
+    // 別接続から同時に確定しても、確認時の項目IDを持つ初版は1件だけ作られる。
+    let (pool, path) = common::file_test_pool().await;
+    let _serial = TEST_LOCK.lock().await;
+    let (app, user, revision) = setup(&pool, "operation-common-form").await;
+    let id = Uuid::new_v4();
+    let body = prepare_common_form(id, revision);
+    let post =
+        |path: &'static str, body| request(&app, Some(&user), Some(&user), "POST", path, body);
+    let mut injected = body.clone();
+    injected["action"]["fields"][0]["id"] = json!("caller_supplied_id");
+    assert_eq!(
+        post("/ai/operations/prepare", injected).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let mut invalid = body.clone();
+    invalid["action"]["fields"][0]["choices"] = json!([]);
+    assert_eq!(
+        post("/ai/operations/prepare", invalid).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, preview) = post("/ai/operations/prepare", body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{preview}");
+    let summary = &preview["summary"];
+    assert_eq!(summary["type"], "create_common_form");
+    assert_eq!(summary["name"], "道路点検");
+    assert_eq!(summary["description"], "路線ごとの危険箇所を記録");
+    let fields = &summary["fields"];
+    assert_eq!(fields.as_array().unwrap().len(), 2);
+    assert_eq!(fields[0]["label"], "危険度");
+    assert_eq!(fields[0]["choices"], json!(["低", "中", "高"]));
+    assert_eq!(fields[0]["required"], true);
+    assert_eq!(fields[1]["max_length"], 500);
+    assert!(fields[0]["id"].is_string());
+    assert_ne!(fields[0]["id"], fields[1]["id"]);
+    let prepared_fields: Value = sqlx::query_scalar(
+        "SELECT json_extract(payload, '$.action.form_schema.fields') FROM ai_operation_model WHERE id=$1",
+    )
+    .bind(id.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(&prepared_fields, fields);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM common_form_model WHERE user_id=$1")
+        .bind(&user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    let mut equivalent = body.clone();
+    equivalent["action"]["fields"][0]["label"] = json!("危険度");
+    equivalent["action"]["fields"][0]["choices"][0] = json!("低");
+    assert_eq!(post("/ai/operations/prepare", equivalent).await.1, preview);
+    let mut changed = body;
+    changed["action"]["fields"][0]["required"] = json!(false);
+    assert_eq!(
+        post("/ai/operations/prepare", changed).await.0,
+        StatusCode::CONFLICT
+    );
+
+    let (first, retry) = tokio::join!(
+        post("/ai/operations/commit", commit(id, revision)),
+        post("/ai/operations/commit", commit(id, revision))
+    );
+    assert_eq!(first.0, StatusCode::OK, "{}", first.1);
+    assert_eq!(first, retry);
+    let form_id: Uuid = serde_json::from_value(first.1["result"]["id"].clone()).unwrap();
+    assert_eq!(first.1["result"]["name"], summary["name"]);
+    let stored: Vec<(String, String, String, Value, bool, i32, Value)> = sqlx::query_as(
+        r#"
+        SELECT
+            f.id,
+            f.form_title,
+            f.form_description,
+            f.form_schema,
+            f.password_hash IS NOT NULL,
+            r.version,
+            r.form_schema
+        FROM common_form_model f
+        JOIN common_form_revision_model r ON r.form_id = f.id
+        WHERE f.user_id = $1
+        "#,
+    )
+    .bind(&user)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let schema = json!({"fields": fields});
+    assert_eq!(
+        stored,
+        vec![(
+            form_id.to_string(),
+            "道路点検".into(),
+            "路線ごとの危険箇所を記録".into(),
+            schema.clone(),
+            false,
+            1,
+            schema
+        )]
+    );
+    let form = geocode_web_single::handler::marker_forms::get_common_form_handler(
+        axum::Extension(user.clone()),
+        axum::Extension(pool.clone()),
+        axum::extract::Path(form_id.to_string()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(form.managed_layer_count, 0);
+    assert_eq!(form.applied_target_count, 0);
+    let (_, recovered) = request(
+        &app,
+        Some(&user),
+        Some(&user),
+        "GET",
+        &format!("/ai/operations/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(recovered, first.1);
+    common::close_file_test_pool(pool, path).await;
+}
+
+#[tokio::test]
+async fn common_form_creation_rolls_back_if_recording_the_result_fails() {
+    let pool = common::test_pool().await;
+    let _serial = TEST_LOCK.lock().await;
+    let (app, user, revision) = setup(&pool, "operation-form-rollback").await;
+    let id = Uuid::new_v4();
+    let post =
+        |path: &'static str, body| request(&app, Some(&user), Some(&user), "POST", path, body);
+    let (status, preview) = post("/ai/operations/prepare", prepare_common_form(id, revision)).await;
+    assert_eq!(status, StatusCode::OK);
+    // 操作結果の書き込みだけを失敗させ、フォーム本体と初版が同時に戻るかを確認する。
+    sqlx::query(
+        r#"
+        CREATE TRIGGER test_reject_result
+        BEFORE UPDATE OF result ON ai_operation_model
+        WHEN NEW.result IS NOT NULL
+        BEGIN
+            SELECT RAISE(ABORT, 'test_reject_result');
+        END
+        "#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        post("/ai/operations/commit", commit(id, revision)).await.0,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let count: (i64, i64) = sqlx::query_as(
+        r#"
+        SELECT
+            (SELECT count(*) FROM common_form_model),
+            (SELECT count(*) FROM common_form_revision_model)
+        "#,
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, (0, 0));
+    let (_, pending) = request(
+        &app,
+        Some(&user),
+        Some(&user),
+        "GET",
+        &format!("/ai/operations/{id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(pending, preview);
+    sqlx::query("DROP TRIGGER test_reject_result")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, completed) = post("/ai/operations/commit", commit(id, revision)).await;
+    assert_eq!(status, StatusCode::OK, "{completed}");
+    assert_eq!(completed["status"], "completed");
 }
 
 #[tokio::test]
@@ -366,6 +561,17 @@ async fn operations_require_login_matching_actor_protocol_and_explicit_write_per
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(error["error"], "要求された操作は許可されていません。");
     assert_eq!(layer_count(&pool, &user, "保護対象").await, 0);
+    let (status, error) = request(
+        &app,
+        Some(&user),
+        Some(&user),
+        "POST",
+        "/ai/operations/prepare",
+        prepare_common_form(Uuid::new_v4(), revision),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(error["code"], "ai_operation_not_allowed");
 }
 
 #[tokio::test]

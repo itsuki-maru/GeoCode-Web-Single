@@ -67,6 +67,7 @@ afterEach(() => {
 describe("AI設定", () => {
   it("作成・保存は初期状態で不許可とし、管理者の明示設定を保存する", async () => {
     const view = await open();
+    expect(view.get('label[for="ai-write-enabled"]').text()).toContain("共通フォーム作成");
     expect(view.get<HTMLInputElement>("#ai-write-enabled").element.checked).toBe(false);
     await view.get("#ai-write-enabled").setValue(true);
     api.put.mockResolvedValueOnce({ data: { ...configured, writeEnabled: true } });
