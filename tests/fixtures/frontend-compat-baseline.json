@@ -1,7 +1,7 @@
 {
   "format": 1,
   "repository": "itsuki-maru/GeoCode-Web",
-  "source_ref": "01d2fac689e56d99865be8daa9153068f6bd77e3",
+  "source_ref": "a3c12b82540f8a1b086fb3f01bb906722282a37e",
   "normalization": "utf8-crlf-and-product-version-v1",
   "files": {
     "src_frontend/frontend-admin/.eslintrc.cjs": "4723502f59a8dd86b6104aad965b4f510b80053983a3597a655b85017bd54dd6",
@@ -344,7 +344,7 @@
     "src_frontend/frontend/scripts/measure-answer-list.mjs": "9c4063676575fbd3a6d1bb11b3768d5c608ec265b52baf77c85d2a19e84be0a1",
     "src_frontend/frontend/scripts/measure-answer-map.mjs": "769e4f225d0fc931790d2d9611a62f47af12b6989a67624b014ea89508386ccd",
     "src_frontend/frontend/scripts/measure-initial-shape-visibility.mjs": "7cd15f706339f3f944e3a448a77d190db3bbc5a52f505786fb056b2ce336731f",
-    "src_frontend/frontend/scripts/measure-map-record-persistence.mjs": "989d16b6a06300e3544f2986c5efbc690c555548f7276b6bc5ba3f1e28279c74",
+    "src_frontend/frontend/scripts/measure-map-record-persistence.mjs": "86998fd56a0cb15cdb2b5495ae3e9cb0a3e1042d62076c335b1c34dbaf8d5a93",
     "src_frontend/frontend/scripts/measure-map-table.mjs": "e75c2e65cd7b022e1aa301ae332624daa7f89f1d72e986b7bfbc84e5da9a33d9",
     "src_frontend/frontend/scripts/measure-popup-content.mjs": "6f050c15d8b5c998866f1430bcda8e6034da2c215c51e41e0b2c8e2d932cd0ff",
     "src_frontend/frontend/scripts/measure-shape-render-tuning.mjs": "3e293a9b9a556a8c7cf13b13073d398fae8b0845b1450005893014a3deee738d",
@@ -436,7 +436,7 @@
     "src_frontend/frontend/src/components/map/__tests__/PrintMapModal.spec.ts": "7d9f369d812f23e6e298ac9b14d82e0e864f22b9d7d3bce7bd7b88a36a5776d0",
     "src_frontend/frontend/src/components/map/FullScreenMapModal.vue": "b7050a35e07575878974666c0d2740cb90f31420ef0b70c35ec46c1817986f80",
     "src_frontend/frontend/src/components/map/MapIframe.vue": "befd80d37f4b806e84b2ed2e6d045fb75851c7e44b729a3a80b0e871dca886a7",
-    "src_frontend/frontend/src/components/map/MapToolbar.vue": "3cb23f92385fddc571d0e9c9a0106012e71706eaf8f119582f55a57dd94b77c4",
+    "src_frontend/frontend/src/components/map/MapToolbar.vue": "7d019baa3ba33cbea9e2e926440ece3c6413a43d55a2e8bfcc8d2f09b4d6264d",
     "src_frontend/frontend/src/components/map/PrintMapModal.vue": "0fd77dd1e9ee7d84af995dc58a04a950472018e02030c91245d7f57e1b957462",
     "src_frontend/frontend/src/components/memo.txt": "dc3cb7119d482e76a6f6395f7595491ede06701f8fb337f0f2897d326d8d193e",
     "src_frontend/frontend/src/components/qrcode/QRCodeGeneratorModal.vue": "cf47178442bb62bce9718920d65169ab39e02ad83afadb8e2e2fe466550fa925",
