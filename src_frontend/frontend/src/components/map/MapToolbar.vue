@@ -265,10 +265,7 @@ defineExpose({ mapObjectQueryFormData, onMapObjectSearch });
 
 .header-btn-zone {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
-  gap: 4px 8px;
   margin-bottom: -7px;
 }
 
@@ -335,25 +332,23 @@ defineExpose({ mapObjectQueryFormData, onMapObjectSearch });
 .left-btn-header-zone {
   display: flex;
   align-items: center;
-  flex: 0 1 auto;
-  flex-wrap: wrap;
-  row-gap: 4px;
-  max-width: 100%;
+  flex: 1 1 auto;
   min-width: 0;
   justify-content: flex-start;
+  overflow-x: auto;
+  overflow-y: hidden;
   white-space: nowrap;
 }
 
 .right-btn-header-zone {
   display: flex;
-  flex: 0 1 auto;
-  flex-wrap: wrap;
-  row-gap: 4px;
+  flex: 0 0 auto;
   align-items: center;
-  justify-content: flex-end;
   width: max-content;
-  max-width: 100%;
-  margin-left: auto;
+  /* 狭い画面でも左のボタン1個（幅53px・左右余白15px）を操作できるようにする。 */
+  max-width: calc(100% - 68px);
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .right-btn-header-zone .select-elm {
@@ -402,16 +397,13 @@ defineExpose({ mapObjectQueryFormData, onMapObjectSearch });
     align-items: flex-start;
     margin-bottom: 0;
   }
+
+  .left-btn-header-zone {
+    padding-bottom: 7px;
+  }
 }
 
 @media (max-width: 1400px) {
-  .btn-head-image {
-    width: 44px;
-    margin-inline: 3px;
-  }
-  .btn-head-image-search {
-    margin-inline: 3px;
-  }
   .search-box {
     width: clamp(100px, 10vw, 150px);
     flex-basis: clamp(100px, 10vw, 150px);

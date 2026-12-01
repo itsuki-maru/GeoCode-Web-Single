@@ -148,6 +148,9 @@ describe("編集画面からのフォーム登録", () => {
     await flushPromises();
     expect(w.findComponent(InputModal).exists()).toBe(false);
     expect((w.get("textarea").element as HTMLTextAreaElement).value).toBe("未保存の内容");
+    expect(w.emitted("message")).toContainEqual([
+      "マーカー情報を更新できませんでした。対象はすでに削除された可能性があります。地図を再読み込みしてください。",
+    ]);
     expect(w.emitted("close")).toBeUndefined();
     w.unmount();
   });
@@ -489,7 +492,9 @@ describe("通常編集の保存・削除・Markdown挿入", () => {
     const update = vi.spyOn(shapes, "updateShape").mockResolvedValueOnce(null);
     await button(w, "変更を保存").trigger("click");
     await flushPromises();
-    expect(w.emitted("message")!.flat().join()).toContain("図形情報を更新できません");
+    expect(w.emitted("message")).toContainEqual([
+      "図形情報を更新できませんでした。対象はすでに削除された可能性があります。地図を再読み込みしてください。",
+    ]);
     expect(w.emitted("close")).toBeUndefined();
     const polygon = {
       ...JSON.parse(JSON.stringify(shape)),

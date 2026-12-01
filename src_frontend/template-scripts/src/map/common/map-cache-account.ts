@@ -14,6 +14,7 @@ export function createMapCacheAccount<M extends StoredMapRecord, S extends Store
   let account = "";
   let generation = 0;
   let session: MapCacheSession | null = null;
+  let ownerStored = false;
 
   function rememberedOwner() {
     try {
@@ -28,11 +29,17 @@ export function createMapCacheAccount<M extends StoredMapRecord, S extends Store
     account = id;
     session = null;
     ++generation;
+    ownerStored = false;
     try {
       localStorage.setItem(identityKey, id);
+      ownerStored = true;
     } catch {
       // 認証と IndexedDB 内の所有者照合はストレージ通知の可否に依存しない。
     }
+  }
+
+  function isCurrentMapAccount(id: string) {
+    return account === id && (!ownerStored || rememberedOwner() === id);
   }
 
   async function verifiedMapSession(id: string) {
@@ -62,16 +69,22 @@ export function createMapCacheAccount<M extends StoredMapRecord, S extends Store
   }
 
   function watchMapAccount(onChange: () => void) {
-    window.addEventListener("storage", (event) => {
+    const onStorage = (event: StorageEvent) => {
       if (event.key !== identityKey && event.key !== null) return;
       const currentOwner = rememberedOwner();
       if (account ? currentOwner !== account : event.oldValue && event.oldValue !== currentOwner) {
         onChange();
       }
-    });
-    window.addEventListener("pageshow", (event) => {
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted && account && rememberedOwner() !== account) onChange();
-    });
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("pageshow", onPageShow);
+    };
   }
 
   function patchMapRecord(
@@ -86,6 +99,8 @@ export function createMapCacheAccount<M extends StoredMapRecord, S extends Store
   return {
     mapPersistence,
     verifiedMapSession,
+    rememberedOwner,
+    isCurrentMapAccount,
     selectMapAccount,
     revokeMapAccount,
     watchMapAccount,

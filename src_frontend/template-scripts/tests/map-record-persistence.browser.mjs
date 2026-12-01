@@ -198,6 +198,14 @@ try {
   await other.evaluate(() => start("B"));
   assert.equal(await other.evaluate(() => read()), null);
   assert.equal(await other.evaluate(() => save([marker("B-only")], [shape("B-only", "B")])), true);
+  assert.equal(
+    await first.evaluate(async () => {
+      const staleShell = new (await import("/cache.js")).MapRecordPersistence("/api");
+      return staleShell.session("A", false);
+    }),
+    null,
+  );
+  assert.equal(await other.evaluate(async () => (await read()).markers[0].id), "B-only");
   assert.equal(await first.evaluate(() => db.begin(session)), null);
   assert.equal(await first.evaluate(() => db.read(oldTicket, "L", false, ["L"])), null);
   assert.equal(
@@ -233,8 +241,256 @@ try {
     await other.evaluate(() => db.patch(oldTicket, "marker", "B-old", marker("B-old"))),
     false,
   );
+
+  // 複数レイヤの同時取得をマージし、空・未取得・masterを区別する。
+  const multi = await newTab();
+  await multi.evaluate(async () => {
+    await start("A");
+    window.layerIds = ["master", "one", "two", "empty", "missing"];
+    window.readLayer = async (id) => db.read(await ticket(), id, id === "master", layerIds);
+    window.saveLayer = (t, id, markers, shapes, time, fromServer = true) =>
+      db.save(t, id, id === "master", layerIds, markers, shapes, time, fromServer);
+  });
+  assert.deepEqual(
+    await multi.evaluate(async () => {
+      const t = await ticket();
+      const writes = await Promise.all([
+        saveLayer(t, "one", [marker("a", "one")], [], 10),
+        saveLayer(t, "two", [], [{ ...shape("s"), layer_id: "two" }], 20),
+        saveLayer(t, "empty", [], [], 30),
+      ]);
+      return [
+        writes,
+        (await readLayer("one")).markers[0].id,
+        (await readLayer("two")).shapes[0].id,
+        await readLayer("empty"),
+        await readLayer("missing"),
+        await readLayer("master"),
+        await saveLayer(t, "one", [], [], 1),
+      ];
+    }),
+    [[true, true, true], "a", "s", { markers: [], shapes: [], fetchedAt: 30 }, null, null, false],
+  );
+
+  // 他レイヤを保存しても未変更の読み取りは有効。同じレイヤの更新や編集は越えない。
+  assert.deepEqual(
+    await multi.evaluate(async () => {
+      const t = await ticket();
+      await saveLayer(t, "one", [marker("a", "one")], [], 35);
+      const two = await db.read(t, "two", false, layerIds);
+      const changed = await db.read(t, "one", false, layerIds);
+      await db.patch(session, "marker", "a", marker("a", "one"));
+      return [two.fetchedAt, changed, await db.read(t, "two", false, layerIds)];
+    }),
+    [20, null, null],
+  );
+
+  // master→個別表示では全件を維持する。個別再取得で、他レイヤの時刻を更新しない。
+  assert.deepEqual(
+    await multi.evaluate(async () => {
+      await saveLayer(await ticket(), "master", [marker("a", "one"), marker("b", "two")], [], 40);
+      const one = await readLayer("one");
+      await saveLayer(await ticket(), "one", one.markers, one.shapes, 40, false);
+      const reopened = new (await import("/cache.js")).MapRecordPersistence("/api");
+      const account = await reopened.session("A");
+      const master = await reopened.read(await reopened.begin(account), "master", true, layerIds);
+      const two = await reopened.read(await reopened.begin(account), "two", false, layerIds);
+      await saveLayer(await ticket(), "one", [marker("a", "one")], [], 50);
+      const moved = await db.patch(
+        session,
+        "marker",
+        "a",
+        marker("a", "two", "2026-12-02T10:00:00"),
+      );
+      return [
+        master.markers.map((r) => r.id),
+        two.markers.map((r) => r.id),
+        moved,
+        await readLayer("one"),
+        (await readLayer("two")).markers.map((r) => r.id).sort(),
+        (await readLayer("two")).fetchedAt,
+        await readLayer("master"),
+      ];
+    }),
+    [["a", "b"], ["b"], true, { markers: [], shapes: [], fetchedAt: 50 }, ["a", "b"], 40, null],
+  );
+
+  // 同じ個別取得で複数の移動を見つけても、一つのIDを以前のレイヤに残さない。
+  assert.deepEqual(
+    await multi.evaluate(async () => {
+      const saved = await saveLayer(
+        await ticket(),
+        "one",
+        [marker("a", "one"), marker("b", "one")],
+        [],
+        60,
+      );
+      const previous = await readLayer("two");
+      const beforeInvalidation = await ticket();
+      await db.invalidate(session);
+      const late = await saveLayer(beforeInvalidation, "missing", [], [], 70);
+      return [saved, previous, late, await readLayer("one"), await readLayer("two")];
+    }),
+    [true, { markers: [], shapes: [], fetchedAt: 40 }, false, null, null],
+  );
+
+  // Aで消えたIDを、Bの古いGETや編集通知で作り直さない。Bの別IDの新規編集は保存する。
+  await multi.evaluate(async () => {
+    const t = await ticket();
+    await Promise.all([
+      saveLayer(t, "one", [marker("gone", "one")], [], 80),
+      saveLayer(t, "two", [], [], 80),
+    ]);
+  });
+  const delayed = await newTab();
+  await delayed.evaluate(async () => {
+    await start("A");
+    window.before = await ticket();
+    await db.read(before, "two", false, ["one", "two"]);
+  });
+  await multi.evaluate(async () => saveLayer(await ticket(), "one", [], [], 90));
+  assert.deepEqual(
+    await delayed.evaluate(async () => [
+      await db.save(before, "two", false, ["one", "two"], [marker("gone", "two")], [], 85),
+      await db.patch(session, "marker", "new", marker("new", "two")),
+      await db.patch(session, "marker", "gone", marker("gone", "two")),
+      await db.read(await ticket(), "two", false, ["one", "two"]),
+    ]),
+    [false, true, false, null],
+  );
+
+  // 個別再取得は既存の地物本体を読み直さず、索引のバッチ境界を越えて取得順を保つ。
+  assert.deepEqual(
+    await multi.evaluate(async () => {
+      const rows = Array.from({ length: 1100 }, (_, i) => marker(String(i), "one"));
+      const t = await ticket();
+      await Promise.all([saveLayer(t, "one", rows, [], 91), saveLayer(t, "two", [], [], 91)]);
+      const original = IDBObjectStore.prototype.get;
+      let recordReads = 0;
+      IDBObjectStore.prototype.get = function (key) {
+        if (this.name === "marker" || this.name === "shape") recordReads++;
+        return original.call(this, key);
+      };
+      try {
+        const saved = await saveLayer(await ticket(), "one", rows.slice(1).reverse(), [], 92);
+        const value = await readLayer("one");
+        return [
+          saved,
+          recordReads,
+          value.markers.length,
+          value.markers[0].id,
+          value.markers.at(-1).id,
+        ];
+      } finally {
+        IDBObjectStore.prototype.get = original;
+      }
+    }),
+    [true, 0, 1099, "1099", "1"],
+  );
+
+  // 制御行の書込みだけが失敗した世代と、別タブで後から確定した世代を区別する。
+  assert.equal(
+    await multi.evaluate(async () => {
+      const t = await ticket();
+      const original = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === "control") {
+          this.transaction.abort();
+          throw new DOMException("failed at commit", "QuotaExceededError");
+        }
+        return original.apply(this, args);
+      };
+      try {
+        return await saveLayer(t, "one", [marker("failed", "one")], [], 93);
+      } finally {
+        IDBObjectStore.prototype.put = original;
+      }
+    }),
+    false,
+  );
+  assert.equal(
+    await delayed.evaluate(async () =>
+      db.save(await ticket(), "one", false, ["one", "two"], [], [], 94),
+    ),
+    true,
+  );
+  assert.equal(
+    await multi.evaluate(async () => db.patch(session, "marker", "late", marker("late", "one"))),
+    false,
+  );
+  assert.equal(await multi.evaluate(() => readLayer("one")), null);
+
+  // 実際のv1 DBを作成。既存の全件・個別・破損した保存分をv2で開く。
+  for (const fixture of ["master", "layer", "invalid"]) {
+    const restored = await multi.evaluate(async (fixture) => {
+      const endpoint = new URL("/legacy-" + fixture, location.origin).href;
+      const old = await new Promise((resolve, reject) => {
+        const open = indexedDB.open("geocode-web:map-records:" + endpoint, 1);
+        open.onupgradeneeded = () => {
+          open.result.createObjectStore("control");
+          open.result.createObjectStore("removed");
+          for (const kind of ["marker", "shape"])
+            open.result.createObjectStore(kind, { keyPath: "id" });
+        };
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+      });
+      const all = fixture === "master";
+      await new Promise((resolve, reject) => {
+        const tx = old.transaction(["control", "marker"], "readwrite");
+        tx.objectStore("marker").put({ id: "old", order: 0, record: marker("old", "one") });
+        tx.objectStore("control").put(
+          {
+            accountId: "A",
+            generation: "legacy-owner",
+            revision: 2,
+            dataRevision: "legacy-data",
+            snapshot: {
+              format: 1,
+              layerId: all ? "master" : "one",
+              isMaster: all,
+              ownedLayerIds: all ? ["one", "empty", "master"] : ["one"],
+              markerCount: fixture === "invalid" ? 2 : 1,
+              shapeCount: 0,
+              fetchedAt: 17,
+              serial: "old",
+              markerOrder: 1,
+              shapeOrder: 0,
+            },
+          },
+          "state",
+        );
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+      });
+      old.close();
+      const migrated = new (await import("/cache.js")).MapRecordPersistence(endpoint);
+      const account = await migrated.session("A");
+      const load = async (id) =>
+        migrated.read(await migrated.begin(account), id, id === "master", [
+          "one",
+          "empty",
+          "master",
+        ]);
+      const one = await load("one");
+      return [
+        one?.markers[0]?.id ?? null,
+        one?.fetchedAt ?? null,
+        (await load("master"))?.markers.length ?? null,
+        (await load("empty"))?.markers.length ?? null,
+      ];
+    }, fixture);
+    assert.deepEqual(
+      restored,
+      fixture === "master"
+        ? ["old", 17, 1, 0]
+        : fixture === "layer"
+          ? ["old", 17, null, null]
+          : [null, null, null, null],
+    );
+  }
   console.log(
-    "Verified IndexedDB snapshots, mutations, interrupted writes, ownership changes and stale tabs.",
+    "Verified IndexedDB master/layer coverage, v1 migration, concurrent writes, mutations, ownership and stale tabs.",
   );
 } finally {
   await browser.close();

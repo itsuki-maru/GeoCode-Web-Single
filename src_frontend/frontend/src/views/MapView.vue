@@ -156,6 +156,7 @@ watch(
   () => authStore.accountId,
   (accountId, previousAccountId) => {
     if (!previousAccountId || accountId === previousAccountId) return;
+    isOpenFullScreenMapModal.value = false;
     initializedAccountId = "";
     displayedLayerId = "";
     displayedMapUrl = "";
@@ -395,13 +396,27 @@ const reloadMap = async (
       if (!(await refreshOwnedLayers())) return false;
     }
     if (!layersStore.layersList.has(selectedLayerId)) return false;
+    // メモリに全件がないときは、master の保存範囲を現在の所有レイヤと照合する。
+    if (
+      absolute &&
+      isMaster &&
+      !initialScope &&
+      !metadataRefreshed &&
+      !forceDataReload &&
+      !(
+        mapobjStore.hasLoadedScope(selectedLayerId, true) &&
+        shapeStore.hasLoadedScope(selectedLayerId, true)
+      ) &&
+      !(await refreshOwnedLayers())
+    )
+      return false;
     const ownedLayers = [...layersStore.layersList.keys()];
     const key = { accountId, layer: selectedLayerId, master: isMaster, ownedLayers };
     const ownership: RecordOwnership = { accountId, layerIds: new Set(ownedLayers) };
     const needsSnapshot =
       absolute && (initialScope || forceDataReload || displayedLayerId !== selectedLayerId);
     const prepared = needsSnapshot
-      ? await diskSnapshot.prepare(key, initialScope && !forceDataReload, isCurrent)
+      ? await diskSnapshot.prepare(key, !forceDataReload, isCurrent)
       : null;
     if (!isCurrent()) return false;
     const serverRead =
@@ -417,14 +432,6 @@ const reloadMap = async (
           ownership.layerIds = new Set(key.ownedLayers);
           return ownership.layerIds;
         };
-        // 起動後に別端末で増えたレイヤを、初めて開くマスターの取得範囲へ含める。
-        if (
-          !initialScope &&
-          !metadataRefreshed &&
-          !forceDataReload &&
-          !(await refreshMasterScope())
-        )
-          return false;
         let recheck: Promise<ReadonlySet<string> | null> | undefined;
         // メタデータと地物のリクエストの間にも追加できる。サーバー応答本体は再利用する。
         ownership.refreshLayerIds = () => (recheck ??= refreshMasterScope());
@@ -434,6 +441,12 @@ const reloadMap = async (
         ownership.pair = new MapReadPair(controller.signal);
         mapobjStore.invalidateCache();
         shapeStore.invalidateCache();
+      } else if (
+        mapobjStore.recordCache.needsNewRead(selectedLayerId, isMaster) &&
+        shapeStore.recordCache.needsNewRead(selectedLayerId, isMaster)
+      ) {
+        // 両方を初めて読む場合も、片側だけ成功した範囲をキャッシュに残さない。
+        ownership.pair = new MapReadPair();
       }
       const [markersLoaded, shapesLoaded] = await Promise.all([
         mapobjStore.queryMapObject(
@@ -516,7 +529,7 @@ const reloadMap = async (
       if (absolute) {
         const fetchedAt = diskSnapshot.fetchedAt(selectedLayerId, isMaster);
         displayedFetchedAt.value = fetchedAt;
-        if (fetchedAt && prepared?.ticket && !prepared.restored) {
+        if (serverRead && fetchedAt && prepared?.ticket) {
           void diskSnapshot.save(prepared.ticket, key, fetchedAt, serverRead);
         }
         displayedQuery = { query1: "", query2: "" };
@@ -932,6 +945,84 @@ const isOnetimeSettingModal = ref(false);
 const isOnetimeUrlModal = ref(false);
 const isOpenFullScreenMapModal = ref(false);
 const fullScreenMapRef = ref<InstanceType<typeof FullScreenMapModal> | null>(null);
+// 別画面は表示や検索を切り替えず、実際の所属レイヤの原本だけを借りる。
+async function loadFullScreenLayer(layer: string, accountId: string, signal: AbortSignal) {
+  const epoch = authStore.identityEpoch;
+  const current = () =>
+    !disposed &&
+    !signal.aborted &&
+    authStore.isAuthenticated &&
+    authStore.identityEpoch === epoch &&
+    !!accountId &&
+    authStore.accountId === accountId;
+  if (!current()) throw Error("アカウントを確認できませんでした。");
+  if (!layersStore.layersList.has(layer))
+    await layersStore.initList({ accountId, isCurrent: current, signal });
+  if (!current() || layersStore.layersList.get(layer)?.user_id !== accountId)
+    throw Error("表示できないレイヤです。");
+
+  const ownedLayers = [...layersStore.layersList.keys()];
+  const key = { accountId, layer, master: false, ownedLayers };
+  const releaseMarkers = mapobjStore.recordCache.retainScope(layer, false);
+  const releaseShapes = shapeStore.recordCache.retainScope(layer, false);
+  try {
+    const { ticket, forceFetch } = await diskSnapshot.prepare(key, true, current);
+    if (!current()) throw Error("地図の読み込みを中止しました。");
+    const markersLoaded = mapobjStore.hasLoadedScope(layer, false);
+    const shapesLoaded = shapeStore.hasLoadedScope(layer, false);
+    const ownership: RecordOwnership = { accountId, layerIds: new Set(ownedLayers) };
+    if (
+      forceFetch ||
+      (mapobjStore.recordCache.needsNewRead(layer, false) &&
+        shapeStore.recordCache.needsNewRead(layer, false))
+    )
+      ownership.pair = new MapReadPair();
+    const [markersOk, shapesOk] = await Promise.all([
+      mapobjStore.loadScope(layer, false, signal, forceFetch, ownership, true),
+      shapeStore.loadScope(layer, false, signal, forceFetch, ownership, true),
+    ]);
+    if (
+      !current() ||
+      !markersOk ||
+      !shapesOk ||
+      layersStore.layersList.get(layer)?.user_id !== accountId
+    )
+      throw Error("レイヤの地図データを取得できませんでした。");
+    const fetchedAt = diskSnapshot.fetchedAt(layer, false);
+    if (ticket && fetchedAt && (forceFetch || !markersLoaded || !shapesLoaded)) {
+      const saved = await diskSnapshot.save(ticket, key, fetchedAt, true);
+      if (!saved && current()) {
+        const latest = await mapPersistence.begin(ticket);
+        if (
+          latest &&
+          (latest.memoryEpoch !== ticket.memoryEpoch ||
+            latest.pendingInvalidation !== ticket.pendingInvalidation)
+        ) {
+          const checked = await diskSnapshot.prepare(key, true, current);
+          if (
+            checked.forceFetch ||
+            !mapobjStore.hasLoadedScope(layer, false) ||
+            !shapeStore.hasLoadedScope(layer, false)
+          )
+            throw Error("レイヤが変更されました。再試行してください。");
+        }
+      }
+    }
+    if (
+      !current() ||
+      !mapobjStore.hasLoadedScope(layer, false) ||
+      !shapeStore.hasLoadedScope(layer, false)
+    )
+      throw Error("レイヤのデータが変更されました。再試行してください。");
+    return {
+      markers: Object.fromEntries(mapobjStore.getScopeRecords(layer, false).map((m) => [m.id, m])),
+      shapes: shapeStore.getScopeRecords(layer, false),
+    };
+  } finally {
+    releaseMarkers();
+    releaseShapes();
+  }
+}
 const shareSnapshot = shallowRef<ShareMapSnapshot | null>(null);
 const isOpenPrintMapModal = ref(false);
 const isLayerListModal = ref(false);
@@ -1704,6 +1795,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
 
   <FullScreenMapModal
     ref="fullScreenMapRef"
+    :loadLayer="loadFullScreenLayer"
     :isOpen="isOpenFullScreenMapModal"
     :close-blocked="
       isMessageModal || (!!shareSnapshot && (isOnetimeSettingModal || isOnetimeUrlModal))

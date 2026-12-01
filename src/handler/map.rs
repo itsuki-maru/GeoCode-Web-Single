@@ -384,7 +384,7 @@ pub async fn map_another_get_handler(
         },
     );
     context.insert("layersFromAxum", &layers_hash_map);
-    // マーカーと図形は、画面でグループが選択された時点で取得する。
+    // 地物はグループ選択時にキャッシュまたはレイヤ別APIから読み込む。
     context.insert("markersFromAxum", &serde_json::json!({}));
     context.insert("shapesFromAxum", &serde_json::json!([]));
 

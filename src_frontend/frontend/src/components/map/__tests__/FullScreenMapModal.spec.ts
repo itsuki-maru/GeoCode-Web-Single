@@ -17,6 +17,50 @@ const sendMessage = (source: Window | null, origin: string, data: unknown) =>
 const send = (source: Window | null, origin: string, snapshot: unknown) =>
   sendMessage(source, origin, { type: "shareMapSnapshot", snapshot });
 
+it("表示中の地図からのレイヤ要求だけを処理し、閉じた後に原本を返さない", async () => {
+  const records = { markers: {}, shapes: [] };
+  const loadLayer = vi.fn(
+    async (_layer: string, _account: string, _signal: AbortSignal) => records,
+  );
+  wrapper = mount(FullScreenMapModal, {
+    props: { isOpen: true, loadLayer },
+    attachTo: document.body,
+  });
+  const frame = wrapper.get("iframe").element as HTMLIFrameElement;
+  expect(new URL(frame.src).searchParams.get("parent_layers")).toBe("1");
+  const port = { postMessage: vi.fn(), close: vi.fn() };
+  const request = (source: Window | null, origin: string) =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source,
+        origin,
+        data: { type: "readOnlyLoadLayer", layerId: "master", accountId: "owner" },
+        ports: [port as unknown as MessagePort],
+      }),
+    );
+  request(window, mapOrigin);
+  request(frame.contentWindow, "https://another.test");
+  expect(loadLayer).not.toHaveBeenCalled();
+  request(frame.contentWindow, mapOrigin);
+  await vi.waitFor(() => expect(port.postMessage).toHaveBeenCalledExactlyOnceWith(records));
+  expect(loadLayer).toHaveBeenCalledWith("master", "owner", expect.any(AbortSignal));
+
+  let finish!: (value: typeof records) => void;
+  loadLayer.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  request(frame.contentWindow, mapOrigin);
+  const signal = loadLayer.mock.lastCall![2];
+  await wrapper.setProps({ isOpen: false });
+  expect(signal.aborted).toBe(true);
+  finish(records);
+  await vi.waitFor(() => expect(port.close).toHaveBeenCalledTimes(2));
+  expect(port.postMessage).toHaveBeenCalledTimes(1);
+});
+
 describe("全画面地図の共有要求", () => {
   it("表示中のiframeの同一originの正しいスナップショットだけを親へ渡す", async () => {
     wrapper = mount(FullScreenMapModal, { props: { isOpen: true }, attachTo: document.body });

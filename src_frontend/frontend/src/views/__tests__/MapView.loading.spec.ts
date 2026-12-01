@@ -563,6 +563,80 @@ describe("selected layer startup", () => {
 });
 
 describe("cached map data and mutation synchronization", () => {
+  const loadInFullScreen = (layer: string, accountId = "user") =>
+    wrapper!.getComponent({ name: "FullScreenMapModal" }).props("loadLayer")(
+      layer,
+      accountId,
+      new AbortController().signal,
+    );
+
+  it("別画面はmasterの全件から実レイヤだけを取り出し、空レイヤも再取得しない", async () => {
+    getMarkers = async () => ({ data: { master: marker("master"), a: marker("a") } });
+    getShapes = async () => ({ data: [shape("master"), shape("a")] });
+    mountView();
+    await flushPromises();
+    await changeLayer("a");
+    expect(await loadInFullScreen("master")).toEqual({
+      markers: { master: marker("master") },
+      shapes: [shape("master")],
+    });
+    expect(await loadInFullScreen("a")).toEqual({
+      markers: { a: marker("a") },
+      shapes: [shape("a")],
+    });
+    expect(await loadInFullScreen("b")).toEqual({ markers: {}, shapes: [] });
+    await expect(loadInFullScreen("a", "other")).rejects.toThrow();
+    expect(dataRequests()).toHaveLength(2);
+    expect(useMapObjectStore().activeLayerId).toBe("a");
+  });
+
+  it("別画面で未取得のBだけを取得し、編集地図の表示・検索を維持したままBを共有する", async () => {
+    localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, "a");
+    mountView();
+    await flushPromises();
+    const markers = useMapObjectStore();
+    markers.setAiFilter(["marker:a"]);
+    api.get.mockClear();
+    expect(await loadInFullScreen("a")).toEqual({
+      markers: { a: marker("a") },
+      shapes: [shape("a")],
+    });
+    expect(await loadInFullScreen("b")).toEqual({
+      markers: { b: marker("b") },
+      shapes: [shape("b")],
+    });
+    expect([...markers.mapObjectList.keys()]).toEqual(["a"]);
+    expect([...markers.aiFilterTargets!]).toEqual(["marker:a"]);
+    expect([...useShapeStore().shapeList.keys()]).toEqual(["a"]);
+    await changeLayer("b");
+    expect([...markers.mapObjectList.keys()]).toEqual(["b"]);
+    expect([...useShapeStore().shapeList.keys()]).toEqual(["b"]);
+    const reads = dataRequests().map(([url]) => new URL(url, location.origin));
+    expect(reads).toHaveLength(2);
+    expect(
+      reads.map((url) => url.searchParams.get("layer") ?? url.searchParams.get("layer_id")),
+    ).toEqual(["b", "b"]);
+    expect(reads.every((url) => url.searchParams.get("is_master") === "false")).toBe(true);
+  });
+
+  it("別画面で片方の一覧だけ失敗した場合は空として保存せず再試行する", async () => {
+    localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, "a");
+    mountView();
+    await flushPromises();
+    api.get.mockClear();
+    getShapes = async () => {
+      throw Error("offline");
+    };
+    await expect(loadInFullScreen("b")).rejects.toThrow();
+    expect(useMapObjectStore().hasLoadedScope("b", false)).toBe(false);
+    expect(useShapeStore().hasLoadedScope("b", false)).toBe(false);
+    getShapes = async (id) => ({ data: [shape(id)] });
+    expect(await loadInFullScreen("b")).toEqual({
+      markers: { b: marker("b") },
+      shapes: [shape("b")],
+    });
+    expect(dataRequests()).toHaveLength(4);
+  });
   it("supplies the same initial records to the parent-mode map and reuses a visited layer", async () => {
     localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, "a");
     mountView();
@@ -853,6 +927,27 @@ describe("persistent editor startup", () => {
     return { read, save };
   }
 
+  it("別画面の取得中に他タブがBを保存した場合は確定済みのBを返す", async () => {
+    const { read, save } = storage();
+    read.mockResolvedValue(null);
+    localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, "a");
+    mountView();
+    await flushPromises();
+    const newest = { ...marker("newer"), layer_id: "b" };
+    save.mockImplementationOnce(async () => {
+      vi.mocked(mapPersistence.begin).mockResolvedValue({ ...ticket, revision: 2, memoryEpoch: 2 });
+      read.mockResolvedValue({ markers: [newest], shapes: [], fetchedAt });
+      return false;
+    });
+    const load = wrapper!.getComponent({ name: "FullScreenMapModal" }).props("loadLayer");
+    expect(await load("b", "user", new AbortController().signal)).toEqual({
+      markers: { newer: newest },
+      shapes: [],
+    });
+    expect(dataRequests()).toHaveLength(4);
+    expect([...useMapObjectStore().mapObjectList.keys()]).toEqual(["a"]);
+  });
+
   it.each([false, true])(
     "includes a newly created owned layer when opening master (created during GET: %s)",
     async (duringRead) => {
@@ -978,7 +1073,7 @@ describe("persistent editor startup", () => {
     await changeLayer("b");
     await changeLayer("a");
     expect(dataRequests()).toHaveLength(4);
-    expect(save.mock.lastCall?.at(-1)).toBe(false);
+    expect(save).toHaveBeenCalledTimes(2);
     await changeLayer("b");
     vi.mocked(mapPersistence.begin).mockResolvedValue({ ...ticket, revision: 5, memoryEpoch: 2 });
     getMarkers = async () => ({ data: {} });

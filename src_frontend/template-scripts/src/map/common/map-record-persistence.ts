@@ -1,4 +1,4 @@
-/** 通常編集地図の前回表示範囲を、認証済みの接続先・利用者に結び付けて保存する。 */
+/** 取得済みの地図原本を、認証済みの接続先・利用者に結び付けて保存する。 */
 export interface StoredMapRecord {
   id: string;
   layer_id: string;
@@ -18,7 +18,7 @@ export interface MapCacheTicket extends MapCacheSession {
   readonly pendingInvalidation?: string | null;
 }
 
-interface Snapshot {
+interface LegacySnapshot {
   format: number;
   layerId: string;
   isMaster: boolean;
@@ -34,10 +34,26 @@ interface Snapshot {
 interface State extends MapCacheSession {
   revision: number;
   dataRevision: string;
-  snapshot: Snapshot | null;
+  snapshot?: LegacySnapshot | null;
+  catalog: Catalog;
 }
 
 type Kind = "marker" | "shape";
+interface LayerCoverage {
+  id: string;
+  fetchedAt: number;
+  marker: number;
+  shape: number;
+  revision: number;
+}
+interface Catalog {
+  master: { id: string; fetchedAt: number } | null;
+  layers: LayerCoverage[];
+  markerOrder: number;
+  shapeOrder: number;
+  // master取得・編集・一括失効より前に開始した個別GETを公開しない。
+  barrier: number;
+}
 interface StoredRow<T extends StoredMapRecord> {
   id: string;
   order: number;
@@ -58,18 +74,37 @@ function newGeneration(): string {
   return [...crypto.getRandomValues(new Uint32Array(4))].join("-");
 }
 
+function emptyCatalog(revision: number): Catalog {
+  return { master: null, layers: [], markerOrder: 0, shapeOrder: 0, barrier: revision };
+}
+
+function emptyLayer(id: string, fetchedAt: number, revision: number): LayerCoverage {
+  return { id, fetchedAt, revision, marker: 0, shape: 0 };
+}
+
 function freshState(accountId: string): State {
   return {
     accountId,
     generation: newGeneration(),
     revision: 0,
     dataRevision: newGeneration(),
-    snapshot: null,
+    catalog: emptyCatalog(0),
   };
 }
 
 function sameOwner(state: MapCacheSession | undefined, session: MapCacheSession): boolean {
   return state?.accountId === session.accountId && state.generation === session.generation;
+}
+
+function currentScope(state: State, revision: number, master: boolean, layer?: LayerCoverage) {
+  // 並行した別レイヤの全件GETだけなら、元のチケットを引き続き使える。
+  return (
+    state.revision === revision ||
+    (!master &&
+      state.revision > revision &&
+      state.catalog.barrier <= revision &&
+      (layer?.revision ?? 0) <= revision)
+  );
 }
 
 function clearRows(tx: IDBTransaction) {
@@ -135,6 +170,15 @@ function validRows(
   );
 }
 
+function layerRange(layer: string, after?: string) {
+  // IDは文字列。配列キーは全ての文字列より後に並ぶ。
+  return IDBKeyRange.bound(
+    after === undefined ? [layer] : [layer, after],
+    [layer, []],
+    after !== undefined,
+  );
+}
+
 /** APIのUTC時刻（タイムゾーンなしを含む）を小数秒を丸めず比較する。 */
 function timestamp(record: StoredMapRecord): string | null {
   const match = (record.updated_at ?? record.update_at)?.match(
@@ -150,17 +194,83 @@ function timestamp(record: StoredMapRecord): string | null {
 async function readRows<T extends StoredMapRecord>(
   store: IDBObjectStore,
   count: number,
+  layer?: string,
 ): Promise<T[]> {
   const rows: StoredRow<T>[] = [];
-  let after: IDBKeyRange | undefined;
+  const source = layer === undefined ? store : store.index("byLayer");
+  let range = layer === undefined ? undefined : layerRange(layer);
+  if ((await request(source.count(range))) !== count) throw new Error("Incomplete map cache");
   while (rows.length < count) {
-    const batch: StoredRow<T>[] = await request(store.getAll(after, batchSize));
+    const batch: StoredRow<T>[] = await request(source.getAll(range, batchSize));
     rows.push(...batch);
     if (batch.length !== batchSize) break;
-    after = IDBKeyRange.lowerBound(batch[batch.length - 1]!.id, true);
+    const last = batch[batch.length - 1]!.id;
+    range = layer === undefined ? IDBKeyRange.lowerBound(last, true) : layerRange(layer, last);
   }
+  if (
+    rows.length !== count ||
+    rows.some((row) => row.id !== row.record.id || !Number.isSafeInteger(row.order))
+  )
+    throw new Error("Invalid map cache rows");
   // キー順は取得順と異なる。サーバーの順序・重なった地物の描画順も復元する。
   return rows.sort((a, b) => a.order - b.order).map((row) => row.record);
+}
+
+// 旧形式には全件の件数だけがある。既存レコードをコピーせず、索引から各レイヤの件数を得る。
+async function migrateCoverage(tx: IDBTransaction, state: State) {
+  const old = state.snapshot;
+  const catalog = emptyCatalog(state.revision);
+  delete state.snapshot;
+  state.catalog = catalog;
+  if (!old) return;
+  const ids = new Set(Array.isArray(old.ownedLayerIds) ? old.ownedLayerIds : []);
+  if (
+    old.format === 1 &&
+    Number.isFinite(old.fetchedAt) &&
+    ids.size > 0 &&
+    [...ids].every((id) => typeof id === "string" && !!id) &&
+    ids.has(old.layerId) &&
+    Number.isSafeInteger(old.markerOrder) &&
+    old.markerOrder >= old.markerCount &&
+    Number.isSafeInteger(old.shapeOrder) &&
+    old.shapeOrder >= old.shapeCount &&
+    ids.size === old.ownedLayerIds.length &&
+    (old.isMaster || ids.size === 1)
+  ) {
+    const marker = tx.objectStore("marker"),
+      shape = tx.objectStore("shape");
+    const [markerCount, shapeCount, layers] = await Promise.all([
+      request(marker.count()),
+      request(shape.count()),
+      Promise.all(
+        [...ids].map(async (id) => {
+          const range = layerRange(id);
+          const [markers, shapes] = await Promise.all([
+            request(marker.index("byLayer").count(range)),
+            request(shape.index("byLayer").count(range)),
+          ]);
+          return {
+            ...emptyLayer(id, old.fetchedAt, state.revision),
+            marker: markers,
+            shape: shapes,
+          };
+        }),
+      ),
+    ]);
+    if (
+      markerCount === old.markerCount &&
+      shapeCount === old.shapeCount &&
+      layers.reduce((n, l) => n + l.marker, 0) === markerCount &&
+      layers.reduce((n, l) => n + l.shape, 0) === shapeCount
+    ) {
+      catalog.master = old.isMaster ? { id: old.layerId, fetchedAt: old.fetchedAt } : null;
+      catalog.layers = layers;
+      catalog.markerOrder = old.markerOrder;
+      catalog.shapeOrder = old.shapeOrder;
+      return;
+    }
+  }
+  clearRows(tx);
 }
 
 // 一回のトランザクションで公開し、ブラウザの要求キューに全件を同時投入しない。
@@ -176,6 +286,71 @@ async function replaceRows(store: IDBObjectStore, rows: readonly StoredMapRecord
   }
 }
 
+// 対象レイヤ以外の行は維持する。API取得で別レイヤからの移動が判明した場合もIDは一つ。
+async function replaceLayerRows(
+  tx: IDBTransaction,
+  kind: Kind,
+  layer: LayerCoverage,
+  rows: readonly StoredMapRecord[],
+  coverage: Map<string, LayerCoverage>,
+  catalog: Catalog,
+  ticket: MapCacheTicket,
+  revision: number,
+) {
+  const store = tx.objectStore(kind),
+    removed = tx.objectStore("removed");
+  const incomingIds = new Set(rows.map((row) => row.id));
+  if (incomingIds.size !== rows.length) throw new Error("Duplicate map record");
+  // レイヤ内に既に存在するIDはキーだけで照合し、巨大な図形本体の読み直しを避ける。
+  const index = store.index("byLayer");
+  let range = layerRange(layer.id);
+  while (true) {
+    const existing = await request(index.getAllKeys(range, batchSize));
+    for (const id of existing) {
+      if (typeof id !== "string") throw new Error("Invalid map record key");
+      if (!incomingIds.delete(id)) {
+        store.delete(id);
+        // この範囲から消えたIDを、並行した別レイヤの古い取得や編集通知で復活させない。
+        removed.put(revision, [kind, id]);
+      }
+    }
+    if (existing.length < batchSize) break;
+    range = layerRange(layer.id, existing[existing.length - 1] as string);
+  }
+  const orderKey = kind === "marker" ? "markerOrder" : "shapeOrder";
+  for (let start = 0; start < rows.length; start += batchSize) {
+    const batch = rows.slice(start, start + batchSize);
+    await Promise.all(
+      batch
+        .filter((row) => incomingIds.has(row.id))
+        .map(async (row) => {
+          const [old, fence] = await Promise.all([
+            coverage.size > 1
+              ? request<StoredRow<StoredMapRecord> | undefined>(store.get(row.id))
+              : undefined,
+            revision > ticket.revision + 1 ? request(removed.get([kind, row.id])) : undefined,
+          ]);
+          if (typeof fence === "number" && fence > ticket.revision)
+            throw new Error("Conflicting map record removal");
+          if (old) {
+            const source = coverage.get(old.record.layer_id);
+            if (!source || (source.revision > ticket.revision && source.revision !== revision))
+              throw new Error("Conflicting map record move");
+            source[kind]--;
+            source.revision = revision;
+          }
+          if (catalog.layers.length) removed.delete([kind, row.id]);
+        }),
+    );
+    let last!: IDBRequest<IDBValidKey>;
+    for (const row of batch) {
+      last = store.put({ id: row.id, order: catalog[orderKey]++, record: row });
+    }
+    await request(last);
+  }
+  layer[kind] = rows.length;
+}
+
 export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMapRecord> {
   private connection?: Promise<IDBDatabase>;
   private active: MapCacheSession | null = null;
@@ -184,11 +359,18 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
   private observedGeneration = "";
   private observedDataRevision = "";
   private memoryEpoch = 0;
-  private displayedSnapshot: string | undefined;
+  private readonly displayedLayers = new Map<string, number>();
   private transitions: Promise<unknown> = Promise.resolve();
   private readonly live = new Set<IDBTransaction>();
 
   constructor(private readonly apiBase: string) {}
+
+  private rememberDisplayed(session: MapCacheSession, scopes: LayerCoverage[]) {
+    if (!this.active || !sameOwner(this.active, session)) return;
+    for (const scope of scopes)
+      if ((this.displayedLayers.get(scope.id) ?? -1) < scope.revision)
+        this.displayedLayers.set(scope.id, scope.revision);
+  }
 
   private invalidationKey(session: MapCacheSession): string {
     return "geocode-web:map-invalidation:" + session.generation;
@@ -251,14 +433,20 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
     if (!this.connection) {
       const opening = new Promise<IDBDatabase>((resolve, reject) => {
         const backend = new URL(this.apiBase || "/", location.origin).href;
-        const operation = indexedDB.open("geocode-web:map-records:" + backend, 1);
+        const operation = indexedDB.open("geocode-web:map-records:" + backend, 2);
         let abandoned = false;
-        operation.onupgradeneeded = () => {
+        operation.onupgradeneeded = (event) => {
           const db = operation.result;
-          db.createObjectStore("control");
-          db.createObjectStore("marker", { keyPath: "id" });
-          db.createObjectStore("shape", { keyPath: "id" });
-          db.createObjectStore("removed");
+          if (event.oldVersion === 0) {
+            db.createObjectStore("control");
+            db.createObjectStore("marker", { keyPath: "id" });
+            db.createObjectStore("shape", { keyPath: "id" });
+            db.createObjectStore("removed");
+          }
+          for (const kind of ["marker", "shape"])
+            operation
+              .transaction!.objectStore(kind)
+              .createIndex("byLayer", ["record.layer_id", "id"]);
         };
         operation.onerror = () => reject(operation.error);
         operation.onblocked = () => {
@@ -330,7 +518,7 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
     ++this.serial;
     this.desiredAccount = accountId;
     this.active = null;
-    this.displayedSnapshot = undefined;
+    this.displayedLayers.clear();
     for (const tx of this.live) {
       try {
         tx.abort();
@@ -346,7 +534,7 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
   }
 
   /** 認証サーバーが返したアカウントでのみ呼ぶ。古いタブのトークンでは所有者を取り戻せない。 */
-  async session(accountId: string): Promise<MapCacheSession | null> {
+  async session(accountId: string, allowOwnerSwitch = true): Promise<MapCacheSession | null> {
     if (!accountId) return null;
     if (this.desiredAccount !== accountId) this.forget(accountId);
     const serial = this.serial;
@@ -358,6 +546,7 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
           let state: State | undefined = await request(control.get(stateKey));
           if (serial !== this.serial) return null;
           if (this.active && !sameOwner(state, this.active)) return null;
+          if (!allowOwnerSwitch && state?.accountId && state.accountId !== accountId) return null;
           if (
             state?.accountId !== accountId ||
             !state.generation ||
@@ -366,6 +555,9 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
           ) {
             clearRows(tx);
             state = freshState(accountId);
+            control.put(state, stateKey);
+          } else if (!state.catalog) {
+            await migrateCoverage(tx, state);
             control.put(state, stateKey);
           }
           return { accountId: state.accountId, generation: state.generation };
@@ -414,48 +606,53 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
     )
       return null;
     try {
-      return await this.transaction("readonly", ["control", "marker", "shape"], async (tx) => {
-        const state: State | undefined = await request(tx.objectStore("control").get(stateKey));
-        const snapshot = state?.snapshot;
-        if (
-          !state ||
-          !sameOwner(state, ticket) ||
-          state.revision !== ticket.revision ||
-          !snapshot ||
-          snapshot.format !== 1 ||
-          snapshot.layerId !== layerId ||
-          snapshot.isMaster !== isMaster ||
-          !Number.isFinite(snapshot.fetchedAt)
-        )
-          return null;
-        if (
-          isMaster &&
-          (layers.size !== snapshot.ownedLayerIds.length ||
-            !snapshot.ownedLayerIds.every((id) => layers.has(id)))
-        )
-          return null;
-        const marker = tx.objectStore("marker"),
-          shape = tx.objectStore("shape");
-        const [markerCount, shapeCount] = await Promise.all([
-          request(marker.count()),
-          request(shape.count()),
-        ]);
-        if (markerCount !== snapshot.markerCount || shapeCount !== snapshot.shapeCount) return null;
-        const [markers, shapes] = await Promise.all([
-          readRows<M>(marker, markerCount),
-          readRows<S>(shape, shapeCount),
-        ]);
-        if (
-          markers.length !== markerCount ||
-          shapes.length !== shapeCount ||
-          !validRows(markers, "marker", ticket.accountId, layerId, isMaster, layers) ||
-          !validRows(shapes, "shape", ticket.accountId, layerId, isMaster, layers) ||
-          this.pendingInvalidation(ticket)
-        )
-          return null;
-        this.displayedSnapshot = snapshot.serial;
-        return { markers, shapes, fetchedAt: snapshot.fetchedAt };
-      });
+      let displayed: LayerCoverage[] = [];
+      const value = await this.transaction(
+        "readonly",
+        ["control", "marker", "shape"],
+        async (tx) => {
+          const state: State | undefined = await request(tx.objectStore("control").get(stateKey));
+          if (!state || !sameOwner(state, ticket)) return null;
+          const { catalog } = state;
+          const layer = catalog.layers.find((scope) => scope.id === layerId);
+          if (!currentScope(state, ticket.revision, isMaster, layer)) return null;
+          if (
+            isMaster &&
+            (catalog.master?.id !== layerId ||
+              layers.size !== catalog.layers.length ||
+              catalog.layers.some((scope) => !layers.has(scope.id)))
+          )
+            return null;
+          const scopes = isMaster ? catalog.layers : layer ? [layer] : [];
+          const fetchedAt = isMaster ? catalog.master?.fetchedAt : scopes[0]?.fetchedAt;
+          if (fetchedAt === undefined || !Number.isFinite(fetchedAt)) return null;
+          const selected = isMaster ? undefined : layerId;
+          const [markers, shapes] = await Promise.all([
+            readRows<M>(
+              tx.objectStore("marker"),
+              scopes.reduce((n, scope) => n + scope.marker, 0),
+              selected,
+            ),
+            readRows<S>(
+              tx.objectStore("shape"),
+              scopes.reduce((n, scope) => n + scope.shape, 0),
+              selected,
+            ),
+          ]);
+          if (
+            !validRows(markers, "marker", ticket.accountId, layerId, isMaster, layers) ||
+            !validRows(shapes, "shape", ticket.accountId, layerId, isMaster, layers) ||
+            this.pendingInvalidation(ticket)
+          )
+            return null;
+          displayed = scopes;
+          return { markers, shapes, fetchedAt };
+        },
+      );
+      if (!this.active || !sameOwner(this.active, ticket) || this.pendingInvalidation(ticket))
+        return null;
+      this.rememberDisplayed(ticket, displayed);
+      return value;
     } catch {
       return null;
     }
@@ -484,32 +681,64 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
     )
       return false;
     try {
+      let displayed: LayerCoverage[] = [];
       const saved = await this.transaction("readwrite", stores, async (tx) => {
         const control = tx.objectStore("control");
         const state: State | undefined = await request(control.get(stateKey));
-        if (!state || !sameOwner(state, ticket) || state.revision !== ticket.revision) return false;
-        clearRows(tx);
-        await Promise.all([
-          replaceRows(tx.objectStore("marker"), markers),
-          replaceRows(tx.objectStore("shape"), shapes),
-        ]);
-        state.snapshot = {
-          format: 1,
-          layerId,
-          isMaster,
-          ownedLayerIds: isMaster ? [...layers] : [layerId],
-          markerCount: markers.length,
-          shapeCount: shapes.length,
-          fetchedAt,
-          serial: newGeneration(),
-          markerOrder: markers.length,
-          shapeOrder: shapes.length,
-        };
-        this.displayedSnapshot = state.snapshot.serial;
-        this.commit(control, state, serverRead);
+        if (
+          !state ||
+          !sameOwner(state, ticket) ||
+          (ticket.pendingInvalidation ?? null) !== this.pendingInvalidation(ticket)
+        )
+          return false;
+        const revision = state.revision + 1;
+        const previousLayer = state.catalog.layers.find((scope) => scope.id === layerId);
+        if (!currentScope(state, ticket.revision, isMaster, previousLayer)) return false;
+        // メモリから表示しただけなら、全件保存や他レイヤの取得日時を変更しない。
+        if (!serverRead) return isMaster ? state.catalog.master?.id === layerId : !!previousLayer;
+        // 一括失効のIDB処理が失敗していた場合も、古い範囲を残さない。
+        if (isMaster || ticket.pendingInvalidation) {
+          clearRows(tx);
+          state.catalog = emptyCatalog(revision);
+        }
+        const catalog = state.catalog;
+        if (isMaster) {
+          const coverage = new Map(
+            [...layers].map((id) => [id, emptyLayer(id, fetchedAt, revision)]),
+          );
+          for (const marker of markers) coverage.get(marker.layer_id)!.marker++;
+          for (const shape of shapes) coverage.get(shape.layer_id)!.shape++;
+          await Promise.all([
+            replaceRows(tx.objectStore("marker"), markers),
+            replaceRows(tx.objectStore("shape"), shapes),
+          ]);
+          catalog.layers = [...coverage.values()];
+          catalog.master = { id: layerId, fetchedAt };
+          catalog.markerOrder = markers.length;
+          catalog.shapeOrder = shapes.length;
+        } else {
+          const coverage = new Map(catalog.layers.map((scope) => [scope.id, scope]));
+          const layer = emptyLayer(layerId, fetchedAt, revision);
+          coverage.set(layerId, layer);
+          await Promise.all([
+            replaceLayerRows(tx, "marker", layer, markers, coverage, catalog, ticket, revision),
+            replaceLayerRows(tx, "shape", layer, shapes, coverage, catalog, ticket, revision),
+          ]);
+          catalog.master = null;
+          catalog.layers = [...coverage.values()];
+        }
+        // 移動元の件数を直しても、そのレイヤ全体をこのタブが確認したことにはならない。
+        displayed = isMaster
+          ? catalog.layers
+          : catalog.layers.filter((scope) => scope.id === layerId);
+        this.commit(control, state, true);
         return true;
       });
-      if (saved) this.clearInvalidation(ticket, ticket.pendingInvalidation);
+      if (saved) {
+        // 容量不足などで取り消された書き込みの世代を、別タブの次の確定と取り違えない。
+        this.rememberDisplayed(ticket, displayed);
+        this.clearInvalidation(ticket, ticket.pendingInvalidation);
+      }
       return saved;
     } catch {
       return false;
@@ -535,43 +764,50 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
         const control = tx.objectStore("control");
         const state: State | undefined = await request(control.get(stateKey));
         if (!state || !sameOwner(state, session)) return false;
-        const snapshot = state.snapshot;
-        if (snapshot) {
+        const catalog = state.catalog;
+        if (catalog.layers.length) {
           const store = tx.objectStore(kind),
             removed = tx.objectStore("removed");
-          const [old, fence]: [StoredRow<M | S> | undefined, string | undefined] =
+          const [old, fence]: [StoredRow<M | S> | undefined, string | number | undefined] =
             await Promise.all([request(store.get(id)), request(removed.get([kind, id]))]);
           const stamp = record && timestamp(record);
-          const previousStamp = old ? timestamp(old.record) : fence;
+          const previousStamp = old
+            ? timestamp(old.record)
+            : typeof fence === "string"
+              ? fence
+              : null;
           if (record && previousStamp && stamp && stamp < previousStamp) return true;
           if (record && fence === "deleted") return true;
-          const belongs =
-            record &&
-            inScope(record, snapshot.layerId, snapshot.isMaster, new Set(snapshot.ownedLayerIds));
-          if (belongs) {
+          const destination =
+            record && catalog.layers.find((scope) => scope.id === record.layer_id);
+          if (record && destination) {
             if (
               !usable(record, kind) ||
-              (!old && !fence && this.displayedSnapshot !== snapshot.serial)
+              typeof fence === "number" ||
+              (!old && !fence && this.displayedLayers.get(destination.id) !== destination.revision)
             ) {
               // 別タブが公開した新しい全件結果から既に消えたIDを古い通知で復活させない。
               clearRows(tx);
-              state.snapshot = null;
+              state.catalog = emptyCatalog(state.revision + 1);
               this.commit(control, state, true);
               return false;
             }
             const order =
-              old?.order ?? (kind === "marker" ? snapshot.markerOrder++ : snapshot.shapeOrder++);
+              old?.order ?? (kind === "marker" ? catalog.markerOrder++ : catalog.shapeOrder++);
             store.put({ id, order, record });
             removed.delete([kind, id]);
           } else {
             if (old) store.delete(id);
             removed.put(record ? (stamp ?? "") : "deleted", [kind, id]);
           }
-          const delta = Number(!!belongs) - Number(!!old);
-          if (kind === "marker") snapshot.markerCount += delta;
-          else snapshot.shapeCount += delta;
+          if (old?.record.layer_id !== destination?.id) {
+            const source = old && catalog.layers.find((scope) => scope.id === old.record.layer_id);
+            if (source) source[kind]--;
+            if (destination) destination[kind]++;
+          }
         }
         // 保存範囲に無関係の編集でも、別範囲の古い全件取得が遅れて公開されるのを防ぐ。
+        catalog.barrier = state.revision + 1;
         this.commit(control, state, true);
         return true;
       });
@@ -590,7 +826,7 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
         const state: State | undefined = await request(control.get(stateKey));
         if (!state || !sameOwner(state, session)) return;
         clearRows(tx);
-        state.snapshot = null;
+        state.catalog = emptyCatalog(state.revision + 1);
         this.commit(control, state, true);
       });
       this.clearInvalidation(session, flag);

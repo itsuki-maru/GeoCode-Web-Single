@@ -52,8 +52,16 @@ export const useShapeStore = defineStore("shapes", {
     hasLoadedScope(layerId: string, all: boolean) {
       return this.recordCache.hasLoadedScope(layerId, all);
     },
-    restoreScope(layerId: string, all: boolean, records: ShapeData[]) {
-      return this.recordCache.restoreScope(layerId, all, records);
+    canRestoreScope(layerId: string, all: boolean) {
+      return this.recordCache.canRestoreScope(layerId, all);
+    },
+    restoreScope(
+      layerId: string,
+      all: boolean,
+      records: ShapeData[],
+      ownedLayers: ReadonlySet<string>,
+    ) {
+      return this.recordCache.restoreScope(layerId, all, records, ownedLayers);
     },
     getScopeFetchedAt(layerId: string, all: boolean) {
       return this.recordCache.fetchedAt(layerId, all);

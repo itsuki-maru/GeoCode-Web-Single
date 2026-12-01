@@ -353,6 +353,59 @@ async function makePage(context) {
     });
   return page;
 }
+
+async function checkPcToolbar(page, width) {
+  const layout = await page.locator(".header-btn-zone").evaluate((toolbar) => {
+    const left = toolbar.querySelector(".left-btn-header-zone");
+    const right = toolbar.querySelector(".right-btn-header-zone");
+    const rightButton = right.querySelector("button");
+    const rightButtonX = rightButton.getBoundingClientRect().left;
+    const groups = [left, right].map((group) => {
+      const bounds = group.getBoundingClientRect();
+      const controls = [...group.querySelectorAll("button,input,select")].filter(
+        (el) => el.getClientRects().length,
+      );
+      const rects = controls.map((el) => el.getBoundingClientRect());
+      const [first, second] = controls.filter((el) => el.tagName === "BUTTON");
+      const button = first.getBoundingClientRect();
+      const gap = second.getBoundingClientRect().left - button.right;
+      group.scrollLeft = group.scrollWidth;
+      const last = controls.at(-1).getBoundingClientRect();
+      const result = {
+        buttonWidth: button.width,
+        gap,
+        singleRow: rects.every(
+          (r, i) => r.top === rects[0].top && (i === 0 || r.left >= rects[i - 1].right),
+        ),
+        scrolled: group.scrollLeft > 0,
+        canScroll: ["auto", "scroll"].includes(getComputedStyle(group).overflowX),
+        lastReachable: last.left >= bounds.left - 1 && last.right <= bounds.right + 1,
+        rightStayed: rightButton.getBoundingClientRect().left === rightButtonX,
+      };
+      group.scrollLeft = 0;
+      return result;
+    });
+    const a = left.getBoundingClientRect();
+    const b = right.getBoundingClientRect();
+    return {
+      groups,
+      sideBySide:
+        a.left >= 0 && a.right <= b.left + 1 && b.right <= innerWidth &&
+        Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top),
+    };
+  });
+  assert.ok(layout.sideBySide, `${width}px幅での左右の操作列の配置`);
+  for (const [index, group] of layout.groups.entries()) {
+    assert.equal(group.buttonWidth, index === 0 ? 53 : 40);
+    assert.equal(group.gap, 15);
+    assert.ok(group.singleRow && group.lastReachable, `${width}px幅での操作列${index + 1}の末尾`);
+    if (group.scrolled) assert.ok(group.canScroll);
+  }
+  const [left, right] = layout.groups;
+  if (width <= 1024) assert.ok(left.scrolled, `${width}px幅での左列のスクロール`);
+  assert.ok(left.rightStayed, "左列をスクロールするときは右側の操作位置を維持する");
+  assert.equal(right.scrolled, width === 390, `${width}px幅での右列のスクロール`);
+}
 async function measure(page, step, group) {
   actions = [];
   await page.evaluate(() => {
@@ -574,23 +627,9 @@ try {
                 animations: "disabled",
               });
               if (!mobile) {
-                for (const width of [1024, 390, 1280]) {
+                for (const width of [390, 1024, 1400, 1401, 1280]) {
                   await page.setViewportSize({ width, height: 800 });
-                  const overlaps = await page.locator(".header-btn-zone").evaluate((toolbar) => {
-                    const visible = [...toolbar.querySelectorAll("button,input,select")]
-                      .filter((el) => el.getClientRects().length)
-                      .map((el) => el.getBoundingClientRect());
-                    return visible.some((a, i) =>
-                      visible
-                        .slice(i + 1)
-                        .some(
-                          (b) =>
-                            Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
-                            Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1,
-                        ),
-                    );
-                  });
-                  assert.equal(overlaps, false, `Toolbar controls overlap at ${width}px`);
+                  await checkPcToolbar(page, width);
                   const footerFits = await page.locator(".map-fetch-time").evaluate((label) => {
                     const footer = label.getBoundingClientRect();
                     const frame = document.querySelector("#map-iframe").getBoundingClientRect();

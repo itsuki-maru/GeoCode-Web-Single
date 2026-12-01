@@ -17,6 +17,8 @@ import { createTileVisibilityStorage } from "./common/tile-visibility-storage";
 import { createPopupContentRuntime } from "./common/popup-content";
 import { createRouteSearch } from "./common/route-search";
 import { createLazyLayerObjects } from "./common/lazy-layer-objects";
+import { createParentLayerLoader } from "./common/parent-layer-loader";
+import { createStandaloneLayerLoader } from "./common/standalone-layer-cache";
 import { createShareMapSnapshot, resolveShareParentOrigin } from "./common/share-snapshot";
 import { installReadOnlyFullscreenClose } from "./common/read-only-fullscreen-close";
 import { createMapMessageDialog } from "./common/map-message-dialog";
@@ -1177,8 +1179,18 @@ export function initializeReadOnlyMapPage(
         });
       map.fire("objectloadingchange");
     };
+    let parentLayer: ReturnType<typeof createParentLayerLoader>;
+    let standaloneLayer: ReturnType<typeof createStandaloneLayerLoader> | undefined;
+    if (fullScreenMap && bootstrap.page === "map-anather" && bootstrap.tileVisibilityAccountId) {
+      parentLayer = createParentLayerLoader(
+        bootstrap.tileVisibilityAccountId,
+        bootstrap.shareParentOrigins || [],
+      );
+      if (!parentLayer) standaloneLayer = createStandaloneLayerLoader(bootstrap);
+    }
     objectLoader = createLazyLayerObjects({
       layerIds: Object.keys(layers),
+      loadLayer: parentLayer ?? standaloneLayer,
       getSelectedLayerIds,
       onChange: updateLoadStatus,
       apply: (_id, data) => {
@@ -1217,7 +1229,16 @@ export function initializeReadOnlyMapPage(
       updateLoadStatus();
       if (groups.findLayerIdByMarkerGroup(layer)) advancedSearch?.refreshPresetData();
     });
-    map.on("unload", () => objectLoader!.dispose());
+    const disposeLayerObjects = () => {
+      window.removeEventListener("pagehide", onLayerPageHide);
+      objectLoader!.dispose();
+      standaloneLayer?.dispose?.();
+    };
+    const onLayerPageHide = (event: PageTransitionEvent) => {
+      if (!event.persisted) disposeLayerObjects();
+    };
+    window.addEventListener("pagehide", onLayerPageHide);
+    map.on("unload", disposeLayerObjects);
     getSelectedLayerIds().forEach((id) => {
       void objectLoader!.load(id);
     });
