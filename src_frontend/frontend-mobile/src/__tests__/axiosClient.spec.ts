@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   requestHandler: undefined as ((config: any) => any) | undefined,
+  epoch: 1,
+  onSuccess: undefined as ((response: any) => any) | undefined,
   responseHandler: undefined as ((error: any) => Promise<any>) | undefined,
   post: vi.fn(),
   request: vi.fn(),
@@ -21,7 +23,8 @@ const client = vi.hoisted(() => ({
       }),
     },
     response: {
-      use: vi.fn((_fulfilled: unknown, rejected: (error: any) => Promise<any>) => {
+      use: vi.fn((fulfilled: (response: any) => any, rejected: (error: any) => Promise<any>) => {
+        state.onSuccess = fulfilled;
         state.responseHandler = rejected;
       }),
     },
@@ -36,6 +39,9 @@ vi.mock("axios", () => ({
 }));
 vi.mock("@/stores/auth", () => ({
   useAuthStore: () => ({
+    get identityEpoch() {
+      return state.epoch;
+    },
     logout: state.logout,
     isReauthenticationPending: state.reauthenticationPending,
   }),
@@ -54,6 +60,7 @@ import apiClient from "@/axiosClient";
 void apiClient;
 
 beforeEach(() => {
+  state.epoch = 1;
   state.post.mockReset();
   state.request.mockReset();
   state.logout.mockReset();
@@ -159,5 +166,50 @@ describe("所有者フォームの認証更新", () => {
     expect(state.request).toHaveBeenCalledWith(original);
     expect(original.data).toBe(body);
     expect(state.requestHandler?.(original).headers).not.toHaveProperty("Content-Type");
+  });
+});
+
+describe("認証アカウントの切り替え", () => {
+  it.each(["success", "expired"])("旧アカウントの遅延応答を破棄する (%s)", async (result) => {
+    const config = state.requestHandler!({ url: "/shapes", headers: {} });
+    ++state.epoch;
+    if (result === "success") {
+      await expect(state.onSuccess!({ config, data: ["account-A-record"] })).rejects.toThrow();
+    } else {
+      const error = { config, response: { status: 401, data: { error: "refresh_token_expired" } } };
+      await expect(state.responseHandler!(error)).rejects.toBe(error);
+    }
+    expect(state.logout).not.toHaveBeenCalled();
+    expect(state.request).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "/account/auth",
+    "/layer/read/all",
+    "/layer/masterid",
+    "/shapes?layer_id=l",
+    "/marker/read/all?layer=l",
+  ])("認証・範囲・地物GETはHTTPキャッシュを使わない (%s)", (url) => {
+    expect(state.requestHandler!({ method: "get", url, headers: {} })).toMatchObject({
+      adapter: "fetch",
+      fetchOptions: { cache: "no-store" },
+    });
+  });
+
+  it("Aの更新通信中にBへ切り替えた後は元の要求を再送しない", async () => {
+    let complete!: () => void;
+    state.post.mockReturnValue(
+      new Promise<void>((resolve) => {
+        complete = resolve;
+      }),
+    );
+    const config = state.requestHandler!({ url: "/shapes", headers: {} });
+    const error = { config, response: { status: 401, data: { error: "token_expired" } } };
+    const pending = state.responseHandler!(error);
+    ++state.epoch;
+    complete();
+    await expect(pending).rejects.toBe(error);
+    expect(state.request).not.toHaveBeenCalled();
+    expect(state.logout).not.toHaveBeenCalled();
   });
 });

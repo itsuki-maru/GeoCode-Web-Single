@@ -38,7 +38,12 @@ onUnmounted(() => {
 <template>
   <ImagePreviewFromIframeModal :isOpen="isOpen" :zIndex="1000" @close="emit('close')">
     <div class="content-image-view-from-iframe">
-      <iframe ref="previewIframe" :src="`${baseUrl}${imageSrc}`" frameborder="0"></iframe>
+      <iframe
+        v-if="isOpen && imageSrc"
+        ref="previewIframe"
+        :src="`${baseUrl}${imageSrc}`"
+        frameborder="0"
+      ></iframe>
     </div>
   </ImagePreviewFromIframeModal>
 </template>

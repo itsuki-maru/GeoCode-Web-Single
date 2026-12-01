@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({
   router: {},
 }));
 vi.mock("vue", () => ({ createApp: () => ({ use: api.use, mount: api.mount }) }));
+vi.mock("../stores/auth", () => ({ useAuthStore: vi.fn() }));
 vi.mock("pinia", () => ({ createPinia: () => api.pinia }));
 vi.mock("../App.vue", () => ({ default: {} }));
 vi.mock("../router", () => ({ default: api.router }));

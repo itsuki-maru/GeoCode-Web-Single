@@ -16,6 +16,7 @@ import { useMapObjectStore } from "@/stores/mapobjects";
 import { useLayersStore } from "@/stores/layers";
 import { useShapeStore } from "@/stores/shapes";
 import { useAuthStore } from "@/stores/auth";
+import { mapPersistence } from "@/stores/map-persistence";
 import * as jsonTransfer from "@/utils/json-transfer";
 import { disableTokenUrl, exportJsonUrl } from "@/router/urls";
 import { LAST_ACTIVE_LAYER_STORAGE_KEY } from "@/composables/useLastActiveLayer";
@@ -242,6 +243,7 @@ beforeEach(() => {
   getMarkers = async (id) => ({ data: { [id]: marker(id) } });
   getShapes = async (id) => ({ data: [shape(id)] });
   api.get.mockImplementation((url: string) => {
+    if (url.endsWith("/account/auth")) return Promise.resolve({ data: { id: "user" } });
     if (url === getLayersUrl) return layerResponse;
     if (url === getMasterLayerIdUrl) return Promise.resolve({ data: { id: "master" } });
     if (url.startsWith(getMapObjectsUrl))
@@ -528,7 +530,7 @@ describe("selected layer startup", () => {
     );
     expect(frameComponent().props("srcUrl")).toContain("layer=master&");
     expect([...useShapeStore().shapeList.keys()]).toEqual(["master"]);
-    getShapes = async () => ({ data: [shape("recovered")] });
+    getShapes = async (id) => ({ data: [{ ...shape("recovered"), layer_id: id }] });
     modal.vm.$emit("retrySync");
     await flushPromises();
     expect(modal.props("syncFailed")).toBe(false);
@@ -550,7 +552,7 @@ describe("selected layer startup", () => {
     await flushPromises();
     expect(spinner()).toBe(true);
     expect(modal.props("syncBusy")).toBe(true);
-    pending.resolve({ data: [shape("fresh")] });
+    pending.resolve({ data: [{ ...shape("fresh"), layer_id: "master" }] });
     await flushPromises();
     expect(modal.props("syncBusy")).toBe(false);
     expect(spinner()).toBe(true);
@@ -835,6 +837,319 @@ describe("search responses during layer navigation", () => {
     expect(frameComponent().props("srcUrl")).toContain("layer=b&");
     expect(useMapObjectStore().search).toBeNull();
     expect(useMapObjectStore().mapObjectList.has("b")).toBe(true);
+  });
+});
+
+describe("persistent editor startup", () => {
+  const session = { accountId: "user", generation: "first-login" };
+  const ticket = { ...session, revision: 1, memoryEpoch: 1 };
+  const fetchedAt = new Date(2026, 11, 1, 22, 18).getTime();
+
+  function storage() {
+    vi.spyOn(mapPersistence, "session").mockResolvedValue(session);
+    vi.spyOn(mapPersistence, "begin").mockResolvedValue(ticket);
+    const read = vi.spyOn(mapPersistence, "read");
+    const save = vi.spyOn(mapPersistence, "save").mockResolvedValue(true);
+    return { read, save };
+  }
+
+  it.each([false, true])(
+    "includes a newly created owned layer when opening master (created during GET: %s)",
+    async (duringRead) => {
+      const { read, save } = storage();
+      read.mockResolvedValue(null);
+      localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, "a");
+      mountView();
+      await flushPromises();
+      const fresh = { ...layers.a!, id: "new-layer", layer_name: "new" };
+      const updated = Promise.resolve({ data: { ...layers, [fresh.id]: fresh } });
+      if (!duringRead) layerResponse = updated;
+      const record = { ...marker("new-marker"), layer_id: fresh.id };
+      const drawing = { ...shape("new-shape"), layer_id: fresh.id };
+      getMarkers = async () => {
+        if (duringRead) layerResponse = updated;
+        return { data: { [record.id]: record } };
+      };
+      getShapes = async () => ({ data: [drawing] });
+      api.get.mockClear();
+      await changeLayer("master");
+      expect(dataRequests()).toHaveLength(2);
+      expect(api.get.mock.calls.filter(([url]) => url === getLayersUrl)).toHaveLength(
+        duringRead ? 2 : 1,
+      );
+      expect(initializeFrame).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          markers: { [record.id]: record },
+          shapes: [drawing],
+          scopeKey: "all",
+        }),
+      );
+      expect(useLayersStore().layersList.has(fresh.id)).toBe(true);
+      expect(save.mock.lastCall?.[3]).toEqual(
+        expect.arrayContaining(["master", "a", "b", fresh.id]),
+      );
+    },
+  );
+
+  it.each(["a", "master"])(
+    "restores a full saved scope %s and refreshes both lists on explicit reload",
+    async (layer) => {
+      const { read, save } = storage();
+      const cached = { ...marker("cached"), layer_id: layer };
+      read.mockResolvedValue({ markers: [cached], shapes: [], fetchedAt });
+      localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, layer);
+      mountView();
+      await flushPromises();
+
+      expect(read).toHaveBeenCalledWith(
+        ticket,
+        layer,
+        layer === "master",
+        expect.arrayContaining(["a", "b", "master"]),
+      );
+      expect(dataRequests()).toHaveLength(0);
+      expect(initializeFrame).toHaveBeenCalledWith(
+        expect.objectContaining({
+          markers: { cached },
+          shapes: [],
+        }),
+      );
+      expect([...useMapObjectStore().mapObjectList.keys()]).toEqual(["cached"]);
+      expect(save).not.toHaveBeenCalled();
+      expect(wrapper!.get(".map-contents > .map-fetch-time").text()).toBe("最終取得 12/1 22:18");
+      wrapper!
+        .getComponent({ name: "MapToolbar" })
+        .vm.$emit("reloadMap", frameComponent().props("srcUrl"), true);
+      await flushPromises();
+
+      expect(dataRequests()).toHaveLength(2);
+      expect(initializeFrame).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          markers: { [layer]: marker(layer) },
+          shapes: [shape(layer)],
+        }),
+      );
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(wrapper!.get(".map-fetch-time time").attributes("datetime")).toBe(
+        new Date(save.mock.calls[0]![6]).toISOString(),
+      );
+    },
+  );
+
+  it("treats a fully saved empty scope as loaded", async () => {
+    const { read, save } = storage();
+    read.mockResolvedValue({ markers: [], shapes: [], fetchedAt });
+    mountView();
+    await flushPromises();
+    expect(dataRequests()).toHaveLength(0);
+    expect(initializeFrame).toHaveBeenCalledWith(
+      expect.objectContaining({ markers: {}, shapes: [] }),
+    );
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("retries the same layer from the network when its restored snapshot cannot initialize the map", async () => {
+    const { read, save } = storage();
+    read.mockResolvedValue({ markers: [], shapes: [], fetchedAt });
+    const invalidate = vi.spyOn(mapPersistence, "invalidate").mockResolvedValue();
+    initializeFrame.mockResolvedValueOnce(false);
+    localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, "a");
+    mountView();
+    await flushPromises();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(dataRequests()).toHaveLength(2);
+    expect(initializeFrame).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scopeKey: "a",
+        markers: { a: marker("a") },
+        shapes: [shape("a")],
+      }),
+    );
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses an in-memory scope until another tab's write is observed, then fetches it before republishing", async () => {
+    const { read, save } = storage();
+    read.mockResolvedValue(null);
+    localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, "a");
+    mountView();
+    await flushPromises();
+    await changeLayer("b");
+    await changeLayer("a");
+    expect(dataRequests()).toHaveLength(4);
+    expect(save.mock.lastCall?.at(-1)).toBe(false);
+    await changeLayer("b");
+    vi.mocked(mapPersistence.begin).mockResolvedValue({ ...ticket, revision: 5, memoryEpoch: 2 });
+    getMarkers = async () => ({ data: {} });
+    getShapes = async () => ({ data: [] });
+    await changeLayer("a");
+    expect(dataRequests()).toHaveLength(6);
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ memoryEpoch: 2 }),
+      "a",
+      false,
+      expect.any(Array),
+      [],
+      [],
+      expect.any(Number),
+      true,
+    );
+  });
+
+  it("bypasses a saved empty snapshot on a browser reload", async () => {
+    Object.defineProperty(performance, "getEntriesByType", {
+      value: () => [{ type: "reload" }],
+      configurable: true,
+    });
+    try {
+      const { read, save } = storage();
+      read.mockResolvedValue({ markers: [], shapes: [], fetchedAt });
+      mountView();
+      await flushPromises();
+      expect(read).not.toHaveBeenCalled();
+      expect(dataRequests()).toHaveLength(2);
+      expect(save).toHaveBeenCalledTimes(1);
+    } finally {
+      Reflect.deleteProperty(performance, "getEntriesByType");
+    }
+  });
+
+  it("retains both displayed originals and the saved generation when one side of a reload fails", async () => {
+    const { read, save } = storage();
+    const old = { ...marker("old"), layer_id: "master" };
+    read.mockResolvedValue({ markers: [old], shapes: [], fetchedAt });
+    mountView();
+    await flushPromises();
+    const replacement = { ...marker("replacement"), layer_id: "master" };
+    getMarkers = async () => ({ data: { replacement } });
+    getShapes = async () => {
+      throw Error("offline");
+    };
+    wrapper!
+      .getComponent({ name: "MapToolbar" })
+      .vm.$emit("reloadMap", frameComponent().props("srcUrl"), true);
+    await flushPromises();
+
+    expect(dataRequests()).toHaveLength(2);
+    expect([...useMapObjectStore().mapObjectList.keys()]).toEqual(["old"]);
+    expect(initializeFrame).toHaveBeenCalledTimes(1);
+    expect(save).not.toHaveBeenCalled();
+    expect(wrapper!.get(".map-fetch-time time").attributes("datetime")).toBe(
+      new Date(fetchedAt).toISOString(),
+    );
+  });
+
+  it("does not replace a committed snapshot on a failed iframe application", async () => {
+    const { read, save } = storage();
+    read.mockResolvedValue(null);
+    initializeFrame.mockResolvedValue(false);
+    mountView();
+    await flushPromises();
+    expect(dataRequests()).toHaveLength(2);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("drops A's delayed disk read after logout and B's login", async () => {
+    const { read, save } = storage();
+    const pending = deferred<{
+      markers: ReturnType<typeof marker>[];
+      shapes: [];
+      fetchedAt: number;
+    }>();
+    read.mockReturnValue(pending.promise);
+    mountView();
+    await flushPromises();
+    expect(read).toHaveBeenCalledTimes(1);
+    const auth = useAuthStore();
+    auth.logout();
+    auth.login();
+    auth.setAccount("B");
+    pending.resolve({ markers: [marker("master")], shapes: [], fetchedAt });
+    await flushPromises();
+    expect(auth.accountId).toBe("B");
+    expect(useMapObjectStore().mapObjectList.size).toBe(0);
+    expect(wrapper!.find(".map-fetch-time").exists()).toBe(false);
+    expect(useShapeStore().shapeList.size).toBe(0);
+    expect(frameComponent().props("srcUrl")).toBe("");
+    expect(initializeFrame).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(dataRequests()).toHaveLength(0);
+  });
+
+  it("starts B from B's records after A's refresh token expires", async () => {
+    const { read, save } = storage();
+    vi.mocked(mapPersistence.session).mockImplementation(async (accountId) => ({
+      accountId,
+      generation: accountId,
+    }));
+    vi.mocked(mapPersistence.begin).mockImplementation(async (owner) => ({
+      ...owner,
+      revision: 1,
+      memoryEpoch: 1,
+    }));
+    const aRecord = { ...marker("A-private"), layer_id: "master" };
+    read.mockImplementation(async (request) =>
+      request.accountId === "user" ? { markers: [aRecord], shapes: [], fetchedAt } : null,
+    );
+    mountView();
+    await flushPromises();
+    expect(useMapObjectStore().getById("A-private")).toEqual(aRecord);
+
+    const get = api.get.getMockImplementation()!;
+    api.isAxiosError.mockReturnValue(true);
+    api.get.mockImplementation((url: string) =>
+      url.endsWith("/account/auth")
+        ? Promise.reject({ response: { status: 401, data: { error: "refresh_token_expired" } } })
+        : get(url),
+    );
+    wrapper!
+      .getComponent({ name: "MapToolbar" })
+      .vm.$emit("reloadMap", frameComponent().props("srcUrl"), true);
+    await flushPromises();
+    expect(useAuthStore().isAuthenticated).toBe(false);
+    expect(frameComponent().props("srcUrl")).toBe("");
+    expect(useMapObjectStore().recordCache.records.size).toBe(0);
+    wrapper!.unmount();
+    wrapper = undefined;
+    useAuthStore().login();
+    read.mockClear();
+    initializeFrame.mockClear();
+    api.get.mockImplementation((url: string) => {
+      if (url.endsWith("/account/auth")) return Promise.resolve({ data: { id: "B" } });
+      if (url === getLayersUrl)
+        return Promise.resolve({ data: { master: { ...layers.master!, user_id: "B" } } });
+      return get(url);
+    });
+    const bRecord = { ...marker("B-own"), layer_id: "master" };
+    getMarkers = async () => ({ data: { [bRecord.id]: bRecord } });
+    getShapes = async () => ({ data: [] });
+    mountView();
+    await flushPromises();
+    expect(dataRequests()).toHaveLength(2);
+    expect(read).not.toHaveBeenCalled();
+    expect(vi.mocked(mapPersistence.begin).mock.lastCall?.[0].accountId).toBe("B");
+    expect(useMapObjectStore().getById("A-private")).toBeUndefined();
+    expect([...useMapObjectStore().mapObjectList.keys()]).toEqual(["B-own"]);
+    expect(initializeFrame).toHaveBeenCalledTimes(1);
+    expect(initializeFrame).toHaveBeenCalledWith(
+      expect.objectContaining({ markers: { "B-own": bRecord } }),
+    );
+    expect(save.mock.lastCall?.[0].accountId).toBe("B");
+  });
+
+  it("does not restore the previous account when online identity is unavailable", async () => {
+    const { read } = storage();
+    const get = api.get.getMockImplementation()!;
+    api.get.mockImplementation((url: string) =>
+      url.endsWith("/account/auth") ? { data: {} } : get(url),
+    );
+    mountView();
+    await flushPromises();
+    expect(dataRequests()).toHaveLength(0);
+    expect(read).not.toHaveBeenCalled();
+    expect(frameComponent().props("srcUrl")).toBe("");
+    expect(useAuthStore().isAuthenticated).toBe(false);
   });
 });
 

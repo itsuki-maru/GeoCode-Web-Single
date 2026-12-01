@@ -3,6 +3,7 @@ import { useRouter } from "vue-router";
 import { provide, onMounted, onUnmounted, ref } from "vue";
 import { assetsUrl } from "@/setting";
 import { disableTokenUrl, externalSiteUrl } from "@/router/urls";
+import { useAuthStore } from "./stores/auth";
 import { useApplicationInitStore } from "./stores/appInits";
 import apiClient from "@/axiosClient";
 import ExternalSiteUrlSettingModal from "@/components/site/ExternalSiteUrlSettingModal.vue";
@@ -45,6 +46,7 @@ const onOpenCloseMemoModal = (): void => {
 };
 
 async function loginRedirect(): Promise<void> {
+  useAuthStore().logout();
   try {
     await apiClient.post(disableTokenUrl);
   } catch (error) {

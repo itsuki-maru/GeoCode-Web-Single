@@ -4,11 +4,17 @@ import App from "./App.vue";
 import router from "./router";
 import { assetsUrl } from "@/setting";
 import { useApplicationInitStore } from "./stores/appInits";
+import { useAuthStore } from "./stores/auth";
+import { watchMapAccount } from "./stores/map-persistence";
 
 const app = createApp(App);
 const pinia = createPinia();
 app.use(pinia);
 app.use(router);
+watchMapAccount(() => {
+  useAuthStore(pinia).logout(false);
+  void router.replace("/account/login");
+});
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {

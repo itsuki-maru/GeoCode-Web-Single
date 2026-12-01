@@ -1,9 +1,11 @@
 import { defineStore } from "pinia";
-import { markRaw } from "vue";
+import { markRaw, toRaw } from "vue";
 import type { ShapeData, ShapeGeoJson } from "@/interface";
 import { shapeUrl, shapesUrl } from "@/router/urls";
 import apiClient from "@/axiosClient";
 import { MapRecordCache } from "./map-record-cache";
+import type { RecordOwnership } from "./map-record-cache";
+import { patchMapRecord } from "./map-persistence";
 import { MapTableChanges } from "./map-table-changes";
 
 export const useShapeStore = defineStore("shapes", {
@@ -47,6 +49,18 @@ export const useShapeStore = defineStore("shapes", {
       this.recordCache.invalidate();
       ++this.loadRevision;
     },
+    hasLoadedScope(layerId: string, all: boolean) {
+      return this.recordCache.hasLoadedScope(layerId, all);
+    },
+    restoreScope(layerId: string, all: boolean, records: ShapeData[]) {
+      return this.recordCache.restoreScope(layerId, all, records);
+    },
+    getScopeFetchedAt(layerId: string, all: boolean) {
+      return this.recordCache.fetchedAt(layerId, all);
+    },
+    setScopeFetchedAt(layerId: string, all: boolean, fetchedAt: number) {
+      this.recordCache.setFetchedAt(layerId, all, fetchedAt);
+    },
     getScopeRecords(layerId?: string, isMaster?: boolean): ShapeData[] {
       return this.recordCache.getRecords(
         layerId ?? this.activeLayerId,
@@ -69,6 +83,7 @@ export const useShapeStore = defineStore("shapes", {
     },
     upsertRecord(record: ShapeData) {
       if (!this.recordCache.upsert(record)) return false;
+      patchMapRecord(this.recordCache.accountId, "shape", record.id, toRaw(record));
       this.mutationVersions.set(record.id, ++this.mutationRevision);
       this.dirtyIds.add(record.id);
       if (this.activeIsMaster || record.layer_id === this.activeLayerId)
@@ -79,6 +94,7 @@ export const useShapeStore = defineStore("shapes", {
     },
     removeRecord(id: string) {
       this.recordCache.remove(id);
+      patchMapRecord(this.recordCache.accountId, "shape", id, null);
       this.mutationVersions.set(id, ++this.mutationRevision);
       this.dirtyIds.add(id);
       this.shapeList.delete(id);
@@ -89,6 +105,7 @@ export const useShapeStore = defineStore("shapes", {
       isMaster = true,
       signal?: AbortSignal,
       force = false,
+      ownership?: RecordOwnership,
     ): Promise<boolean> {
       const revision = ++this.loadRevision;
       this.activeLayerId = layerId;
@@ -107,6 +124,7 @@ export const useShapeStore = defineStore("shapes", {
           return response.data;
         },
         force,
+        ownership,
       );
       if (!loaded || signal?.aborted || revision !== this.loadRevision) return false;
       this.refreshVisibleRecords();
