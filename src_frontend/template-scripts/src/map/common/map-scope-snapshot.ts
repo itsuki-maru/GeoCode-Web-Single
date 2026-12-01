@@ -5,11 +5,21 @@ import type {
 } from "./map-record-persistence";
 
 interface RecordScope<T> {
+  recordCache: {
+    readonly invalidationEpoch: number;
+    checkOwnedLayers(ownedLayers: ReadonlySet<string>): void;
+  };
   mutationRevision: number;
   invalidateCache(): void;
   hasLoadedScope(layer: string, master: boolean): boolean;
   getScopeRecords(layer: string, master: boolean): T[];
-  restoreScope(layer: string, master: boolean, records: T[]): boolean;
+  canRestoreScope(layer: string, master: boolean): boolean;
+  restoreScope(
+    layer: string,
+    master: boolean,
+    records: T[],
+    ownedLayers: ReadonlySet<string>,
+  ): boolean;
   getScopeFetchedAt(layer: string, master: boolean): number | null;
   setScopeFetchedAt(layer: string, master: boolean, timestamp: number): void;
 }
@@ -25,7 +35,7 @@ interface ScopeKey {
 const observedScopes = new WeakMap<object, { generation: string; epoch: number }>();
 
 /**
- * 正常に認証した初回起動でだけ端末の原本を復元する。
+ * 認証済みの表示範囲について、メモリにない地物を端末の保存分から復元する。
  * 保存世代は両方の一覧を取得する前に確認し、別タブの変更を巻き戻さない。
  */
 export class MapScopeSnapshot<
@@ -43,17 +53,21 @@ export class MapScopeSnapshot<
 
   async prepare(key: ScopeKey, allowRestore: boolean, current: () => boolean) {
     const { accountId, layer, master, ownedLayers } = key;
+    const owned = new Set(ownedLayers);
+    this.markers.recordCache.checkOwnedLayers(owned);
+    this.shapes.recordCache.checkOwnedLayers(owned);
     const markerRevision = this.markers.mutationRevision;
     const shapeRevision = this.shapes.mutationRevision;
     const session = await this.verifiedSession(accountId);
     if (current()) this.session = session;
     const ticket = session && current() ? await this.db.begin(session) : null;
+    let foreignChange = false;
     if (ticket && current()) {
       const memoryLoaded =
         this.markers.hasLoadedScope(layer, master) || this.shapes.hasLoadedScope(layer, master);
       const observed = observedScopes.get(this.markers);
-      const foreignChange =
-        observed &&
+      foreignChange =
+        !!observed &&
         (observed.generation !== ticket.generation || observed.epoch !== ticket.memoryEpoch);
       if (!observed || foreignChange || ticket.pendingInvalidation) {
         // 範囲を切り替える途中でも、別タブで変更された原本を後の選択で再利用しない。
@@ -64,29 +78,39 @@ export class MapScopeSnapshot<
         generation: ticket.generation,
         epoch: ticket.memoryEpoch,
       });
-      if (foreignChange || (!observed && memoryLoaded) || ticket.pendingInvalidation)
+      if (
+        (observed && observed.generation !== ticket.generation) ||
+        (!observed && memoryLoaded) ||
+        ticket.pendingInvalidation
+      )
         return { ticket, restored: false, forceFetch: true };
     }
     if (
       !ticket ||
       !current() ||
       !allowRestore ||
-      this.markers.hasLoadedScope(layer, master) ||
-      this.shapes.hasLoadedScope(layer, master)
+      (this.markers.hasLoadedScope(layer, master) && this.shapes.hasLoadedScope(layer, master))
     ) {
-      return { ticket, restored: false, forceFetch: false };
+      return { ticket, restored: false, forceFetch: foreignChange };
     }
+    const markerEpoch = this.markers.recordCache.invalidationEpoch;
+    const shapeEpoch = this.shapes.recordCache.invalidationEpoch;
     const saved = await this.db.read(ticket, layer, master, ownedLayers);
     if (
       !saved ||
       !current() ||
+      markerEpoch !== this.markers.recordCache.invalidationEpoch ||
+      shapeEpoch !== this.shapes.recordCache.invalidationEpoch ||
+      !this.markers.canRestoreScope(layer, master) ||
+      !this.shapes.canRestoreScope(layer, master) ||
       this.markers.mutationRevision !== markerRevision ||
       this.shapes.mutationRevision !== shapeRevision
     ) {
-      return { ticket, restored: false, forceFetch: false };
+      return { ticket, restored: false, forceFetch: foreignChange };
     }
-    const markersRestored = this.markers.restoreScope(layer, master, saved.markers);
-    const restored = markersRestored && this.shapes.restoreScope(layer, master, saved.shapes);
+    const markersRestored = this.markers.restoreScope(layer, master, saved.markers, owned);
+    const restored =
+      markersRestored && this.shapes.restoreScope(layer, master, saved.shapes, owned);
     if (restored) {
       this.markers.setScopeFetchedAt(layer, master, saved.fetchedAt);
       this.shapes.setScopeFetchedAt(layer, master, saved.fetchedAt);

@@ -95,8 +95,16 @@ export const useMapObjectStore = defineStore("mapobjects", {
     hasLoadedScope(layerId: string, all: boolean) {
       return this.recordCache.hasLoadedScope(layerId, all);
     },
-    restoreScope(layerId: string, all: boolean, records: MapObjectData[]) {
-      return this.recordCache.restoreScope(layerId, all, records);
+    canRestoreScope(layerId: string, all: boolean) {
+      return this.recordCache.canRestoreScope(layerId, all);
+    },
+    restoreScope(
+      layerId: string,
+      all: boolean,
+      records: MapObjectData[],
+      ownedLayers: ReadonlySet<string>,
+    ) {
+      return this.recordCache.restoreScope(layerId, all, records, ownedLayers);
     },
     getScopeFetchedAt(layerId: string, all: boolean) {
       return this.recordCache.fetchedAt(layerId, all);
@@ -225,10 +233,24 @@ export const useMapObjectStore = defineStore("mapobjects", {
       this.activeLayerId = layerId;
       this.activeIsMaster = isMaster;
       this.recordCache.setActive(layerId, isMaster);
+      const loaded = await this.loadScope(layerId, isMaster, signal, force, ownership);
+      if (!loaded || signal?.aborted || revision !== this.loadRevision) return false;
+      this.clearSearch();
+      this.refreshSearchResults(true);
+      return true;
+    },
+    async loadScope(
+      layerId: string,
+      isMaster: boolean,
+      signal?: AbortSignal,
+      force = false,
+      ownership?: RecordOwnership,
+      cancelWhenUnused = false,
+    ): Promise<boolean> {
       const url = layerId
         ? `${getMapObjectsUrl}?layer=${encodeURIComponent(layerId)}&is_master=${isMaster}`
         : getMapObjectsUrl;
-      const loaded = await this.recordCache.load(
+      return this.recordCache.load(
         layerId,
         isMaster,
         async (transportSignal) => {
@@ -239,11 +261,8 @@ export const useMapObjectStore = defineStore("mapobjects", {
         },
         force,
         ownership,
+        cancelWhenUnused ? signal : undefined,
       );
-      if (!loaded || signal?.aborted || revision !== this.loadRevision) return false;
-      this.clearSearch();
-      this.refreshSearchResults(true);
-      return true;
     },
     async queryWordMapObject(query1 = "", query2 = "", activeLayer: string): Promise<boolean> {
       const revision = ++this.loadRevision,

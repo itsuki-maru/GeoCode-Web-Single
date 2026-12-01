@@ -52,8 +52,16 @@ export const useShapeStore = defineStore("shapes", {
     hasLoadedScope(layerId: string, all: boolean) {
       return this.recordCache.hasLoadedScope(layerId, all);
     },
-    restoreScope(layerId: string, all: boolean, records: ShapeData[]) {
-      return this.recordCache.restoreScope(layerId, all, records);
+    canRestoreScope(layerId: string, all: boolean) {
+      return this.recordCache.canRestoreScope(layerId, all);
+    },
+    restoreScope(
+      layerId: string,
+      all: boolean,
+      records: ShapeData[],
+      ownedLayers: ReadonlySet<string>,
+    ) {
+      return this.recordCache.restoreScope(layerId, all, records, ownedLayers);
     },
     getScopeFetchedAt(layerId: string, all: boolean) {
       return this.recordCache.fetchedAt(layerId, all);
@@ -111,9 +119,22 @@ export const useShapeStore = defineStore("shapes", {
       this.activeLayerId = layerId;
       this.activeIsMaster = isMaster;
       this.recordCache.setActive(layerId, isMaster);
+      const loaded = await this.loadScope(layerId, isMaster, signal, force, ownership);
+      if (!loaded || signal?.aborted || revision !== this.loadRevision) return false;
+      this.refreshVisibleRecords();
+      return true;
+    },
+    async loadScope(
+      layerId: string,
+      isMaster: boolean,
+      signal?: AbortSignal,
+      force = false,
+      ownership?: RecordOwnership,
+      cancelWhenUnused = false,
+    ): Promise<boolean> {
       const params = new URLSearchParams({ is_master: String(isMaster) });
       if (layerId) params.set("layer_id", layerId);
-      const loaded = await this.recordCache.load(
+      return this.recordCache.load(
         layerId,
         isMaster,
         async (transportSignal) => {
@@ -125,10 +146,8 @@ export const useShapeStore = defineStore("shapes", {
         },
         force,
         ownership,
+        cancelWhenUnused ? signal : undefined,
       );
-      if (!loaded || signal?.aborted || revision !== this.loadRevision) return false;
-      this.refreshVisibleRecords();
-      return true;
     },
     async updateShape(
       id: string,

@@ -373,13 +373,27 @@ const reloadMap = async (
       if (!(await refreshOwnedLayers())) return false;
     }
     if (!layersStore.layersList.has(selectedLayerId)) return false;
+    // メモリに全件がないときは、master の保存範囲を現在の所有レイヤと照合する。
+    if (
+      absolute &&
+      isMaster &&
+      !initialScope &&
+      !metadataRefreshed &&
+      !forceDataReload &&
+      !(
+        mapobjStore.hasLoadedScope(selectedLayerId, true) &&
+        shapeStore.hasLoadedScope(selectedLayerId, true)
+      ) &&
+      !(await refreshOwnedLayers())
+    )
+      return false;
     const ownedLayers = [...layersStore.layersList.keys()];
     const key = { accountId, layer: selectedLayerId, master: isMaster, ownedLayers };
     const ownership: RecordOwnership = { accountId, layerIds: new Set(ownedLayers) };
     const needsSnapshot =
       absolute && (initialScope || forceDataReload || displayedLayerId !== selectedLayerId);
     const prepared = needsSnapshot
-      ? await diskSnapshot.prepare(key, initialScope && !forceDataReload, isCurrent)
+      ? await diskSnapshot.prepare(key, !forceDataReload, isCurrent)
       : null;
     if (!isCurrent()) return false;
     const serverRead =
@@ -395,14 +409,6 @@ const reloadMap = async (
           ownership.layerIds = new Set(key.ownedLayers);
           return ownership.layerIds;
         };
-        // 起動後に別端末で増えたレイヤを、初めて開くマスターの取得範囲へ含める。
-        if (
-          !initialScope &&
-          !metadataRefreshed &&
-          !forceDataReload &&
-          !(await refreshMasterScope())
-        )
-          return false;
         let recheck: Promise<ReadonlySet<string> | null> | undefined;
         // メタデータと地物のリクエストの間にも追加できる。サーバー応答本体は再利用する。
         ownership.refreshLayerIds = () => (recheck ??= refreshMasterScope());
@@ -412,6 +418,12 @@ const reloadMap = async (
         ownership.pair = new MapReadPair(controller.signal);
         mapobjStore.invalidateCache();
         shapeStore.invalidateCache();
+      } else if (
+        mapobjStore.recordCache.needsNewRead(selectedLayerId, isMaster) &&
+        shapeStore.recordCache.needsNewRead(selectedLayerId, isMaster)
+      ) {
+        // 両方を初めて読む場合も、片側だけ成功した範囲をキャッシュに残さない。
+        ownership.pair = new MapReadPair();
       }
       const [markersLoaded, shapesLoaded] = await Promise.all([
         mapobjStore.queryMapObject(
@@ -492,7 +504,7 @@ const reloadMap = async (
       displayedMapUrl = destination;
       if (absolute) {
         const fetchedAt = diskSnapshot.fetchedAt(selectedLayerId, isMaster);
-        if (fetchedAt && prepared?.ticket && !prepared.restored) {
+        if (serverRead && fetchedAt && prepared?.ticket) {
           void diskSnapshot.save(prepared.ticket, key, fetchedAt, serverRead);
         }
         displayedQuery = { query1: "", query2: "" };

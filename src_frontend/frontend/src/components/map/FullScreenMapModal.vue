@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { mapAnatherLayerUrl } from "@/router/urls";
+import type { MapObjectData, ShapeData } from "@/interface";
 import {
   isShareMapSnapshot,
   type ShareMapSnapshot,
@@ -9,6 +10,11 @@ import {
 const props = defineProps<{
   isOpen: boolean;
   closeBlocked?: boolean;
+  loadLayer?: (
+    layerId: string,
+    accountId: string,
+    signal: AbortSignal,
+  ) => Promise<{ markers: Record<string, MapObjectData>; shapes: ShapeData[] }>;
 }>();
 
 const emit = defineEmits<{
@@ -24,6 +30,28 @@ let closeBridgeReady = false;
 let sessionId = 0;
 let requestSequence = 0;
 let closeTimer: number | undefined;
+const layerReads = new Set<AbortController>();
+
+const cancelLayerReads = () => {
+  for (const controller of layerReads) controller.abort();
+};
+
+async function replyWithLayer(layerId: string, accountId: string, port: MessagePort) {
+  const controller = new AbortController();
+  layerReads.add(controller);
+  port.onmessage = ({ data }) => {
+    if (data === "cancel") controller.abort();
+  };
+  try {
+    const data = await props.loadLayer!(layerId, accountId, controller.signal);
+    if (!controller.signal.aborted) port.postMessage(data);
+  } catch {
+    if (!controller.signal.aborted) port.postMessage(null);
+  } finally {
+    port.close();
+    layerReads.delete(controller);
+  }
+}
 
 const sendToMap = (message: Record<string, unknown>): void => {
   const iframe = mapIframe.value;
@@ -79,6 +107,12 @@ const handleMessage = (event: MessageEvent): void => {
   if (!props.isOpen || !iframe?.contentWindow || event.source !== iframe.contentWindow) return;
   if (event.origin !== new URL(iframe.src, window.location.href).origin) return;
   const data = event.data;
+  if (data?.type === "readOnlyLoadLayer" && props.loadLayer) {
+    const port = event.ports[0];
+    if (port && typeof data.layerId === "string" && typeof data.accountId === "string")
+      void replyWithLayer(data.layerId, data.accountId, port);
+    return;
+  }
   if (data?.type === "shareMapSnapshot" && isShareMapSnapshot(data.snapshot)) {
     emit("share", data.snapshot);
     return;
@@ -97,7 +131,14 @@ const handleMessage = (event: MessageEvent): void => {
   }
 };
 
-watch(() => props.isOpen, resetCloseBridge, { immediate: true, flush: "sync" });
+watch(
+  () => props.isOpen,
+  () => {
+    cancelLayerReads();
+    resetCloseBridge();
+  },
+  { immediate: true, flush: "sync" },
+);
 watch(
   () => props.closeBlocked,
   (blocked) => {
@@ -106,6 +147,7 @@ watch(
 );
 onMounted(() => window.addEventListener("message", handleMessage));
 onUnmounted(() => {
+  cancelLayerReads();
   clearCloseRequest();
   window.removeEventListener("message", handleMessage);
 });
@@ -116,7 +158,7 @@ onUnmounted(() => {
     <iframe
       ref="mapIframe"
       class="content-fullscreen-map"
-      :src="mapAnatherLayerUrl"
+      :src="loadLayer ? mapAnatherLayerUrl + '?parent_layers=1' : mapAnatherLayerUrl"
       title="全画面地図"
       frameborder="0"
       @load="onFrameLoad"

@@ -1092,7 +1092,7 @@ describe("persistent editor startup", () => {
     await changeLayer("b");
     await changeLayer("a");
     expect(dataRequests()).toHaveLength(4);
-    expect(save.mock.lastCall?.at(-1)).toBe(false);
+    expect(save).toHaveBeenCalledTimes(2);
     await changeLayer("b");
     vi.mocked(mapPersistence.begin).mockResolvedValue({ ...ticket, revision: 5, memoryEpoch: 2 });
     getMarkers = async () => ({ data: {} });

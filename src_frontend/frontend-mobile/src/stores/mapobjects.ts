@@ -95,8 +95,16 @@ export const useMapObjectStore = defineStore("mapobjects", {
     hasLoadedScope(layerId: string, all: boolean) {
       return this.recordCache.hasLoadedScope(layerId, all);
     },
-    restoreScope(layerId: string, all: boolean, records: MapObjectData[]) {
-      return this.recordCache.restoreScope(layerId, all, records);
+    canRestoreScope(layerId: string, all: boolean) {
+      return this.recordCache.canRestoreScope(layerId, all);
+    },
+    restoreScope(
+      layerId: string,
+      all: boolean,
+      records: MapObjectData[],
+      ownedLayers: ReadonlySet<string>,
+    ) {
+      return this.recordCache.restoreScope(layerId, all, records, ownedLayers);
     },
     getScopeFetchedAt(layerId: string, all: boolean) {
       return this.recordCache.fetchedAt(layerId, all);

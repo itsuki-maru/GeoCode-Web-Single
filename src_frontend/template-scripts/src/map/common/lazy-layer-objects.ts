@@ -5,6 +5,47 @@ export interface LayerObjects {
   shapes: ShapeRecord[];
 }
 
+export type LayerObjectLoader = (layerId: string, signal: AbortSignal) => Promise<LayerObjects>;
+
+export function isLayerObjects(value: unknown, layerId: string): value is LayerObjects {
+  if (!value || typeof value !== "object") return false;
+  const { markers, shapes } = value as Partial<LayerObjects>;
+  return (
+    !!markers &&
+    typeof markers === "object" &&
+    !Array.isArray(markers) &&
+    Array.isArray(shapes) &&
+    Object.entries(markers).every(
+      ([id, record]) => record?.id === id && record.layer_id === layerId,
+    ) &&
+    shapes.every((record) => typeof record?.id === "string" && record.layer_id === layerId)
+  );
+}
+
+export async function fetchLayerObjects(
+  id: string,
+  signal: AbortSignal,
+  fetchData: typeof fetch = fetch,
+): Promise<LayerObjects> {
+  const read = async (url: string) => {
+    const response = await fetchData(url, {
+      credentials: "same-origin",
+      cache: "no-store",
+      signal,
+    });
+    if (!response.ok) throw new Error(`Layer request failed: ${response.status}`);
+    return response.json();
+  };
+  // マスターグループも含め、実際のグループ ID で絞り込む。
+  const [markers, shapes] = await Promise.all([
+    read(`/marker/read/all?${new URLSearchParams({ layer: id, is_master: "false" })}`),
+    read(`/shapes?${new URLSearchParams({ layer_id: id, is_master: "false" })}`),
+  ]);
+  const data = { markers, shapes };
+  if (!isLayerObjects(data, id)) throw new Error("Invalid layer data");
+  return data;
+}
+
 export type LayerLoadState = "idle" | "loading" | "loaded" | "error";
 
 interface Options {
@@ -13,6 +54,7 @@ interface Options {
   apply(layerId: string, data: LayerObjects): void;
   onChange(): void;
   fetchData?: typeof fetch;
+  loadLayer?: LayerObjectLoader;
   concurrency?: number;
   timeoutMs?: number;
 }
@@ -24,6 +66,7 @@ export function createLazyLayerObjects({
   apply,
   onChange,
   fetchData = (...args) => fetch(...args),
+  loadLayer = (id, signal) => fetchLayerObjects(id, signal, fetchData),
   concurrency = 4,
   timeoutMs = 30000,
 }: Options) {
@@ -56,42 +99,11 @@ export function createLazyLayerObjects({
         const controller = new AbortController();
         controllers.add(controller);
         const timer = setTimeout(() => controller.abort(), timeoutMs);
-        const read = async (url: string) => {
-          const response = await fetchData(url, {
-            credentials: "same-origin",
-            cache: "no-store",
-            signal: controller.signal,
-          });
-          if (!response.ok) throw new Error(`Layer request failed: ${response.status}`);
-          return response.json();
-        };
         void (async () => {
           try {
-            // マスターグループも含め、実際のグループ ID で必ず絞り込む。
-            const [markers, shapes] = await Promise.all([
-              read(`/marker/read/all?${new URLSearchParams({ layer: id, is_master: "false" })}`),
-              read(`/shapes?${new URLSearchParams({ layer_id: id, is_master: "false" })}`),
-            ]);
+            const data = await loadLayer(id, controller.signal);
             if (disposed || controller.signal.aborted) throw new Error("Layer request aborted");
-            if (
-              !markers ||
-              typeof markers !== "object" ||
-              Array.isArray(markers) ||
-              !Array.isArray(shapes)
-            ) {
-              throw new Error("Invalid layer data");
-            }
-            if (
-              Object.values(markers).some(
-                (record: any) => !record || typeof record.id !== "string" || record.layer_id !== id,
-              ) ||
-              shapes.some(
-                (record: any) => !record || typeof record.id !== "string" || record.layer_id !== id,
-              )
-            ) {
-              throw new Error("Unexpected layer in response");
-            }
-            apply(id, { markers, shapes });
+            apply(id, data);
             entry.state = "loaded";
           } catch {
             entry.state = "error";

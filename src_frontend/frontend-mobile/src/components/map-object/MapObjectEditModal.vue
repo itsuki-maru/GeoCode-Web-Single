@@ -321,7 +321,10 @@ const saveMapObject = async (keepOpen = false): Promise<boolean> => {
       ...(bodyEdit() ? ([bodyEdit()] as const) : []),
     );
     if (!updatedShape) {
-      emit("message", "図形情報を更新できませんでした。");
+      emit(
+        "message",
+        "図形情報を更新できませんでした。対象はすでに削除された可能性があります。地図を再読み込みしてください。",
+      );
       return false;
     }
     updatePayload = {
@@ -344,7 +347,10 @@ const saveMapObject = async (keepOpen = false): Promise<boolean> => {
       ...(bodyEdit() ? ([bodyEdit()] as const) : []),
     );
     if (!updatedMarker) {
-      emit("message", "マーカー情報を更新できませんでした。");
+      emit(
+        "message",
+        "マーカー情報を更新できませんでした。対象はすでに削除された可能性があります。地図を再読み込みしてください。",
+      );
       return false;
     }
     updatePayload = {

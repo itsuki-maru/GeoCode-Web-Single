@@ -47,6 +47,28 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 describe("canonical map data cache", () => {
+  it.each([false, true])(
+    "別画面の中断時に編集地図が同じGETを利用中かを確認する（共有=%s）",
+    async (shared) => {
+      const store = useMapObjectStore();
+      const pending = deferred<{ data: Record<string, ReturnType<typeof marker>> }>();
+      api.get.mockReturnValueOnce(pending.promise);
+      const reader = new AbortController();
+      const background = store.loadScope("a", false, reader.signal, false, undefined, true);
+      await Promise.resolve();
+      const transport = api.get.mock.lastCall![1].signal as AbortSignal;
+      const foreground = shared ? store.queryMapObject("a", false) : undefined;
+      reader.abort();
+      expect(await background).toBe(false);
+      expect(transport.aborted).toBe(!shared);
+      api.get.mockResolvedValueOnce({ data: { b: marker("b") } });
+      const retry = foreground ?? store.queryMapObject("a", false);
+      pending.resolve({ data: { a: marker("a") } });
+      expect(await retry).toBe(true);
+      expect([...store.mapObjectList.keys()]).toEqual([shared ? "a" : "b"]);
+      expect(api.get).toHaveBeenCalledTimes(shared ? 1 : 2);
+    },
+  );
   it("reuses full and empty scopes and derives a layer from a full list", async () => {
     const store = useMapObjectStore();
     api.get.mockResolvedValueOnce({ data: { one: marker("one"), two: marker("two", "b") } });
@@ -177,6 +199,19 @@ describe("canonical map data cache", () => {
     api.get.mockResolvedValueOnce({ data: {} });
     await store.queryMapObject("layer-0", false);
     expect(api.get).toHaveBeenCalledTimes(11);
+  });
+  it("多数の個別レイヤを表示しても取得済みのmasterを保持する", async () => {
+    const store = useMapObjectStore();
+    const records = Array.from({ length: 12 }, (_, i) => marker("id-" + i, "layer-" + i));
+    api.get.mockResolvedValueOnce({ data: Object.fromEntries(records.map((m) => [m.id, m])) });
+    await store.queryMapObject("master", true);
+    for (const m of records) {
+      await store.queryMapObject(m.layer_id, false);
+      expect([...store.mapObjectList.keys()]).toEqual([m.id]);
+    }
+    await store.queryMapObject("master", true);
+    expect(store.mapObjectList.size).toBe(12);
+    expect(api.get).toHaveBeenCalledTimes(1);
   });
   it("ignores an obsolete forced response for the same scope", async () => {
     const old = deferred<{ data: ReturnType<typeof shape>[] }>();
