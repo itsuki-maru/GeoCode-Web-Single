@@ -14,8 +14,14 @@ import type {
 import { useMapAnalysisSearch } from "@/composables/useMapAnalysisSearch";
 import { useAiAssistant } from "@/composables/useAiAssistant";
 import { useMapObjectStore } from "@/stores/mapobjects";
+import { MapReadPair, type RecordOwnership } from "@/stores/map-record-cache";
 import { useShapeStore } from "@/stores/shapes";
 import { useAuthStore } from "@/stores/auth";
+import { mapPersistence, verifiedMapSession } from "@/stores/map-persistence";
+import {
+  MapScopeSnapshot,
+  consumeBrowserReload,
+} from "../../../template-scripts/src/map/common/map-scope-snapshot";
 import { useMapObjectWriter } from "@/composables/useMapObjectWriter";
 import { useLayersStore } from "@/stores/layers";
 import { useImageStore } from "@/stores/images";
@@ -73,12 +79,17 @@ if (url.protocol === "https:" || url.hostname === "localhost") {
 }
 
 // --- ストア ---
+const authStore = useAuthStore();
+let disposed = false;
+const startupEpoch = authStore.identityEpoch;
+const startupCurrent = () =>
+  !disposed && authStore.isAuthenticated && authStore.identityEpoch === startupEpoch;
 const imageStore = useImageStore();
 imageStore.initList();
 const imageList = computed((): Map<string, ImageData> => imageStore.imageList);
 
 const layersStore = useLayersStore();
-const layersInitialization = layersStore.initList();
+const layersInitialization = layersStore.initList({ isCurrent: startupCurrent });
 const layerList = computed((): Map<string, LayersData> => layersStore.layersList);
 const layerInputPolicies = computed(() =>
   Object.fromEntries([...layerList.value].map(([id, value]) => [id, !!value.restrict_free_text])),
@@ -86,7 +97,6 @@ const layerInputPolicies = computed(() =>
 
 const mapobjStore = useMapObjectStore();
 const shapeStore = useShapeStore();
-const authStore = useAuthStore();
 mapobjStore.clearMapObject();
 shapeStore.clearShapeList();
 
@@ -118,15 +128,30 @@ const isMasterLayer = computed((): boolean => activeLayer.value === masterLayerI
 let mapReloadSequence = 0;
 let analysisScopeRevision = 0;
 let mapReloadController: AbortController | null = null;
-let disposed = false;
 let mapDataRevision = 0;
 let initializedAccountId = "";
 let displayedLayerId = "";
 let displayedMapUrl = "";
+const displayedFetchedAt = ref<number | null>(null);
+const fetchTimeFormat = new Intl.DateTimeFormat("ja-JP", {
+  month: "numeric",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
 let displayedQuery: QueryForm = { query1: "", query2: "" };
 let mapInstanceRevision = 0;
 let mapSearchSequence = 0;
 const receivedMutations = new Set<string>();
+const diskSnapshot = new MapScopeSnapshot(
+  mapPersistence,
+  verifiedMapSession,
+  mapobjStore,
+  shapeStore,
+);
+let firstScopeLoad = true;
+let retrySnapshotSequence = 0;
 watch(
   () => authStore.accountId,
   (accountId, previousAccountId) => {
@@ -134,11 +159,15 @@ watch(
     initializedAccountId = "";
     displayedLayerId = "";
     displayedMapUrl = "";
+    displayedFetchedAt.value = null;
+    mapObjectQueryFormData.value = { query1: "", query2: "" };
     displayedQuery = { query1: "", query2: "" };
     receivedMutations.clear();
     srcUrl.value = "";
     isMapFrameLoading.value = false;
+    if (!accountId) showProgressModal.value = false;
   },
+  { flush: "sync" },
 );
 
 const parentMapUrl = (value: string): string => {
@@ -161,7 +190,7 @@ const getMasterLayerId = async (): Promise<void> => {
       apiClient.get(getMasterLayerIdUrl),
       layersInitialization,
     ]);
-    if (disposed) return;
+    if (!startupCurrent()) return;
     if (!layersLoaded || !response.data.id) throw new Error("Failed to load initial layers");
     masterLayerId.value = response.data.id;
     activeLayer.value = resolveInitialLayerId(
@@ -170,7 +199,7 @@ const getMasterLayerId = async (): Promise<void> => {
       new Set(layersStore.layersList.keys()),
     );
   } catch (error) {
-    if (disposed) return;
+    if (!startupCurrent()) return;
     console.error(error);
     if (apiClient.isAxiosError(error) && error.response?.status === 401) {
       await loginRedirect();
@@ -200,11 +229,27 @@ watch(activeLayer, async (): Promise<void> => {
     const request = reloadMap(mapUrl, true);
     requestSequence = mapReloadSequence;
     synchronized = await request;
+    if (
+      !synchronized &&
+      retrySnapshotSequence === requestSequence &&
+      mapReloadSequence === requestSequence &&
+      !disposed
+    ) {
+      // 保存分を地図に適用できなかったときだけ、同じレイヤをサーバーから一度取り直す。
+      const retry = reloadMap(mapUrl, true, true, true);
+      requestSequence = mapReloadSequence;
+      synchronized = await retry;
+    }
   } catch (error) {
     console.error(error);
   }
 
-  if (disposed || requestSequence !== mapReloadSequence || activeLayer.value !== selectedLayerId)
+  if (
+    disposed ||
+    !authStore.isAuthenticated ||
+    requestSequence !== mapReloadSequence ||
+    activeLayer.value !== selectedLayerId
+  )
     return;
   if (synchronized) {
     saveLastActiveLayerId(selectedLayerId);
@@ -228,18 +273,25 @@ const reloadMap = async (
   absolute: boolean = false,
   forceIframeReload: boolean = false,
   forceDataReload: boolean = false,
+  refreshLayers: boolean = false,
 ): Promise<boolean> => {
   const selectedLayerId = activeLayer.value;
   if (!selectedLayerId || disposed) return false;
   cancelAiRequest();
   const isMaster = selectedLayerId === masterLayerId.value;
   const sequence = ++mapReloadSequence;
+  const initialScope = absolute && firstScopeLoad;
+  if (absolute) firstScopeLoad = false;
+  if (initialScope && consumeBrowserReload()) forceDataReload = true;
+  let identityEpoch = authStore.identityEpoch;
   mapReloadController?.abort();
   const controller = new AbortController();
   mapReloadController = controller;
   const isCurrent = () =>
     !disposed &&
     !controller.signal.aborted &&
+    authStore.isAuthenticated &&
+    identityEpoch === authStore.identityEpoch &&
     sequence === mapReloadSequence &&
     activeLayer.value === selectedLayerId;
   const previousDisplay = {
@@ -300,24 +352,111 @@ const reloadMap = async (
   try {
     const auth = await apiClient.get(authCheckUrl, { signal: controller.signal });
     if (!isCurrent()) return false;
-    const accountId = auth.data?.id ?? layersStore.layersList.get(masterLayerId.value)?.user_id;
-    if (!accountId) throw new Error("Account identity is unavailable");
-    if (authStore.accountId !== String(accountId)) {
-      initializedAccountId = "";
-      receivedMutations.clear();
+    const accountId: unknown = auth.data?.id;
+    if (authStore.accountId !== previousDisplay.accountId && authStore.accountId !== accountId)
+      return false;
+    if (typeof accountId !== "string" || !accountId) {
+      authStore.logout();
+      showProgressModal.value = false;
+      showMessage("ログイン中のアカウントを確認できませんでした。再度ログインしてください。");
+      return false;
     }
-    authStore.setAccount(String(accountId));
+    authStore.setAccount(accountId);
+    identityEpoch = authStore.identityEpoch;
+    const metadataMatches =
+      layersStore.layersList.get(masterLayerId.value)?.is_master &&
+      [...layersStore.layersList.values()].every((layer) => layer.user_id === accountId);
+    const refreshOwnedLayers = async () => {
+      const loaded = await layersStore.initList({
+        accountId,
+        isCurrent,
+        signal: controller.signal,
+      });
+      if (!loaded || !isCurrent()) return false;
+      const master = [...layersStore.layersList.values()].find((layer) => layer.is_master);
+      if (!master) return false;
+      masterLayerId.value = master.id;
+      if (
+        !layersStore.layersList.has(selectedLayerId) ||
+        isMaster !== (selectedLayerId === master.id)
+      ) {
+        mapobjStore.invalidateCache();
+        shapeStore.invalidateCache();
+        activeLayer.value = master.id;
+        return false;
+      }
+      return true;
+    };
+    const selectionMissing = !layersStore.layersList.has(selectedLayerId);
+    const metadataRefreshed = !metadataMatches || refreshLayers || selectionMissing;
+    if (metadataRefreshed) {
+      // 別タブでログイン先が変わった場合は、旧アカウントのレイヤ一覧を破棄する。
+      if (!metadataMatches) layersStore.clearLayers();
+      if (!(await refreshOwnedLayers())) return false;
+    }
+    if (!layersStore.layersList.has(selectedLayerId)) return false;
+    const ownedLayers = [...layersStore.layersList.keys()];
+    const key = { accountId, layer: selectedLayerId, master: isMaster, ownedLayers };
+    const ownership: RecordOwnership = { accountId, layerIds: new Set(ownedLayers) };
+    const needsSnapshot =
+      absolute && (initialScope || forceDataReload || displayedLayerId !== selectedLayerId);
+    const prepared = needsSnapshot
+      ? await diskSnapshot.prepare(key, initialScope && !forceDataReload, isCurrent)
+      : null;
+    if (!isCurrent()) return false;
+    const serverRead =
+      forceDataReload ||
+      !!prepared?.forceFetch ||
+      !mapobjStore.hasLoadedScope(selectedLayerId, isMaster) ||
+      !shapeStore.hasLoadedScope(selectedLayerId, isMaster);
     if (absolute) {
+      if (isMaster && serverRead) {
+        const refreshMasterScope = async () => {
+          if (!(await refreshOwnedLayers()) || !isCurrent()) return null;
+          key.ownedLayers = [...layersStore.layersList.keys()];
+          ownership.layerIds = new Set(key.ownedLayers);
+          return ownership.layerIds;
+        };
+        // 起動後に別端末で増えたレイヤを、初めて開くマスターの取得範囲へ含める。
+        if (
+          !initialScope &&
+          !metadataRefreshed &&
+          !forceDataReload &&
+          !(await refreshMasterScope())
+        )
+          return false;
+        let recheck: Promise<ReadonlySet<string> | null> | undefined;
+        // メタデータと地物のリクエストの間にも追加できる。サーバー応答本体は再利用する。
+        ownership.refreshLayerIds = () => (recheck ??= refreshMasterScope());
+      }
+      forceDataReload ||= !!prepared?.forceFetch;
       if (forceDataReload) {
+        ownership.pair = new MapReadPair(controller.signal);
         mapobjStore.invalidateCache();
         shapeStore.invalidateCache();
       }
       const [markersLoaded, shapesLoaded] = await Promise.all([
-        mapobjStore.queryMapObject(selectedLayerId, isMaster, controller.signal, forceDataReload),
-        shapeStore.queryShapes(selectedLayerId, isMaster, controller.signal, forceDataReload),
+        mapobjStore.queryMapObject(
+          selectedLayerId,
+          isMaster,
+          controller.signal,
+          forceDataReload,
+          ownership,
+        ),
+        shapeStore.queryShapes(
+          selectedLayerId,
+          isMaster,
+          controller.signal,
+          forceDataReload,
+          ownership,
+        ),
       ]);
       if (!isCurrent()) return false;
       if (!markersLoaded || !shapesLoaded) {
+        if (forceDataReload) {
+          mapobjStore.invalidateCache();
+          shapeStore.invalidateCache();
+        }
         await restoreDisplay();
         isMapFrameLoading.value = false;
         return false;
@@ -361,6 +500,13 @@ const reloadMap = async (
       if (!synchronized || revision === mapDataRevision) break;
     } while (isCurrent());
     if (!synchronized) {
+      if (prepared?.restored) {
+        mapobjStore.invalidateCache();
+        shapeStore.invalidateCache();
+        await diskSnapshot.invalidate(accountId);
+        if (!isCurrent()) return false;
+        retrySnapshotSequence = sequence;
+      }
       await restoreDisplay();
       isMapFrameLoading.value = false;
     } else {
@@ -368,6 +514,11 @@ const reloadMap = async (
       displayedLayerId = selectedLayerId;
       displayedMapUrl = destination;
       if (absolute) {
+        const fetchedAt = diskSnapshot.fetchedAt(selectedLayerId, isMaster);
+        displayedFetchedAt.value = fetchedAt;
+        if (fetchedAt && prepared?.ticket && !prepared.restored) {
+          void diskSnapshot.save(prepared.ticket, key, fetchedAt, serverRead);
+        }
         displayedQuery = { query1: "", query2: "" };
         ++analysisScopeRevision;
         clearAi();
@@ -387,6 +538,26 @@ const reloadMap = async (
     releaseMarkers();
     releaseShapes();
     if (isCurrent() && absolute) showProgressModal.value = false;
+  }
+};
+
+const refreshDisplayedMap = async (
+  url = `${baseUrl}/map?layer=${activeLayer.value}&is_master=${isMasterLayer.value}`,
+): Promise<void> => {
+  const selected = activeLayer.value;
+  const epoch = authStore.identityEpoch;
+  try {
+    if (await reloadMap(url, true, false, true, true)) return;
+  } catch (error) {
+    console.error(error);
+  }
+  if (
+    !disposed &&
+    authStore.isAuthenticated &&
+    epoch === authStore.identityEpoch &&
+    activeLayer.value === selected
+  ) {
+    showMessage("地図データを再取得できませんでした。もう一度リロードしてください。");
   }
 };
 
@@ -413,7 +584,13 @@ const mapIframeRef = ref<InstanceType<typeof MapIframe> | null>(null);
 const liveLocationSharingRef = ref<InstanceType<typeof LiveLocationSharing> | null>(null);
 
 const onMapDataRequested = async (): Promise<void> => {
-  if (disposed || initializedAccountId !== authStore.accountId) return;
+  if (
+    disposed ||
+    !initializedAccountId ||
+    !srcUrl.value ||
+    initializedAccountId !== authStore.accountId
+  )
+    return;
   ++mapInstanceRevision;
   const requestedUrl = srcUrl.value;
   const mapUrl = new URL(requestedUrl);
@@ -620,6 +797,14 @@ const handleMapObjectSearch = async (query: QueryForm, reset: boolean = false): 
     }
     displayedQuery = applied;
     filterMapObjects();
+    if (
+      (applied.query1 || applied.query2) &&
+      [...(mapobjStore.search?.shapeMatches?.ids ?? [])].some(
+        (id) => !shapeStore.recordCache.records.has(id),
+      )
+    ) {
+      showMessage("検索結果にこの端末で未取得の図形があります。地図をリロードすると表示できます。");
+    }
   } catch (error) {
     if (!isCurrent()) return;
     console.error(error);
@@ -827,13 +1012,21 @@ const confirmLayerDelete = async (): Promise<void> => {
   deleteLayerName.value = "";
   showProgressModal.value = true;
 
+  const accountId = authStore.accountId;
+  const epoch = authStore.identityEpoch;
   const deleted = await layersStore.deleteLayer(id);
+  if (epoch !== authStore.identityEpoch || disposed) return;
   if (!deleted) {
     showProgressModal.value = false;
     showMessage(`${name} を削除できませんでした。`);
     return;
   }
 
+  mapobjStore.invalidateCache();
+  shapeStore.invalidateCache();
+  await diskSnapshot.invalidate(accountId);
+  if (epoch !== authStore.identityEpoch || disposed) return;
+  layersStore.layersList.delete(id);
   if (activeLayer.value !== masterLayerId.value) {
     suppressNextActiveLayerReload = true;
     activeLayer.value = masterLayerId.value;
@@ -978,12 +1171,19 @@ const syncJsonImportView = async (): Promise<void> => {
   const selectedLayerId = activeLayer.value;
   const isMaster = selectedLayerId === masterLayerId.value;
   try {
-    const results = await Promise.allSettled([
-      layersStore.initList(),
-      reloadMap(`${baseUrl}/map?layer=${selectedLayerId}&is_master=${isMaster}`, true, true, true),
-    ]);
-    if (disposed) return;
-    const synchronized = results.every((result) => result.status === "fulfilled" && result.value);
+    const epoch = authStore.identityEpoch;
+    mapobjStore.invalidateCache();
+    shapeStore.invalidateCache();
+    await diskSnapshot.invalidate(authStore.accountId);
+    if (disposed || epoch !== authStore.identityEpoch) return;
+    const synchronized = await reloadMap(
+      `${baseUrl}/map?layer=${selectedLayerId}&is_master=${isMaster}`,
+      true,
+      true,
+      true,
+      true,
+    );
+    if (disposed || epoch !== authStore.identityEpoch) return;
     jsonImportSyncRequired.value = !synchronized;
     showMessage(
       synchronized
@@ -1296,6 +1496,7 @@ const onMapReloadRequested = async (layerId?: string | null): Promise<void> => {
     true,
     false,
     true,
+    true,
   );
 };
 
@@ -1330,7 +1531,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
     @printMap="openMapPrint"
     @exportJson="exportJsonData"
     @importJson="showJsonUploadModal = true"
-    @reloadMap="(url, absolute) => reloadMap(url, absolute, false, true)"
+    @reloadMap="refreshDisplayedMap"
     @layerList="openLayerList()"
     @advancedSearch="openAdvancedSearch"
     :attributeSearchActive="
@@ -1373,6 +1574,12 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
         />
       </div>
     </div>
+    <p v-if="displayedFetchedAt !== null" class="map-fetch-time">
+      最終取得
+      <time :datetime="new Date(displayedFetchedAt).toISOString()">{{
+        fetchTimeFormat.format(displayedFetchedAt)
+      }}</time>
+    </p>
   </div>
 
   <button
@@ -1562,9 +1769,45 @@ iframe {
   width: 100%;
 }
 
+#app:has(.map-contents) {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 16px);
+}
+
+.main-content-zone:has(> .map-contents) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
 .map-contents {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) 1.25rem;
+  flex: 1;
+  min-height: 0;
   text-align: center;
   margin-top: 1%;
+}
+
+.map-contents .iframe-area {
+  height: 100%;
+}
+
+.map-contents #map-iframe,
+.map-contents .table-area {
+  max-height: 100%;
+}
+
+.map-fetch-time {
+  align-self: end;
+  margin: 0;
+  color: #fff;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  text-align: left;
+  white-space: nowrap;
 }
 
 .map-contents h2 {

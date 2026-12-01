@@ -265,7 +265,10 @@ defineExpose({ mapObjectQueryFormData, onMapObjectSearch });
 
 .header-btn-zone {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
+  gap: 4px 8px;
   margin-bottom: -7px;
 }
 
@@ -332,23 +335,25 @@ defineExpose({ mapObjectQueryFormData, onMapObjectSearch });
 .left-btn-header-zone {
   display: flex;
   align-items: center;
-  flex: 1 1 auto;
-  flex-wrap: nowrap;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  max-width: 100%;
   min-width: 0;
   justify-content: flex-start;
-  overflow-x: auto;
-  overflow-y: hidden;
   white-space: nowrap;
-  -webkit-overflow-scrolling: touch;
 }
 
 .right-btn-header-zone {
   display: flex;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  row-gap: 4px;
   align-items: center;
   justify-content: flex-end;
   width: max-content;
-  margin-left: 0;
+  max-width: 100%;
+  margin-left: auto;
 }
 
 .right-btn-header-zone .select-elm {
@@ -395,12 +400,22 @@ defineExpose({ mapObjectQueryFormData, onMapObjectSearch });
 @media (orientation: portrait) {
   .header-btn-zone {
     align-items: flex-start;
-    flex-wrap: nowrap;
     margin-bottom: 0;
   }
+}
 
-  .left-btn-header-zone {
-    padding-bottom: 7px;
+@media (max-width: 1400px) {
+  .btn-head-image {
+    width: 44px;
+    margin-inline: 3px;
+  }
+  .btn-head-image-search {
+    margin-inline: 3px;
+  }
+  .search-box {
+    width: clamp(100px, 10vw, 150px);
+    flex-basis: clamp(100px, 10vw, 150px);
+    margin-right: 6px;
   }
 }
 </style>

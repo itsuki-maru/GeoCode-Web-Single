@@ -93,6 +93,21 @@ describe("iframe用画像プレビューモーダル", () => {
     expect(wrapper.emitted("close")).toHaveLength(1);
   });
 
+  it("画像を開くまでプレビューiframeを生成せず、閉じると破棄する", async () => {
+    const wrapper = mount(FullScreenMapModal, { props: { isOpen: false, imageSrc: "" } });
+    try {
+      expect(wrapper.find("iframe").exists()).toBe(false);
+      await wrapper.setProps({ isOpen: true });
+      expect(wrapper.find("iframe").exists()).toBe(false);
+      await wrapper.setProps({ imageSrc: "/images/html/photo.png" });
+      expect(wrapper.get("iframe").attributes("src")).toMatch(/\/images\/html\/photo\.png$/);
+      await wrapper.setProps({ isOpen: false });
+      expect(wrapper.find("iframe").exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("画像プレビューiframeからの有効なメッセージで閉じる", async () => {
     const wrapper = mount(FullScreenMapModal, {
       props: { isOpen: true, imageSrc: "/images/html/preview.png" },

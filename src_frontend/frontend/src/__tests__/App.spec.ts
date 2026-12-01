@@ -3,6 +3,7 @@ import { defineComponent, inject, type Ref } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App.vue";
+import { createPinia } from "pinia";
 import { disableTokenUrl, externalSiteUrl } from "@/router/urls";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -58,7 +59,7 @@ async function ready() {
   wrapper = mount(App, {
     attachTo: document.body,
     global: {
-      plugins: [router],
+      plugins: [createPinia(), router],
       stubs: { transition: true, ExternalSiteUrlSettingModal: true, MessageModal: true },
     },
   });

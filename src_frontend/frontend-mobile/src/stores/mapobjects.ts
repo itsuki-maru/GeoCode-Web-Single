@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { markRaw } from "vue";
+import { markRaw, toRaw } from "vue";
 import type { MapObjectData, MapObjectQueryResponse, ShapeData } from "@/interface";
 import {
   getMapObjectsUrl,
@@ -10,6 +10,8 @@ import {
 import apiClient from "@/axiosClient";
 import { useShapeStore } from "./shapes";
 import { MapRecordCache, MapSearchMatches, matchesMapSearch } from "./map-record-cache";
+import type { RecordOwnership } from "./map-record-cache";
+import { patchMapRecord } from "./map-persistence";
 import { MapTableChanges } from "./map-table-changes";
 
 import type {
@@ -89,6 +91,18 @@ export const useMapObjectStore = defineStore("mapobjects", {
     invalidateCache() {
       this.recordCache.invalidate();
       ++this.loadRevision;
+    },
+    hasLoadedScope(layerId: string, all: boolean) {
+      return this.recordCache.hasLoadedScope(layerId, all);
+    },
+    restoreScope(layerId: string, all: boolean, records: MapObjectData[]) {
+      return this.recordCache.restoreScope(layerId, all, records);
+    },
+    getScopeFetchedAt(layerId: string, all: boolean) {
+      return this.recordCache.fetchedAt(layerId, all);
+    },
+    setScopeFetchedAt(layerId: string, all: boolean, fetchedAt: number) {
+      this.recordCache.setFetchedAt(layerId, all, fetchedAt);
     },
     getScopeRecords(layerId?: string, isMaster?: boolean): MapObjectData[] {
       return this.recordCache.getRecords(
@@ -181,6 +195,7 @@ export const useMapObjectStore = defineStore("mapobjects", {
     },
     upsertRecord(record: MapObjectData) {
       if (!this.recordCache.upsert(record)) return false;
+      patchMapRecord(this.recordCache.accountId, "marker", record.id, toRaw(record));
       this.mutationVersions.set(record.id, ++this.mutationRevision);
       this.dirtyIds.add(record.id);
       this.refreshSearchResults();
@@ -188,6 +203,7 @@ export const useMapObjectStore = defineStore("mapobjects", {
     },
     removeRecord(id: string) {
       this.recordCache.remove(id);
+      patchMapRecord(this.recordCache.accountId, "marker", id, null);
       this.mutationVersions.set(id, ++this.mutationRevision);
       this.dirtyIds.add(id);
       this.refreshSearchResults();
@@ -203,6 +219,7 @@ export const useMapObjectStore = defineStore("mapobjects", {
       isMaster: boolean,
       signal?: AbortSignal,
       force = false,
+      ownership?: RecordOwnership,
     ): Promise<boolean> {
       const revision = ++this.loadRevision;
       this.activeLayerId = layerId;
@@ -221,6 +238,7 @@ export const useMapObjectStore = defineStore("mapobjects", {
           return Object.values(response.data);
         },
         force,
+        ownership,
       );
       if (!loaded || signal?.aborted || revision !== this.loadRevision) return false;
       this.clearSearch();

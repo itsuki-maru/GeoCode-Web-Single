@@ -26,8 +26,8 @@ const apiClient: CustomAxiosInstance = axios.create({
 apiClient.isAxiosError = (error: unknown): error is AxiosError => axios.isAxiosError(error);
 
 // リフレッシュ処理制御用フラグ
-let isRefreshing = false;
-let refreshPromise: Promise<void> | null = null;
+let refreshing: { epoch: number; promise: Promise<void> } | undefined;
+const requestEpochs = new WeakMap<object, number>();
 
 // `/api/refresh` でアクセストークンを更新
 async function refreshToken(): Promise<void> {
@@ -46,6 +46,18 @@ interface TokenErrorResponse {
 // Axiosのリクエストインターセプタ―
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
+    requestEpochs.set(config, useAuthStore().identityEpoch);
+    // 端末保存の照合と明示リロードでは、HTTP キャッシュを介さずサーバーに問い合わせる。
+    if (
+      config.method === "get" &&
+      typeof config.adapter !== "function" &&
+      /\/(?:account\/auth|layer\/(?:masterid|read\/all)|marker\/read\/all|shapes)$/.test(
+        config.url?.split("?")[0] ?? "",
+      )
+    ) {
+      config.adapter = "fetch";
+      config.fetchOptions = { ...config.fetchOptions, cache: "no-store" };
+    }
     // FormDataを送信する場合は `Content-Type` を設定しない
     if (config.data instanceof FormData) {
       delete config.headers?.["Content-Type"];
@@ -59,10 +71,19 @@ apiClient.interceptors.request.use(
 
 // Axiosのレスポンスインターセプター
 apiClient.interceptors.response.use(
-  (response: AxiosResponse) => response, // 成功時はそのまま返す
+  (response: AxiosResponse) => {
+    const sentEpoch = requestEpochs.get(response.config);
+    if (sentEpoch !== undefined && sentEpoch !== useAuthStore().identityEpoch) {
+      return Promise.reject(new Error("Account changed during request"));
+    }
+    return response;
+  },
   async (error: AxiosError) => {
     const authStore = useAuthStore();
 
+    const epoch = authStore.identityEpoch;
+    const sentEpoch = error.config && requestEpochs.get(error.config);
+    if (sentEpoch !== undefined && sentEpoch !== epoch) return Promise.reject(error);
     if (error.response?.status === 401) {
       // パスワード変更後の案内を表示している間は、並行リクエストによる先行遷移を防ぐ。
       if (authStore.isReauthenticationPending) {
@@ -72,32 +93,39 @@ apiClient.interceptors.response.use(
         const errorData = error.response.data as TokenErrorResponse;
 
         if (errorData.error === "token_expired") {
-          if (!isRefreshing) {
-            isRefreshing = true;
-            refreshPromise = refreshToken();
+          if (error.config?.url === refreshTokenUrl) return Promise.reject(error);
+          if (!refreshing || refreshing.epoch !== epoch) {
+            refreshing = { epoch, promise: refreshToken() };
           }
+          const attempt = refreshing;
           try {
-            await refreshPromise;
-            isRefreshing = false;
-            refreshPromise = null;
-
-            // トークン更新後、元のリクエストを再試行
-            return apiClient.request(error.config as AxiosRequestConfig);
+            await attempt.promise;
           } catch (refreshError) {
-            isRefreshing = false;
-            refreshPromise = null;
-            authStore.logout();
-            router.push("/account/login"); // ここで router を直接使用
+            if (authStore.identityEpoch === epoch) {
+              authStore.logout();
+              router.push("/account/login");
+            }
             return Promise.reject(refreshError);
+          } finally {
+            if (refreshing === attempt) refreshing = undefined;
           }
+          // 失効したアカウントの要求を、更新後の別の利用者として再送しない。
+          if (authStore.identityEpoch !== epoch) return Promise.reject(error);
+          return apiClient.request(error.config as AxiosRequestConfig);
         } else if (errorData.error === "refresh_token_expired") {
           authStore.logout();
           router.push("/account/login"); // ここで router を直接使用
           return Promise.reject(error);
         }
       }
-      return Promise.reject(error);
     }
+    if (
+      error.config?.url?.endsWith("/account/auth") &&
+      (error.response?.status === 401 || error.response?.status === 403)
+    ) {
+      authStore.logout();
+    }
+    return Promise.reject(error);
   },
 );
 

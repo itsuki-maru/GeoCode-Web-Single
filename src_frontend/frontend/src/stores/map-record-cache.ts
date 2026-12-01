@@ -2,9 +2,43 @@ export interface LayerRecord {
   id: string;
   layer_id: string;
 }
+export interface RecordOwnership {
+  accountId: string;
+  layerIds: ReadonlySet<string>;
+  refreshLayerIds?: () => Promise<ReadonlySet<string> | null>;
+  pair?: MapReadPair;
+}
+
+/** 強制再取得した2種類を両方検証してから、それぞれの原本を更新する。 */
+export class MapReadPair {
+  private ready = 0;
+  private finish!: (ok: boolean) => void;
+  private readonly result = new Promise<boolean>((resolve) => {
+    this.finish = resolve;
+  });
+
+  constructor(signal: AbortSignal) {
+    const cancel = () => this.cancel();
+    if (signal.aborted) cancel();
+    else {
+      signal.addEventListener("abort", cancel, { once: true });
+      void this.result.then(() => signal.removeEventListener("abort", cancel));
+    }
+  }
+
+  arrive() {
+    if (++this.ready === 2) this.finish(true);
+    return this.result;
+  }
+
+  cancel() {
+    this.finish(false);
+  }
+}
 interface Scope {
   ids: Set<string>;
   loaded: boolean;
+  fetchedAt?: number;
   generation: number;
   touched: number;
   promise?: Promise<boolean>;
@@ -32,6 +66,33 @@ export class MapRecordCache<T extends LayerRecord> {
   private observed = new Map<string, { sequence: number; deleted: boolean }>();
   get generation() {
     return this.accountEpoch;
+  }
+  get accountId() {
+    return this.account;
+  }
+  hasLoadedScope(layerId: string, all: boolean) {
+    return !!(this.scopes.get(this.key(layerId, all))?.loaded || this.scopes.get("all")?.loaded);
+  }
+  fetchedAt(layerId: string, all: boolean) {
+    const scope = this.scopes.get(this.key(layerId, all));
+    const complete = scope?.loaded ? scope : this.scopes.get("all");
+    return (complete?.loaded && complete.fetchedAt) || null;
+  }
+  setFetchedAt(layerId: string, all: boolean, fetchedAt: number) {
+    this.scope(this.key(layerId, all)).fetchedAt = fetchedAt;
+  }
+  restoreScope(layerId: string, all: boolean, records: T[]) {
+    // 端末の保存分は初回専用。読み込み中の通信や先行した編集を巻き戻さない。
+    if (!this.account || this.pending || this.records.size || this.removed.size) return false;
+    const scope = this.scope(this.key(layerId, all));
+    if (scope.loaded) return false;
+    for (const record of records) {
+      this.records.set(record.id, record);
+      scope.ids.add(record.id);
+    }
+    scope.loaded = true;
+    ++this.revision;
+    return true;
   }
   private stamp(record: T | undefined): bigint | null {
     const value = record as (T & { updated_at?: string; update_at?: string }) | undefined;
@@ -101,6 +162,7 @@ export class MapRecordCache<T extends LayerRecord> {
         }),
       );
       own.loaded = true;
+      own.fetchedAt = all.fetchedAt;
       return true;
     }
     return false;
@@ -144,6 +206,7 @@ export class MapRecordCache<T extends LayerRecord> {
     for (const scope of this.scopes.values()) {
       ++scope.generation;
       scope.loaded = false;
+      scope.fetchedAt = undefined;
       scope.controller?.abort();
       scope.promise = undefined;
       scope.controller = undefined;
@@ -179,6 +242,7 @@ export class MapRecordCache<T extends LayerRecord> {
     all: boolean,
     read: (signal: AbortSignal) => Promise<T[]>,
     force = false,
+    ownership?: RecordOwnership,
   ) {
     const key = this.key(layerId, all);
     if (!force && this.cached(key)) {
@@ -203,6 +267,43 @@ export class MapRecordCache<T extends LayerRecord> {
         const response = await read(controller.signal);
         if (controller.signal.aborted || epoch !== this.epoch || generation !== scope.generation)
           return false;
+        if (ownership) {
+          if (this.account !== ownership.accountId) return false;
+          const valid = (record: T) =>
+            !!record?.id &&
+            ownership.layerIds.has(record.layer_id) &&
+            this.matches(record, key) &&
+            (!("user_id" in record) || record.user_id === ownership.accountId);
+          if (!response.every(valid)) {
+            if (
+              !all ||
+              !ownership.refreshLayerIds ||
+              !response.some(
+                (record) => record?.layer_id && !ownership.layerIds.has(record.layer_id),
+              )
+            )
+              return false;
+            const refreshed = await ownership.refreshLayerIds();
+            if (
+              !refreshed ||
+              controller.signal.aborted ||
+              epoch !== this.epoch ||
+              generation !== scope.generation
+            )
+              return false;
+            ownership.layerIds = refreshed;
+            if (!response.every(valid)) return false;
+          }
+        }
+        if (ownership?.pair) {
+          if (
+            !(await ownership.pair.arrive()) ||
+            controller.signal.aborted ||
+            epoch !== this.epoch ||
+            generation !== scope.generation
+          )
+            return false;
+        }
         const incoming = new Map(response.map((record) => [record.id, record]));
         // この GET の通信中に成功した書き込みを、削除も含めて再適用する。
         for (const [id, change] of this.changes)
@@ -249,9 +350,11 @@ export class MapRecordCache<T extends LayerRecord> {
             else other.ids.delete(id);
           }
         }
+        const fetchedAt = Date.now();
         if (key === "all") {
           for (const [otherKey, other] of this.scopes)
             if (other !== scope && other.loaded) {
+              other.fetchedAt = fetchedAt;
               other.ids = new Set(
                 [...incoming.values()].filter((r) => this.matches(r, otherKey)).map((r) => r.id),
               );
@@ -262,11 +365,13 @@ export class MapRecordCache<T extends LayerRecord> {
         }
         scope.ids = new Set(incoming.keys());
         scope.loaded = true;
+        scope.fetchedAt = fetchedAt;
         ++this.revision;
         return true;
       } catch {
         return false;
       } finally {
+        ownership?.pair?.cancel();
         this.pending--;
         if (scope.promise === promise) {
           scope.promise = undefined;

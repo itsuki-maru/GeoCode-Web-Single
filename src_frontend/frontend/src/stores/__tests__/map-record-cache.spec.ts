@@ -494,3 +494,29 @@ describe("attribute and text search composition", () => {
     expect(markers.filteredShapeIds).toBeNull();
   });
 });
+
+describe("端末保存から復元した地物", () => {
+  it("全件の取得時刻を個別レイヤへ引き継ぎ、再選択・単一編集でも維持する", async () => {
+    const store = useMapObjectStore();
+    store.setAccount("owner");
+    expect(store.restoreScope("master", true, [marker("one")])).toBe(true);
+    store.setScopeFetchedAt("master", true, 1234);
+    expect(await store.queryMapObject("a", false)).toBe(true);
+    store.upsertRecord(marker("two"));
+    expect(store.getScopeFetchedAt("a", false)).toBe(1234);
+    expect(api.get).not.toHaveBeenCalled();
+    store.invalidateCache();
+    expect(store.hasLoadedScope("a", false)).toBe(false);
+    expect(store.getScopeFetchedAt("a", false)).toBeNull();
+  });
+
+  it("選択範囲に異なるアカウントの地物を含む全件応答は適用しない", async () => {
+    const store = useShapeStore();
+    store.setAccount("B");
+    api.get.mockResolvedValueOnce({ data: [{ ...shape("foreign"), user_id: "A" }] });
+    const ownership = { accountId: "B", layerIds: new Set(["a"]) };
+    expect(await store.queryShapes("master", true, undefined, false, ownership)).toBe(false);
+    expect(store.hasLoadedScope("master", true)).toBe(false);
+    expect(store.recordCache.records.size).toBe(0);
+  });
+});
