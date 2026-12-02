@@ -122,14 +122,14 @@ CI/releaseでは、出力先を`target/frontend-dist-<run_id>-<run_attempt>`と�
 
 通常のCI/releaseは、リポジトリに保存した`tests/fixtures/frontend-compat-baseline.json`との照合を必須とする。非公開の移植元リポジトリを取得せず、`FRONTEND_SOURCE_TOKEN`等の追加Secretも要求しない。これにより、移植元へのアクセス権がない環境やforkのPRでも同じ固定基準を検査できる。内容差・欠落・余剰は引き続き失敗とし、CIで基準を自動更新しない。Tauri自身の埋込先も`TAURI_CONFIG`または`--config`で隔離先へ指定する。
 
-フロントを移植して採用版を更新した際は、移植元の変更とSQLite側の内容をレビューした後、固定基準も同じコミットへ明示的に更新する。現在の採用版は、地図キャッシュの有効期間をユーザー別に設定できるPostgreSQL版のコミット `5ed7031a78f8e0f94f1f0032b22fb4717e847682` で、共通フロント865ファイルを記録している。製品バージョンと改行の正規化規則は変更しない。
+フロントを移植して採用版を更新した際は、移植元の変更とSQLite側の内容をレビューした後、固定基準も同じコミットへ明示的に更新する。現在の採用版は、地図キャッシュの有効期間を入力確定時に自動保存するPostgreSQL版のコミット `1296ad5af4fd5fbbff39b6a15b12129e43fa19d6` で、共通フロント865ファイルを記録している。製品バージョンと改行の正規化規則は変更しない。
 
 更新例は次のとおり。移植元の専用コピーは採用コミットのHEADと一致し、共通フロントに未コミット変更がない状態を用意する。`--write-baseline`は指定した移植元のファイルを記録するため、コミット番号だけを渡して内容の確認を省略しない。
 
 ```powershell
 $sourceRoot = 'C:/src/GeoCode-Web-audit'
 $sourceRef = git -C $sourceRoot rev-parse HEAD
-if ($LASTEXITCODE -ne 0 -or $sourceRef -ne '5ed7031a78f8e0f94f1f0032b22fb4717e847682') {
+if ($LASTEXITCODE -ne 0 -or $sourceRef -ne '1296ad5af4fd5fbbff39b6a15b12129e43fa19d6') {
     throw '移植元の専用コピーを採用コミットへ用意してください。'
 }
 $sourceChanges = git -C $sourceRoot status --porcelain -- src_frontend src/templates

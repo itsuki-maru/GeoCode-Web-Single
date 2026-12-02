@@ -121,7 +121,7 @@ test("このリポジトリは固定したPostgreSQL採用基準と一致する"
     { cwd: workspace, encoding: "utf8" },
   );
   assert.match(output, /フロント互換性: OK/);
-  assert.match(output, /5ed7031a78f8e0f94f1f0032b22fb4717e847682/);
+  assert.match(output, /1296ad5af4fd5fbbff39b6a15b12129e43fa19d6/);
 });
 
 test("実コマンドは独自ファイル・欠落・内容改変で非0を返す", async () => {
