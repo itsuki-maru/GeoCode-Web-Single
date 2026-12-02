@@ -577,14 +577,23 @@ describe("cached map data and mutation synchronization", () => {
     await flushPromises();
     await changeLayer("a");
     expect(await loadInFullScreen("master")).toEqual({
+      fetchedAt: Math.min(
+        useMapObjectStore().getScopeFetchedAt("master", true)!,
+        useShapeStore().getScopeFetchedAt("master", true)!,
+      ),
       markers: { master: marker("master") },
       shapes: [shape("master")],
     });
     expect(await loadInFullScreen("a")).toEqual({
+      fetchedAt: expect.any(Number),
       markers: { a: marker("a") },
       shapes: [shape("a")],
     });
-    expect(await loadInFullScreen("b")).toEqual({ markers: {}, shapes: [] });
+    expect(await loadInFullScreen("b")).toEqual({
+      markers: {},
+      shapes: [],
+      fetchedAt: expect.any(Number),
+    });
     await expect(loadInFullScreen("a", "other")).rejects.toThrow();
     expect(dataRequests()).toHaveLength(2);
     expect(useMapObjectStore().activeLayerId).toBe("a");
@@ -598,10 +607,12 @@ describe("cached map data and mutation synchronization", () => {
     markers.setAiFilter(["marker:a"]);
     api.get.mockClear();
     expect(await loadInFullScreen("a")).toEqual({
+      fetchedAt: expect.any(Number),
       markers: { a: marker("a") },
       shapes: [shape("a")],
     });
     expect(await loadInFullScreen("b")).toEqual({
+      fetchedAt: expect.any(Number),
       markers: { b: marker("b") },
       shapes: [shape("b")],
     });
@@ -632,6 +643,7 @@ describe("cached map data and mutation synchronization", () => {
     expect(useShapeStore().hasLoadedScope("b", false)).toBe(false);
     getShapes = async (id) => ({ data: [shape(id)] });
     expect(await loadInFullScreen("b")).toEqual({
+      fetchedAt: expect.any(Number),
       markers: { b: marker("b") },
       shapes: [shape("b")],
     });
@@ -920,12 +932,107 @@ describe("persistent editor startup", () => {
   const fetchedAt = new Date(2026, 11, 1, 22, 18).getTime();
 
   function storage() {
+    vi.spyOn(Date, "now").mockReturnValue(fetchedAt + 60_000);
     vi.spyOn(mapPersistence, "session").mockResolvedValue(session);
     vi.spyOn(mapPersistence, "begin").mockResolvedValue(ticket);
     const read = vi.spyOn(mapPersistence, "read");
     const save = vi.spyOn(mapPersistence, "save").mockResolvedValue(true);
     return { read, save };
   }
+
+  it.each(["master", "a"])(
+    "起動時に期限切れの %s の端末保存を両方とも再取得する",
+    async (layer) => {
+      const { read, save } = storage();
+      vi.mocked(Date.now).mockReturnValue(fetchedAt + 6 * 3_600_000);
+      read.mockResolvedValue({ markers: [], shapes: [], fetchedAt });
+      localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, layer);
+      mountView();
+      await flushPromises();
+      expect(dataRequests().filter(([url]) => url.startsWith(getMapObjectsUrl))).toHaveLength(1);
+      expect(dataRequests().filter(([url]) => url.startsWith(shapesUrl))).toHaveLength(1);
+      expect(save.mock.lastCall?.[6]).toBe(Date.now());
+    },
+  );
+
+  it("片側の期限境界で両方を再取得し、失敗時の取得日時と他の有効レイヤを保持する", async () => {
+    const { read, save } = storage();
+    vi.spyOn(mapPersistence, "hours").mockReturnValue(1);
+    read.mockResolvedValue(null);
+    localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, "a");
+    mountView();
+    await flushPromises();
+    const objects = useMapObjectStore();
+    const shapes = useShapeStore();
+    const originalTime = objects.getScopeFetchedAt("a", false)!;
+    vi.mocked(Date.now).mockReturnValue(originalTime + 30 * 60_000);
+    await changeLayer("b");
+    shapes.setScopeFetchedAt("a", false, Date.now());
+    vi.mocked(Date.now).mockReturnValue(originalTime + 3_600_000);
+    api.get.mockClear();
+    save.mockClear();
+    getShapes = async () => {
+      throw Error("offline");
+    };
+    await changeLayer("a");
+    expect(dataRequests()).toHaveLength(2);
+    expect(save).not.toHaveBeenCalled();
+    expect(objects.getScopeFetchedAt("a", false)).toBe(originalTime);
+    expect(shapes.getScopeFetchedAt("a", false)).toBe(originalTime + 30 * 60_000);
+    getShapes = async (id) => ({ data: [shape(id)] });
+    await changeLayer("a");
+    expect(dataRequests()).toHaveLength(4);
+    expect(objects.getScopeFetchedAt("a", false)).toBe(Date.now());
+    await changeLayer("b");
+    expect(dataRequests()).toHaveLength(4);
+  });
+
+  it("0時間では起動・再選択ごとに両一覧を取得し、端末保存を読み書きしない", async () => {
+    const { read, save } = storage();
+    const hours = vi.spyOn(mapPersistence, "hours").mockReturnValue(0);
+    localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, "a");
+    mountView();
+    await flushPromises();
+    await changeLayer("b");
+    await changeLayer("a");
+    expect(dataRequests().filter(([url]) => url.startsWith(getMapObjectsUrl))).toHaveLength(3);
+    expect(dataRequests().filter(([url]) => url.startsWith(shapesUrl))).toHaveLength(3);
+    const load = wrapper!.getComponent({ name: "FullScreenMapModal" }).props("loadLayer");
+    const response = await load("a", "user", new AbortController().signal);
+    expect(response.fetchedAt).toBeUndefined();
+    expect(dataRequests()).toHaveLength(8);
+    expect(read).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    // 別タブで0を解除した場合も、0時間の間に表示したBを保存分として使わない。
+    hours.mockReturnValue(6);
+    api.get.mockClear();
+    await changeLayer("b");
+    expect(dataRequests()).toHaveLength(2);
+  });
+
+  it("別画面と通常地図の期限切れレイヤ同時要求で、両地物APIを各1回だけ呼ぶ", async () => {
+    const { read } = storage();
+    vi.spyOn(mapPersistence, "hours").mockReturnValue(1);
+    read.mockResolvedValue(null);
+    localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, "a");
+    mountView();
+    await flushPromises();
+    await changeLayer("b");
+    vi.mocked(Date.now).mockReturnValue(Date.now() + 3_600_000);
+    api.get.mockClear();
+    const drawing = deferred<{ data: ReturnType<typeof shape>[] }>();
+    getShapes = () => drawing.promise;
+    const load = wrapper!.getComponent({ name: "FullScreenMapModal" }).props("loadLayer");
+    const borrowed = load("a", "user", new AbortController().signal);
+    await flushPromises();
+    await changeLayer("a");
+    expect(dataRequests()).toHaveLength(2);
+    drawing.resolve({ data: [shape("a")] });
+    expect(await borrowed).toMatchObject({ fetchedAt: Date.now(), shapes: [shape("a")] });
+    await flushPromises();
+    expect([...useMapObjectStore().mapObjectList.keys()]).toEqual(["a"]);
+    expect(dataRequests()).toHaveLength(2);
+  });
 
   it("別画面の取得中に他タブがBを保存した場合は確定済みのBを返す", async () => {
     const { read, save } = storage();
@@ -941,6 +1048,7 @@ describe("persistent editor startup", () => {
     });
     const load = wrapper!.getComponent({ name: "FullScreenMapModal" }).props("loadLayer");
     expect(await load("b", "user", new AbortController().signal)).toEqual({
+      fetchedAt,
       markers: { newer: newest },
       shapes: [],
     });

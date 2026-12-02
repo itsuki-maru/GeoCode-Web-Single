@@ -95,6 +95,23 @@ describe("canonical map data cache", () => {
     expect(api.get).toHaveBeenCalledTimes(1);
     expect(store.mapObjectList.has("one")).toBe(true);
   });
+  it("期限切れmasterから未表示のレイヤを再取得し、サーバーにない地物を原本から取り除く", async () => {
+    const store = useMapObjectStore();
+    store.setAccount("account");
+    api.get.mockResolvedValueOnce({ data: { old: marker("old"), other: marker("other", "b") } });
+    expect(await store.queryMapObject("master", true)).toBe(true);
+    api.get.mockResolvedValueOnce({ data: {} });
+    expect(
+      await store.queryMapObject("a", false, undefined, false, {
+        accountId: "account",
+        layerIds: new Set(["a", "b"]),
+        refreshScope: true,
+      }),
+    ).toBe(true);
+    expect(store.recordCache.records.has("old")).toBe(false);
+    expect(store.recordCache.records.has("other")).toBe(true);
+    expect(store.hasLoadedScope("master", true)).toBe(false);
+  });
   it("replays create, move and delete writes over an older GET", async () => {
     const pending = deferred<{ data: Record<string, ReturnType<typeof marker>> }>();
     api.get.mockReturnValueOnce(pending.promise);

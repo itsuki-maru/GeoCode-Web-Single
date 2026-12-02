@@ -17,6 +17,7 @@ import { createTileVisibilityStorage } from "./common/tile-visibility-storage";
 import { createPopupContentRuntime } from "./common/popup-content";
 import { createRouteSearch } from "./common/route-search";
 import { createLazyLayerObjects } from "./common/lazy-layer-objects";
+import { getMapCacheHours, isMapCacheFresh } from "./common/map-cache-duration";
 import { createParentLayerLoader } from "./common/parent-layer-loader";
 import { createStandaloneLayerLoader } from "./common/standalone-layer-cache";
 import { createShareMapSnapshot, resolveShareParentOrigin } from "./common/share-snapshot";
@@ -1188,35 +1189,75 @@ export function initializeReadOnlyMapPage(
       );
       if (!parentLayer) standaloneLayer = createStandaloneLayerLoader(bootstrap);
     }
+    const replaceLayerObjects = (layerId, data, discard = false) => {
+      const additions = {};
+      const removeMarker = (previous) => {
+        const key = `marker-${previous.id}`;
+        const marker = markers[key];
+        if (marker) {
+          marker.closePopup?.();
+          marker.closeTooltip?.();
+          clusterGroups[previous.layer_id]?.removeLayer(marker);
+          visibleMarkerGroup.removeLayer(marker);
+          coloringController?.releaseTarget(`marker:${previous.id}`, marker);
+          popupContent?.release("marker", previous.id);
+          marker.off();
+        }
+        delete markers[key];
+        delete markerRecords[previous.id];
+      };
+      if (discard) {
+        for (const previous of Object.values(markerRecords)) {
+          if (previous.layer_id === layerId) removeMarker(previous);
+        }
+      }
+      for (const [id, next] of Object.entries(data.markers)) {
+        const previous = markerRecords[id];
+        if (previous?.layer_id === layerId) continue;
+        if (previous) removeMarker(previous);
+        additions[id] = next;
+      }
+      Object.assign(markerRecords, additions);
+      hydrateMarkers(additions);
+
+      // 配列は検索・印刷でも参照されているため、同じ配列上で更新・削除・所属変更を反映する。
+      const incoming = new Map(data.shapes.map((shape) => [shape.id, shape]));
+      let keep = 0;
+      for (const previous of shapeRecords) {
+        if (!discard && previous.layer_id === layerId) incoming.delete(previous.id);
+        if ((discard && previous.layer_id === layerId) || incoming.has(previous.id)) {
+          shapeRenderer.remove(previous.id);
+          continue;
+        }
+        shapeRecords[keep++] = previous;
+      }
+      shapeRecords.length = keep;
+      for (const next of incoming.values()) {
+        shapeRecords.push(next);
+        shapeRenderer.upsert(next);
+      }
+      layeredMarkerDisplay.rebuildVisibleMarkers();
+      layeredShapeDisplay.rebuildVisibleShapes();
+      groups.syncAllShapeGroupsVisibility();
+      ++presetRevision;
+      advancedSearch?.refreshPresetData();
+      shapeNameLabelManager?.scheduleRefresh();
+      shapeMeasurementManager?.scheduleRefresh();
+      refreshColorLegend?.();
+    };
     objectLoader = createLazyLayerObjects({
       layerIds: Object.keys(layers),
       loadLayer: parentLayer ?? standaloneLayer,
+      canReuse:
+        parentLayer || standaloneLayer
+          ? (fetchedAt) =>
+              parentLayer?.sharesCacheSettings !== false &&
+              isMapCacheFresh(fetchedAt, getMapCacheHours("/", bootstrap.tileVisibilityAccountId))
+          : undefined,
+      discard: (layerId) => replaceLayerObjects(layerId, { markers: {}, shapes: [] }, true),
       getSelectedLayerIds,
       onChange: updateLoadStatus,
-      apply: (_id, data) => {
-        // 再チェック時は、取得済みデータと作成済みの Leaflet レイヤを再利用する。
-        hydrateMarkers(
-          Object.fromEntries(
-            Object.entries(data.markers).filter(([, record]) => !markers[`marker-${record.id}`]),
-          ),
-        );
-        Object.assign(markerRecords, data.markers);
-        const knownShapes = new Set(getShapeRecords(shapeRecords).map((record) => record.id));
-        data.shapes.forEach((record) => {
-          if (!knownShapes.has(record.id)) {
-            shapeRecords.push(record);
-            shapeRenderer.upsert(record);
-          }
-        });
-        layeredMarkerDisplay.rebuildVisibleMarkers();
-        layeredShapeDisplay.rebuildVisibleShapes();
-        groups.syncAllShapeGroupsVisibility();
-        ++presetRevision;
-        advancedSearch?.refreshPresetData();
-        shapeNameLabelManager?.scheduleRefresh();
-        shapeMeasurementManager?.scheduleRefresh();
-        refreshColorLegend?.();
-      },
+      apply: replaceLayerObjects,
     });
     map.on("overlayadd", ({ layer }) => {
       const id = groups.findLayerIdByMarkerGroup(layer);
@@ -1226,8 +1267,12 @@ export function initializeReadOnlyMapPage(
       }
     });
     map.on("overlayremove", ({ layer }) => {
+      const id = groups.findLayerIdByMarkerGroup(layer);
+      if (id) {
+        objectLoader!.release(id);
+        advancedSearch?.refreshPresetData();
+      }
       updateLoadStatus();
-      if (groups.findLayerIdByMarkerGroup(layer)) advancedSearch?.refreshPresetData();
     });
     const disposeLayerObjects = () => {
       window.removeEventListener("pagehide", onLayerPageHide);

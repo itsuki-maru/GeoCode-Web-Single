@@ -4,14 +4,14 @@ import { resolveShareParentOrigin } from "./share-snapshot";
 export function createParentLayerLoader(
   accountId: string,
   trustedOrigins: string[],
-): LayerObjectLoader | undefined {
+): (LayerObjectLoader & { sharesCacheSettings: boolean }) | undefined {
   const parent = window.parent;
   if (parent === window || new URLSearchParams(location.search).get("parent_layers") !== "1")
     return;
   const origin = resolveShareParentOrigin(document.referrer, location.origin, trustedOrigins);
   if (!origin) return;
 
-  return (layerId, signal) =>
+  const load: LayerObjectLoader = (layerId, signal) =>
     new Promise((resolve, reject) => {
       signal.throwIfAborted();
       // 要求ごとに返信先を固定し、iframe が遷移しても次の文書に地物を渡さない。
@@ -39,4 +39,8 @@ export function createParentLayerLoader(
         reject(error);
       }
     });
+  // 親のAPIがパス接頭辞付き、または別originの場合、期限設定は親側で判定する。
+  return Object.assign(load, {
+    sharesCacheSettings: origin === location.origin && location.pathname === "/map-another",
+  });
 }

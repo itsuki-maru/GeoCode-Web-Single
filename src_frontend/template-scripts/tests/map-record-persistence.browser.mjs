@@ -10,24 +10,31 @@ const playwrightPath = process.argv.find((arg) => arg.startsWith("--playwright-p
 const { chromium } = await import(
   playwrightPath ? pathToFileURL(resolve(playwrightPath)).href : "playwright"
 );
-const source = await readFile(
-  new URL("../src/map/common/map-record-persistence.ts", import.meta.url),
-  "utf8",
-);
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-});
+async function browserModule(file) {
+  const source = await readFile(new URL("../src/map/common/" + file, import.meta.url), "utf8");
+  return ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  }).outputText;
+}
 const browser = await chromium.launch({ headless: true, channel: "chrome" });
 try {
   const context = await browser.newContext();
-  await context.route("https://map.test/**", (route) =>
-    route.request().url().endsWith(".js")
-      ? route.fulfill({ contentType: "application/javascript", body: outputText })
+  const modules = new Map([
+    ["/cache.js", await browserModule("map-record-persistence.ts")],
+    ["/map-cache-duration", await browserModule("map-cache-duration.ts")],
+  ]);
+  await context.addInitScript(() => {
+    Date.now = () => 1000;
+  });
+  await context.route("https://map.test/**", (route) => {
+    const body = modules.get(new URL(route.request().url()).pathname);
+    return body !== undefined
+      ? route.fulfill({ contentType: "application/javascript", body })
       : route.fulfill({
           contentType: "text/html",
           body: "<!doctype html><title>Map cache</title>",
-        }),
-  );
+        });
+  });
   async function newTab() {
     const tab = await context.newPage();
     await tab.goto("https://map.test/");
@@ -489,6 +496,37 @@ try {
           : [null, null, null, null],
     );
   }
+  // master 由来の空レイヤも元の時刻で期限切れになる。個別の再取得は他レイヤを延命しない。
+  const ttl = await newTab();
+  await ttl.evaluate(() => start("ttl"));
+  const ttlResult = await ttl.evaluate(async () => {
+    const { setMapCacheHours } = await import("/map-cache-duration");
+    let now = 1000;
+    Date.now = () => now;
+    const layers = ["master", "one", "two"];
+    const readScope = async (id) => db.read(await ticket(), id, id === "master", layers);
+    await db.save(await ticket(), "master", true, layers, [marker("a", "one")], [], now);
+    now += 6 * 3600000 - 1;
+    const before = await readScope("two");
+    await db.patch(session, "marker", "a", marker("a", "one"));
+    now++;
+    const expired = [await readScope("one"), await readScope("two"), await readScope("master")];
+    await db.save(await ticket(), "one", false, layers, [], [], now);
+    const refreshed = await readScope("one");
+    const other = await readScope("two");
+    setMapCacheHours("/api", "ttl", 0);
+    const disabled = await readScope("one");
+    const written = await db.save(await ticket(), "two", false, layers, [], [], now);
+    return { before, expired, refreshed, other, disabled, written };
+  });
+  assert.deepEqual(ttlResult, {
+    before: { markers: [], shapes: [], fetchedAt: 1000 },
+    expired: [null, null, null],
+    refreshed: { markers: [], shapes: [], fetchedAt: 1000 + 6 * 3600000 },
+    other: null,
+    disabled: null,
+    written: false,
+  });
   console.log(
     "Verified IndexedDB master/layer coverage, v1 migration, concurrent writes, mutations, ownership and stale tabs.",
   );

@@ -3,11 +3,15 @@ import type {
   MapCacheTicket,
   MapRecordPersistence,
 } from "./map-record-persistence";
+import { MapReadPair, type RecordOwnership } from "./map-record-cache";
+import { isMapCacheFresh } from "./map-cache-duration";
 
 interface RecordScope<T> {
   recordCache: {
     readonly invalidationEpoch: number;
     checkOwnedLayers(ownedLayers: ReadonlySet<string>): void;
+    isReadingScope(layer: string, master: boolean): boolean;
+    fetchedAt(layer: string, master: boolean, reusableOnly?: boolean): number | null;
   };
   mutationRevision: number;
   invalidateCache(): void;
@@ -51,6 +55,33 @@ export class MapScopeSnapshot<
     private shapes: RecordScope<S>,
   ) {}
 
+  hasFreshScope(accountId: string, layer: string, master: boolean) {
+    const hours = this.db.hours(accountId);
+    const now = Date.now();
+    return (
+      isMapCacheFresh(this.markers.recordCache.fetchedAt(layer, master, true), hours, now) &&
+      isMapCacheFresh(this.shapes.recordCache.fetchedAt(layer, master, true), hours, now)
+    );
+  }
+
+  // 片側だけが期限切れでも両方を再取得し、同じ範囲を待つ別画面とその通信を共有する。
+  coordinateRead(
+    layer: string,
+    master: boolean,
+    ownership: RecordOwnership,
+    force: boolean,
+    signal?: AbortSignal,
+  ) {
+    ownership.refreshScope = true;
+    ownership.cacheResult = this.db.hours(ownership.accountId) > 0;
+    if (
+      force ||
+      (!this.markers.recordCache.isReadingScope(layer, master) &&
+        !this.shapes.recordCache.isReadingScope(layer, master))
+    )
+      ownership.pair = new MapReadPair(force ? signal : undefined);
+  }
+
   async prepare(key: ScopeKey, allowRestore: boolean, current: () => boolean) {
     const { accountId, layer, master, ownedLayers } = key;
     const owned = new Set(ownedLayers);
@@ -89,7 +120,9 @@ export class MapScopeSnapshot<
       !ticket ||
       !current() ||
       !allowRestore ||
-      (this.markers.hasLoadedScope(layer, master) && this.shapes.hasLoadedScope(layer, master))
+      this.db.hours(accountId) === 0 ||
+      this.markers.hasLoadedScope(layer, master) ||
+      this.shapes.hasLoadedScope(layer, master)
     ) {
       return { ticket, restored: false, forceFetch: foreignChange };
     }
@@ -98,7 +131,10 @@ export class MapScopeSnapshot<
     const saved = await this.db.read(ticket, layer, master, ownedLayers);
     if (
       !saved ||
+      !isMapCacheFresh(saved.fetchedAt, this.db.hours(accountId)) ||
       !current() ||
+      this.markers.hasLoadedScope(layer, master) ||
+      this.shapes.hasLoadedScope(layer, master) ||
       markerEpoch !== this.markers.recordCache.invalidationEpoch ||
       shapeEpoch !== this.shapes.recordCache.invalidationEpoch ||
       !this.markers.canRestoreScope(layer, master) ||
@@ -121,11 +157,17 @@ export class MapScopeSnapshot<
   fetchedAt(layer: string, master: boolean): number | null {
     const markers = this.markers.getScopeFetchedAt(layer, master);
     const shapes = this.shapes.getScopeFetchedAt(layer, master);
-    return markers && shapes ? Math.min(markers, shapes) : null;
+    return markers !== null && shapes !== null ? Math.min(markers, shapes) : null;
   }
 
   save(ticket: MapCacheTicket, key: ScopeKey, fetchedAt: number, serverRead: boolean) {
     const { layer, master, ownedLayers } = key;
+    if (
+      this.db.hours(key.accountId) === 0 ||
+      this.markers.recordCache.fetchedAt(layer, master, true) === null ||
+      this.shapes.recordCache.fetchedAt(layer, master, true) === null
+    )
+      return Promise.resolve(false);
     return this.db.save(
       ticket,
       layer,

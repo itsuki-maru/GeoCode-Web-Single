@@ -1,14 +1,20 @@
 import type { AnotherMapBootstrap, MarkerRecord, ShapeRecord } from "../types";
 import { fetchLayerObjects, type LayerObjects } from "./lazy-layer-objects";
 import { createMapCacheAccount } from "./map-cache-account";
+import { getMapCacheHours } from "./map-cache-duration";
 import type { MapCacheSession } from "./map-record-persistence";
 
 type OwnedMarker = MarkerRecord & { layer_id: string; user_id?: string };
 
-function layerObjects(saved: { markers: OwnedMarker[]; shapes: ShapeRecord[] }): LayerObjects {
+function layerObjects(saved: {
+  markers: OwnedMarker[];
+  shapes: ShapeRecord[];
+  fetchedAt: number;
+}): LayerObjects {
   return {
     markers: Object.fromEntries(saved.markers.map((record) => [record.id, record])),
     shapes: saved.shapes,
+    fetchedAt: saved.fetchedAt,
   };
 }
 
@@ -26,6 +32,7 @@ export function createStandaloneLayerLoader(
   const account = createMapCacheAccount<OwnedMarker, ShapeRecord>("/");
   const verify = new AbortController();
   let session: Promise<MapCacheSession | null> | undefined;
+  let diskDisabledAtOpen = false;
   let attached = false;
   let networkOnlyOwner: string | null | undefined;
   const reload =
@@ -78,6 +85,11 @@ export function createStandaloneLayerLoader(
       }
       expected = current;
     }
+    if (getMapCacheHours("/", accountId) === 0) {
+      networkOnlyOwner = expected;
+      diskDisabledAtOpen = true;
+      return null;
+    }
     // IDB の所有者を置き換えず、開いている間のログアウト・別タブの切替も確認する。
     const owner = await account.mapPersistence.session(accountId, false);
     assertCurrent(verify.signal);
@@ -90,18 +102,23 @@ export function createStandaloneLayerLoader(
     }
     account.selectMapAccount(accountId);
     attached = true;
+    networkOnlyOwner = undefined;
     return owner;
   }
 
   async function load(layerId: string, signal: AbortSignal): Promise<LayerObjects> {
     assertCurrent(signal);
     if (!ownedLayers.has(layerId)) throw Error("この地図にないレイヤです。");
+    if (diskDisabledAtOpen && getMapCacheHours("/", accountId) > 0) {
+      diskDisabledAtOpen = false;
+      session = undefined;
+    }
     const owner = await (session ??= prepareSession().catch((error) => {
       session = undefined;
       throw error;
     }));
     const db = account.mapPersistence;
-    const ticket = owner && (await db.begin(owner));
+    const ticket = owner && getMapCacheHours("/", accountId) > 0 ? await db.begin(owner) : null;
     assertCurrent(signal);
     if (ticket && (!reload || refreshed.has(layerId))) {
       const saved = await db.read(ticket, layerId, false, ownedLayers);
@@ -121,9 +138,11 @@ export function createStandaloneLayerLoader(
       !data.shapes.every((s) => s.layer_id === layerId && s.user_id === accountId)
     )
       throw Error("レイヤの所有者を確認できませんでした。");
+    const receivedAt = Date.now();
     if (
       ticket &&
-      !(await db.save(ticket, layerId, false, ownedLayers, markers, data.shapes, Date.now()))
+      getMapCacheHours("/", accountId) > 0 &&
+      !(await db.save(ticket, layerId, false, ownedLayers, markers, data.shapes, receivedAt))
     ) {
       // 編集や失効が取得より先に確定した場合、古い応答で画面も巻き戻さない。
       const latest = await db.begin(ticket);
@@ -142,7 +161,7 @@ export function createStandaloneLayerLoader(
     }
     assertCurrent(signal);
     refreshed.add(layerId);
-    return data;
+    return { ...data, fetchedAt: getMapCacheHours("/", accountId) > 0 ? receivedAt : undefined };
   }
 
   return Object.assign(load, { dispose });

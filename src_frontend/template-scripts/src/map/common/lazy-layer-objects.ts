@@ -3,6 +3,7 @@ import type { MarkerRecord, ShapeRecord } from "../types";
 export interface LayerObjects {
   markers: Record<string, MarkerRecord>;
   shapes: ShapeRecord[];
+  fetchedAt?: number;
 }
 
 export type LayerObjectLoader = (layerId: string, signal: AbortSignal) => Promise<LayerObjects>;
@@ -55,11 +56,13 @@ interface Options {
   onChange(): void;
   fetchData?: typeof fetch;
   loadLayer?: LayerObjectLoader;
+  canReuse?: (fetchedAt: number | undefined) => boolean;
+  discard?: (layerId: string) => void;
   concurrency?: number;
   timeoutMs?: number;
 }
 
-// 地図画面ごとにキャッシュを持ち、取得済みデータはチェック解除後も保持し、再読み込み時に破棄する。
+// 同じレイヤの並行取得をまとめ、チェック解除後に再利用できるデータだけを保持する。
 export function createLazyLayerObjects({
   layerIds,
   getSelectedLayerIds,
@@ -67,10 +70,17 @@ export function createLazyLayerObjects({
   onChange,
   fetchData = (...args) => fetch(...args),
   loadLayer = (id, signal) => fetchLayerObjects(id, signal, fetchData),
+  canReuse = () => true,
+  discard,
   concurrency = 4,
   timeoutMs = 30000,
 }: Options) {
-  const entries = new Map<string, { state: LayerLoadState; promise?: Promise<void> }>();
+  interface Entry {
+    state: LayerLoadState;
+    promise?: Promise<void>;
+    fetchedAt?: number;
+  }
+  const entries = new Map<string, Entry>();
   const queue: Array<() => void> = [];
   const controllers = new Set<AbortController>();
   let active = 0;
@@ -85,9 +95,9 @@ export function createLazyLayerObjects({
   const load = (id: string): Promise<void> => {
     if (disposed || !layerIds.includes(id)) return Promise.resolve();
     const existing = entries.get(id);
-    if (existing?.state === "loaded") return Promise.resolve();
     if (existing?.promise) return existing.promise;
-    const entry: { state: LayerLoadState; promise?: Promise<void> } = { state: "loading" };
+    if (existing?.state === "loaded" && canReuse(existing.fetchedAt)) return Promise.resolve();
+    const entry: Entry = { state: "loading" };
     entries.set(id, entry);
     entry.promise = new Promise<void>((resolve) => {
       queue.push(() => {
@@ -103,8 +113,13 @@ export function createLazyLayerObjects({
           try {
             const data = await loadLayer(id, controller.signal);
             if (disposed || controller.signal.aborted) throw new Error("Layer request aborted");
-            apply(id, data);
-            entry.state = "loaded";
+            if (!getSelectedLayerIds().includes(id) && !canReuse(data.fetchedAt)) {
+              entries.delete(id);
+            } else {
+              apply(id, data);
+              entry.fetchedAt = data.fetchedAt;
+              entry.state = "loaded";
+            }
           } catch {
             entry.state = "error";
           } finally {
@@ -120,6 +135,7 @@ export function createLazyLayerObjects({
         })();
       });
     });
+    if (existing?.state === "loaded") discard?.(id);
     notify();
     pump();
     return entry.promise!;
@@ -133,6 +149,13 @@ export function createLazyLayerObjects({
   };
   return {
     load,
+    release: (id: string) => {
+      const entry = entries.get(id);
+      if (entry?.state === "loaded" && !canReuse(entry.fetchedAt)) {
+        entries.delete(id);
+        discard?.(id);
+      }
+    },
     state,
     getStatus,
     retrySelected: () =>
