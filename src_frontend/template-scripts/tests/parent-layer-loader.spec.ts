@@ -36,6 +36,21 @@ it("応答は要求専用ポートで受け取り、要求したレイヤだけ�
   ports[0].close();
 });
 
+it("同じ接続先・オリジンでのみ親の取得日時と設定を使って再表示を判定する", async () => {
+  const parent = embed();
+  history.replaceState(null, "", "/prefix/map-another?parent_layers=1");
+  expect(createParentLayerLoader("owner", [])?.sharesCacheSettings).toBe(false);
+  history.replaceState(null, "", "/map-another?parent_layers=1");
+  const loader = createParentLayerLoader("owner", [])!;
+  expect(loader.sharesCacheSettings).toBe(true);
+  const pending = loader("a", new AbortController().signal);
+  const port = parent.postMessage.mock.calls[0]![2][0] as MessagePort;
+  const result = { markers: {}, shapes: [], fetchedAt: 123 };
+  port.postMessage(result);
+  await expect(pending).resolves.toEqual(result);
+  port.close();
+});
+
 it("時間切れや画面破棄時には親側の取得も中止する", async () => {
   const parent = embed();
   const loader = createParentLayerLoader("owner", [])!;

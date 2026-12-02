@@ -83,6 +83,42 @@ describe("lazy map group objects", () => {
     loader.dispose();
   });
 
+  it("0時間でも同時取得をまとめ、解除中に届いた結果は次の選択に残さない", async () => {
+    let selected = true;
+    const first = deferred<{ markers: {}; shapes: [] }>();
+    const loadLayer = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue({ markers: {}, shapes: [] });
+    const apply = vi.fn(),
+      discard = vi.fn();
+    const loader = createLazyLayerObjects({
+      layerIds: ["a"],
+      getSelectedLayerIds: () => (selected ? ["a"] : []),
+      loadLayer,
+      apply,
+      discard,
+      canReuse: () => false,
+      onChange: vi.fn(),
+    });
+    const pending = loader.load("a");
+    expect(loader.load("a")).toBe(pending);
+    selected = false;
+    loader.release("a");
+    first.resolve({ markers: {}, shapes: [] });
+    await pending;
+    expect(loader.state("a")).toBe("idle");
+    expect(apply).not.toHaveBeenCalled();
+    selected = true;
+    await loader.load("a");
+    expect(apply).toHaveBeenCalledOnce();
+    expect(loadLayer).toHaveBeenCalledTimes(2);
+    selected = false;
+    loader.release("a");
+    expect(discard).toHaveBeenCalledOnce();
+    loader.dispose();
+  });
+
   it("keeps a successful unchecked result cached for the next selection", async () => {
     const { loader, selected, fetchData, apply } = setup();
     const marker = deferred<Response>(),

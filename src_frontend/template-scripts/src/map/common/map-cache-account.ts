@@ -42,13 +42,20 @@ export function createMapCacheAccount<M extends StoredMapRecord, S extends Store
     return account === id && (!ownerStored || rememberedOwner() === id);
   }
 
-  async function verifiedMapSession(id: string) {
+  async function verifiedMapSession(id: string, allowOwnerSwitch = true) {
     if (!id || account !== id) return null;
     const version = generation;
-    const verified = await mapPersistence.session(id);
+    const verified = await mapPersistence.session(id, allowOwnerSwitch);
     if (version !== generation || account !== id) return null;
     session = verified;
     return session;
+  }
+
+  async function invalidateMapAccountRecords(id: string) {
+    if (!id || !isCurrentMapAccount(id)) return;
+    // 使用中のセッションがあればawait前に失効印を付け、直後の画面終了にも備える。
+    const current = session ?? (await verifiedMapSession(id, false));
+    if (current && isCurrentMapAccount(id)) await mapPersistence.invalidate(current);
   }
 
   function revokeMapAccount(purge = true) {
@@ -99,6 +106,7 @@ export function createMapCacheAccount<M extends StoredMapRecord, S extends Store
   return {
     mapPersistence,
     verifiedMapSession,
+    invalidateMapAccountRecords,
     rememberedOwner,
     isCurrentMapAccount,
     selectMapAccount,

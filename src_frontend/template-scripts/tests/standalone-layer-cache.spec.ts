@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStandaloneLayerLoader } from "../src/map/common/standalone-layer-cache";
+import { setMapCacheHours } from "../src/map/common/map-cache-duration";
 import { MapRecordPersistence } from "../src/map/common/map-record-persistence";
 
 const accountId = "owner";
@@ -62,14 +63,22 @@ describe("直接開いた別画面地図", () => {
       .mockResolvedValueOnce({ markers: [marker], shapes: [], fetchedAt: 42 })
       .mockResolvedValueOnce({ markers: [], shapes: [], fetchedAt: 42 });
     const load = open();
-    expect(await load("L", signal())).toEqual({ markers: { M: marker }, shapes: [] });
-    expect(await load("master", signal())).toEqual({ markers: {}, shapes: [] });
+    expect(await load("L", signal())).toEqual({
+      markers: { M: marker },
+      shapes: [],
+      fetchedAt: 42,
+    });
+    expect(await load("master", signal())).toEqual({ markers: {}, shapes: [], fetchedAt: 42 });
     expect(store.read).toHaveBeenLastCalledWith(ticket, "master", false, new Set(["master", "L"]));
     expect(get).not.toHaveBeenCalled();
   });
 
   it("欠けたグループを2API各1回で取得し、取得前の世代で保存する", async () => {
-    expect(await open()("L", signal())).toEqual({ markers: { M: marker }, shapes: [] });
+    expect(await open()("L", signal())).toEqual({
+      markers: { M: marker },
+      shapes: [],
+      fetchedAt: expect.any(Number),
+    });
     expect(get.mock.calls.map(([url]) => String(url))).toEqual([
       "/marker/read/all?layer=L&is_master=false",
       "/shapes?layer_id=L&is_master=false",
@@ -92,7 +101,11 @@ describe("直接開いた別画面地図", () => {
     const load = open();
     await expect(load("L", signal())).rejects.toThrow();
     expect(store.save).not.toHaveBeenCalled();
-    expect(await load("L", signal())).toEqual({ markers: { M: marker }, shapes: [] });
+    expect(await load("L", signal())).toEqual({
+      markers: { M: marker },
+      shapes: [],
+      fetchedAt: expect.any(Number),
+    });
   });
 
   it("ブラウザ更新では成功したレイヤごとに一度だけ再取得する", async () => {
@@ -139,7 +152,11 @@ describe("直接開いた別画面地図", () => {
     const key = "geocode-web:map-account:" + location.origin + "/";
     localStorage.setItem(key, "different");
     get.mockResolvedValueOnce(Response.json({ id: accountId }));
-    expect(await open()("L", signal())).toEqual({ markers: { M: marker }, shapes: [] });
+    expect(await open()("L", signal())).toEqual({
+      markers: { M: marker },
+      shapes: [],
+      fetchedAt: expect.any(Number),
+    });
     expect(localStorage.getItem(key)).toBe("different");
     expect(store.session).not.toHaveBeenCalled();
     expect(store.save).not.toHaveBeenCalled();
@@ -193,7 +210,11 @@ describe("直接開いた別画面地図", () => {
 
   it("IndexedDBが使えない場合も認証済みレイヤの地物を取得できる", async () => {
     vi.mocked(store.session).mockResolvedValue(null);
-    expect(await open()("L", signal())).toEqual({ markers: { M: marker }, shapes: [] });
+    expect(await open()("L", signal())).toEqual({
+      markers: { M: marker },
+      shapes: [],
+      fetchedAt: expect.any(Number),
+    });
     expect(get).toHaveBeenCalledTimes(2);
     expect(store.save).not.toHaveBeenCalled();
   });
@@ -207,7 +228,24 @@ describe("直接開いた別画面地図", () => {
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ markers: [edited], shapes: [], fetchedAt: 43 });
     vi.mocked(store.save).mockResolvedValue(false);
-    expect(await open()("L", signal())).toEqual({ markers: { M: edited }, shapes: [] });
+    expect(await open()("L", signal())).toEqual({
+      markers: { M: edited },
+      shapes: [],
+      fetchedAt: 43,
+    });
     expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it("0時間では地物を端末に保存せず、設定を延長した後の要求から再び保存する", async () => {
+    setMapCacheHours("/", accountId, 0);
+    const load = open();
+    for (let n = 0; n < 2; n++) expect((await load("L", signal())).fetchedAt).toBeUndefined();
+    expect(get).toHaveBeenCalledTimes(4);
+    expect(store.session).not.toHaveBeenCalled();
+    expect(store.read).not.toHaveBeenCalled();
+    expect(store.save).not.toHaveBeenCalled();
+    setMapCacheHours("/", accountId, 2);
+    expect((await load("L", signal())).fetchedAt).toEqual(expect.any(Number));
+    expect(store.save).toHaveBeenCalledOnce();
   });
 });
