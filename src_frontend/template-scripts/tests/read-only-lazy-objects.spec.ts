@@ -15,6 +15,7 @@ import type { ReadOnlyPrintSnapshot } from "../src/map/print/read-only-print-sna
 import { createAnswerPrintSnapshot } from "../src/map/print/answer-print-state";
 import { installAnswerFilter } from "../src/map/answer-filter";
 import { readMapBootstrap } from "../src/map/bootstrap";
+import { setMapCacheHours } from "../src/map/common/map-cache-duration";
 
 // 地図の表示経路を実行し、AI通信は行わない。
 const chat = vi.hoisted(() => ({
@@ -160,6 +161,61 @@ const printMapButton = () =>
   );
 
 describe("lazy groups in the actual read-only map runtime", () => {
+  it("期限内は再描画せず、期限境界と0時間の再選択で編集・削除・他レイヤへの移動を反映する", async () => {
+    const bootstrap = window.__GEOCODE_MAP_BOOTSTRAP__ as AnotherMapBootstrap;
+    bootstrap.tileVisibilityAccountId = "user";
+    const key = "geocode-web:map-account:" + location.origin + "/";
+    localStorage.setItem(key, "user");
+    setMapCacheHours("/", "user", 1);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      runtime = initializeReadOnlyMapPage("map-anather");
+      checkbox("a").click();
+      await vi.waitFor(() => expect(runtime!.markers["marker-m-a"]).toBeDefined());
+      const old = runtime.markers["marker-m-a"];
+      checkbox("a").click();
+      clock.mockReturnValue(start + 3599999);
+      checkbox("a").click();
+      await flush();
+      expect(fetchData).toHaveBeenCalledTimes(2);
+      expect(runtime.markers["marker-m-a"]).toBe(old);
+
+      checkbox("a").click();
+      clock.mockReturnValue(start + 3600000);
+      fetchData
+        .mockResolvedValueOnce(Response.json({ "m-a": { ...marker("a"), latitude: 35.69 } }))
+        .mockResolvedValueOnce(Response.json([]));
+      checkbox("a").click();
+      await vi.waitFor(() => expect(runtime!.markers["marker-m-a"]?.getLatLng().lat).toBe(35.69));
+      expect(runtime.shapeRenderer.getRecord("s-a")).toBeNull();
+      expect(runtime.map.hasLayer(old)).toBe(false);
+      expect(fetchData).toHaveBeenCalledTimes(4);
+
+      setMapCacheHours("/", "user", 0);
+      fetchData
+        .mockResolvedValueOnce(Response.json({ "m-a": { ...marker("a"), layer_id: "b" } }))
+        .mockResolvedValueOnce(Response.json([{ ...shape("a"), layer_id: "b", name: "移動後" }]));
+      checkbox("b").click();
+      await vi.waitFor(() =>
+        expect(runtime!.shapeRenderer.getRecord("s-a")).toMatchObject({ name: "移動後" }),
+      );
+      expect(bootstrap.markers["m-a"]!.layer_id).toBe("b");
+      expect(bootstrap.shapes.map((s) => s.id)).toEqual(["s-a"]);
+      checkbox("b").click();
+      fetchData
+        .mockResolvedValueOnce(new Response(null, { status: 500 }))
+        .mockResolvedValueOnce(Response.json([]));
+      checkbox("b").click();
+      await vi.waitFor(() => expect(runtime!.getObjectLoadStatus().failed).toBe(true));
+      expect(runtime.markers["marker-m-a"]).toBeUndefined();
+      expect(runtime.shapeRenderer.getRecord("s-a")).toBeNull();
+      expect(fetchData).toHaveBeenCalledTimes(8);
+    } finally {
+      clock.mockRestore();
+      localStorage.clear();
+    }
+  });
   it("保存条件は選択中の読み込み済み地物だけを使い、直前に隠した地物も別条件で復元する", async () => {
     runtime = initializeReadOnlyMapPage("map-anather");
     const all = { type: "filter", expression: { op: "all" } };

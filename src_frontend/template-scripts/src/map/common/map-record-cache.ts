@@ -6,6 +6,10 @@ export interface RecordOwnership {
   accountId: string;
   layerIds: ReadonlySet<string>;
   refreshLayerIds?: () => Promise<ReadonlySet<string> | null>;
+  /** 完全な範囲を取り直す。進行中の同じ取得は引き続き共有できる。 */
+  refreshScope?: boolean;
+  /** 0時間で取得した原本は表示・編集専用。設定が延長されても過去の取得には適用しない。 */
+  cacheResult?: boolean;
   pair?: MapReadPair;
 }
 
@@ -41,6 +45,7 @@ interface Scope {
   loaded: boolean;
   ownedLayers?: ReadonlySet<string>;
   fetchedAt?: number;
+  reusable?: boolean;
   generation: number;
   touched: number;
   promise?: Promise<boolean>;
@@ -79,10 +84,12 @@ export class MapRecordCache<T extends LayerRecord> {
   hasLoadedScope(layerId: string, all: boolean) {
     return !!(this.scopes.get(this.key(layerId, all))?.loaded || this.scopes.get("all")?.loaded);
   }
-  fetchedAt(layerId: string, all: boolean) {
+  fetchedAt(layerId: string, all: boolean, reusableOnly = false) {
     const scope = this.scopes.get(this.key(layerId, all));
     const complete = scope?.loaded ? scope : this.scopes.get("all");
-    return (complete?.loaded && complete.fetchedAt) || null;
+    return complete?.loaded && (!reusableOnly || complete.reusable !== false)
+      ? (complete.fetchedAt ?? null)
+      : null;
   }
   setFetchedAt(layerId: string, all: boolean, fetchedAt: number) {
     this.scope(this.key(layerId, all)).fetchedAt = fetchedAt;
@@ -93,8 +100,8 @@ export class MapRecordCache<T extends LayerRecord> {
       !!this.account && !scope?.promise && !(all ? this.pending : this.scopes.get("all")?.promise)
     );
   }
-  needsNewRead(layerId: string, all: boolean) {
-    return !this.hasLoadedScope(layerId, all) && this.canRestoreScope(layerId, all);
+  isReadingScope(layerId: string, all: boolean) {
+    return !!this.scopes.get(this.key(layerId, all))?.promise;
   }
   checkOwnedLayers(ownedLayers: ReadonlySet<string>) {
     const aggregate = this.scopes.get("all");
@@ -143,6 +150,7 @@ export class MapRecordCache<T extends LayerRecord> {
       }
     }
     scope.loaded = true;
+    scope.reusable = true;
     ++this.revision;
     return true;
   }
@@ -204,9 +212,9 @@ export class MapRecordCache<T extends LayerRecord> {
   }
   private cached(key: string) {
     const own = this.scope(key);
-    if (own.loaded) return true;
+    if (own.loaded && own.reusable !== false) return true;
     const all = this.scopes.get("all");
-    if (key !== "all" && all?.loaded) {
+    if (key !== "all" && all?.loaded && all.reusable !== false) {
       own.ids = new Set(
         [...all.ids].filter((id) => {
           const record = this.records.get(id);
@@ -214,6 +222,7 @@ export class MapRecordCache<T extends LayerRecord> {
         }),
       );
       own.loaded = true;
+      own.reusable = true;
       own.fetchedAt = all.fetchedAt;
       return true;
     }
@@ -328,7 +337,7 @@ export class MapRecordCache<T extends LayerRecord> {
   ) {
     if (readerSignal?.aborted) return false;
     const key = this.key(layerId, all);
-    if (!force && this.cached(key)) {
+    if (!force && !ownership?.refreshScope && this.cached(key)) {
       this.prune();
       return true;
     }
@@ -406,7 +415,13 @@ export class MapRecordCache<T extends LayerRecord> {
             if (!observed.deleted && record && this.matches(record, key)) incoming.set(id, record);
             else incoming.delete(id);
           }
-        for (const id of scope.ids)
+        // masterから未展開のレイヤを再取得した場合も、サーバーで消えたIDを除く。
+        // 通信が成功するまでは、期限切れの全件からレイヤ配列を作らない。
+        const priorIds =
+          key !== "all" && !scope.loaded && this.scopes.get("all")?.loaded
+            ? this.records.keys()
+            : scope.ids;
+        for (const id of priorIds)
           if (!incoming.has(id)) {
             const record = this.records.get(id);
             if (
@@ -444,16 +459,18 @@ export class MapRecordCache<T extends LayerRecord> {
           for (const [otherKey, other] of this.scopes)
             if (other !== scope && other.loaded) {
               other.fetchedAt = fetchedAt;
+              other.reusable = ownership?.cacheResult !== false;
               other.ids = new Set(
                 [...incoming.values()].filter((r) => this.matches(r, otherKey)).map((r) => r.id),
               );
             }
-        } else if (force) {
+        } else if (force || ownership?.refreshScope) {
           const allScope = this.scopes.get("all");
           if (allScope) allScope.loaded = false;
         }
         scope.ids = new Set(incoming.keys());
         scope.loaded = true;
+        scope.reusable = ownership?.cacheResult !== false;
         scope.fetchedAt = fetchedAt;
         ++this.revision;
         return true;

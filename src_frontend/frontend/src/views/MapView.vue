@@ -14,7 +14,7 @@ import type {
 import { useMapAnalysisSearch } from "@/composables/useMapAnalysisSearch";
 import { useAiAssistant } from "@/composables/useAiAssistant";
 import { useMapObjectStore } from "@/stores/mapobjects";
-import { MapReadPair, type RecordOwnership } from "@/stores/map-record-cache";
+import type { RecordOwnership } from "@/stores/map-record-cache";
 import { useShapeStore } from "@/stores/shapes";
 import { useAuthStore } from "@/stores/auth";
 import { mapPersistence, verifiedMapSession } from "@/stores/map-persistence";
@@ -403,27 +403,20 @@ const reloadMap = async (
       !initialScope &&
       !metadataRefreshed &&
       !forceDataReload &&
-      !(
-        mapobjStore.hasLoadedScope(selectedLayerId, true) &&
-        shapeStore.hasLoadedScope(selectedLayerId, true)
-      ) &&
+      !diskSnapshot.hasFreshScope(accountId, selectedLayerId, true) &&
       !(await refreshOwnedLayers())
     )
       return false;
     const ownedLayers = [...layersStore.layersList.keys()];
     const key = { accountId, layer: selectedLayerId, master: isMaster, ownedLayers };
     const ownership: RecordOwnership = { accountId, layerIds: new Set(ownedLayers) };
-    const needsSnapshot =
-      absolute && (initialScope || forceDataReload || displayedLayerId !== selectedLayerId);
-    const prepared = needsSnapshot
-      ? await diskSnapshot.prepare(key, !forceDataReload, isCurrent)
-      : null;
+    const prepared = absolute ? await diskSnapshot.prepare(key, !forceDataReload, isCurrent) : null;
     if (!isCurrent()) return false;
     const serverRead =
-      forceDataReload ||
-      !!prepared?.forceFetch ||
-      !mapobjStore.hasLoadedScope(selectedLayerId, isMaster) ||
-      !shapeStore.hasLoadedScope(selectedLayerId, isMaster);
+      absolute &&
+      (forceDataReload ||
+        !!prepared?.forceFetch ||
+        !diskSnapshot.hasFreshScope(accountId, selectedLayerId, isMaster));
     if (absolute) {
       if (isMaster && serverRead) {
         const refreshMasterScope = async () => {
@@ -438,16 +431,17 @@ const reloadMap = async (
       }
       forceDataReload ||= !!prepared?.forceFetch;
       if (forceDataReload) {
-        ownership.pair = new MapReadPair(controller.signal);
         mapobjStore.invalidateCache();
         shapeStore.invalidateCache();
-      } else if (
-        mapobjStore.recordCache.needsNewRead(selectedLayerId, isMaster) &&
-        shapeStore.recordCache.needsNewRead(selectedLayerId, isMaster)
-      ) {
-        // 両方を初めて読む場合も、片側だけ成功した範囲をキャッシュに残さない。
-        ownership.pair = new MapReadPair();
       }
+      if (serverRead)
+        diskSnapshot.coordinateRead(
+          selectedLayerId,
+          isMaster,
+          ownership,
+          forceDataReload,
+          controller.signal,
+        );
       const [markersLoaded, shapesLoaded] = await Promise.all([
         mapobjStore.queryMapObject(
           selectedLayerId,
@@ -529,7 +523,7 @@ const reloadMap = async (
       if (absolute) {
         const fetchedAt = diskSnapshot.fetchedAt(selectedLayerId, isMaster);
         displayedFetchedAt.value = fetchedAt;
-        if (serverRead && fetchedAt && prepared?.ticket) {
+        if (serverRead && fetchedAt !== null && prepared?.ticket) {
           void diskSnapshot.save(prepared.ticket, key, fetchedAt, serverRead);
         }
         displayedQuery = { query1: "", query2: "" };
@@ -968,15 +962,9 @@ async function loadFullScreenLayer(layer: string, accountId: string, signal: Abo
   try {
     const { ticket, forceFetch } = await diskSnapshot.prepare(key, true, current);
     if (!current()) throw Error("地図の読み込みを中止しました。");
-    const markersLoaded = mapobjStore.hasLoadedScope(layer, false);
-    const shapesLoaded = shapeStore.hasLoadedScope(layer, false);
+    const serverRead = forceFetch || !diskSnapshot.hasFreshScope(accountId, layer, false);
     const ownership: RecordOwnership = { accountId, layerIds: new Set(ownedLayers) };
-    if (
-      forceFetch ||
-      (mapobjStore.recordCache.needsNewRead(layer, false) &&
-        shapeStore.recordCache.needsNewRead(layer, false))
-    )
-      ownership.pair = new MapReadPair();
+    if (serverRead) diskSnapshot.coordinateRead(layer, false, ownership, forceFetch, signal);
     const [markersOk, shapesOk] = await Promise.all([
       mapobjStore.loadScope(layer, false, signal, forceFetch, ownership, true),
       shapeStore.loadScope(layer, false, signal, forceFetch, ownership, true),
@@ -989,7 +977,7 @@ async function loadFullScreenLayer(layer: string, accountId: string, signal: Abo
     )
       throw Error("レイヤの地図データを取得できませんでした。");
     const fetchedAt = diskSnapshot.fetchedAt(layer, false);
-    if (ticket && fetchedAt && (forceFetch || !markersLoaded || !shapesLoaded)) {
+    if (ticket && fetchedAt !== null && serverRead && mapPersistence.hours(accountId) > 0) {
       const saved = await diskSnapshot.save(ticket, key, fetchedAt, true);
       if (!saved && current()) {
         const latest = await mapPersistence.begin(ticket);
@@ -999,22 +987,18 @@ async function loadFullScreenLayer(layer: string, accountId: string, signal: Abo
             latest.pendingInvalidation !== ticket.pendingInvalidation)
         ) {
           const checked = await diskSnapshot.prepare(key, true, current);
-          if (
-            checked.forceFetch ||
-            !mapobjStore.hasLoadedScope(layer, false) ||
-            !shapeStore.hasLoadedScope(layer, false)
-          )
+          if (checked.forceFetch || !diskSnapshot.hasFreshScope(accountId, layer, false))
             throw Error("レイヤが変更されました。再試行してください。");
         }
       }
     }
-    if (
-      !current() ||
-      !mapobjStore.hasLoadedScope(layer, false) ||
-      !shapeStore.hasLoadedScope(layer, false)
-    )
+    const resultFetchedAt = diskSnapshot.fetchedAt(layer, false);
+    if (!current() || resultFetchedAt === null)
       throw Error("レイヤのデータが変更されました。再試行してください。");
     return {
+      ...(diskSnapshot.hasFreshScope(accountId, layer, false)
+        ? { fetchedAt: resultFetchedAt }
+        : {}),
       markers: Object.fromEntries(mapobjStore.getScopeRecords(layer, false).map((m) => [m.id, m])),
       shapes: shapeStore.getScopeRecords(layer, false),
     };

@@ -1,3 +1,5 @@
+import { getMapCacheHours, isMapCacheFresh } from "./map-cache-duration";
+
 /** 取得済みの地図原本を、認証済みの接続先・利用者に結び付けて保存する。 */
 export interface StoredMapRecord {
   id: string;
@@ -365,6 +367,10 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
 
   constructor(private readonly apiBase: string) {}
 
+  hours(accountId: string): number {
+    return getMapCacheHours(this.apiBase, accountId);
+  }
+
   private rememberDisplayed(session: MapCacheSession, scopes: LayerCoverage[]) {
     if (!this.active || !sameOwner(this.active, session)) return;
     for (const scope of scopes)
@@ -625,7 +631,9 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
             return null;
           const scopes = isMaster ? catalog.layers : layer ? [layer] : [];
           const fetchedAt = isMaster ? catalog.master?.fetchedAt : scopes[0]?.fetchedAt;
-          if (fetchedAt === undefined || !Number.isFinite(fetchedAt)) return null;
+          // 期限切れの範囲は、大きな地物レコードを読み出す前に除外する。
+          if (fetchedAt === undefined || !isMapCacheFresh(fetchedAt, this.hours(ticket.accountId)))
+            return null;
           const selected = isMaster ? undefined : layerId;
           const [markers, shapes] = await Promise.all([
             readRows<M>(
@@ -649,7 +657,13 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
           return { markers, shapes, fetchedAt };
         },
       );
-      if (!this.active || !sameOwner(this.active, ticket) || this.pendingInvalidation(ticket))
+      if (
+        !value ||
+        !this.active ||
+        !sameOwner(this.active, ticket) ||
+        this.pendingInvalidation(ticket) ||
+        !isMapCacheFresh(value.fetchedAt, this.hours(ticket.accountId))
+      )
         return null;
       this.rememberDisplayed(ticket, displayed);
       return value;
@@ -673,6 +687,7 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
       !this.active ||
       !sameOwner(this.active, ticket) ||
       !Number.isFinite(fetchedAt) ||
+      this.hours(ticket.accountId) === 0 ||
       (ticket.pendingInvalidation ?? null) !== this.pendingInvalidation(ticket) ||
       (ticket.pendingInvalidation && !serverRead) ||
       !layers.has(layerId) ||
@@ -731,6 +746,11 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
         displayed = isMaster
           ? catalog.layers
           : catalog.layers.filter((scope) => scope.id === layerId);
+        // 書き込み中に他の画面でキャッシュが無効になった場合は行の変更も取り消す。
+        if (this.hours(ticket.accountId) === 0) {
+          tx.abort();
+          return false;
+        }
         this.commit(control, state, true);
         return true;
       });
@@ -759,6 +779,10 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
       (record && (record.id !== id || !owned(record, kind, session.accountId)))
     )
       return false;
+    if (this.hours(session.accountId) === 0) {
+      await this.invalidate(session);
+      return false;
+    }
     try {
       return await this.transaction("readwrite", stores, async (tx) => {
         const control = tx.objectStore("control");
@@ -807,6 +831,10 @@ export class MapRecordPersistence<M extends StoredMapRecord, S extends StoredMap
           }
         }
         // 保存範囲に無関係の編集でも、別範囲の古い全件取得が遅れて公開されるのを防ぐ。
+        if (this.hours(session.accountId) === 0) {
+          tx.abort();
+          return false;
+        }
         catalog.barrier = state.revision + 1;
         this.commit(control, state, true);
         return true;

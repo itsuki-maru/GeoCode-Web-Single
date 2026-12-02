@@ -3,6 +3,15 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import UserPrivacySetting from "@/components/UserPrivacySetting.vue";
 import { useApplicationInitStore } from "@/stores/appInits";
+import { useAuthStore } from "@/stores/auth";
+import { useMapObjectStore } from "@/stores/mapobjects";
+import { useShapeStore } from "@/stores/shapes";
+import * as persistence from "@/stores/map-persistence";
+import { baseUrl } from "@/settingMobile";
+import {
+  getMapCacheHours,
+  setMapCacheHours,
+} from "../../../../template-scripts/src/map/common/map-cache-duration";
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
 vi.mock("@/axiosClient", () => ({ default: api }));
 vi.mock("vue-router", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
@@ -15,6 +24,95 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 describe("アカウント設定の失敗系", () => {
+  it("入力途中は保存せず、確定した有効時間を利用者別に保存して開き直したときに表示する", async () => {
+    const auth = useAuthStore();
+    auth.accountId = "duration-A";
+    setMapCacheHours(baseUrl, auth.accountId, 6);
+    const w = mount(UserPrivacySetting);
+    w.vm.openCloseUserSettingModal();
+    await flushPromises();
+    const hours = w.get("#content-update-user tbody").get<HTMLInputElement>("#map-cache-hours");
+    const row = hours.element.closest("tr")!;
+    expect(row.querySelector("button")).toBeNull();
+    expect(hours.element.value).toBe("6");
+    hours.element.value = "1.5";
+    await hours.trigger("input");
+    expect(getMapCacheHours(baseUrl, auth.accountId)).toBe(6);
+    const blur = vi.spyOn(hours.element, "blur");
+    await hours.trigger("keydown", { key: "Enter" });
+    await hours.trigger("keyup", { key: "Enter" });
+    expect(blur).toHaveBeenCalledTimes(1);
+    // jsdomはEnterによるフォーカス移動時のchangeを生成しないため、ブラウザと同じ順で通知する。
+    expect(getMapCacheHours(baseUrl, auth.accountId)).toBe(6);
+    await hours.trigger("change");
+    await flushPromises();
+    expect(getMapCacheHours(baseUrl, auth.accountId)).toBe(1.5);
+    expect(row.querySelector("[role=status], [role=alert]")).toBeNull();
+    expect(row.textContent).not.toContain("保存しました");
+    setMapCacheHours(baseUrl, "duration-B", 2);
+    auth.accountId = "duration-B";
+    await flushPromises();
+    expect(hours.element.value).toBe("2");
+    hours.element.value = "-1";
+    await hours.trigger("input");
+    await hours.trigger("change");
+    expect(hours.element.value).toBe("6");
+    w.vm.openCloseUserSettingModal();
+    setMapCacheHours(baseUrl, "duration-B", 12);
+    w.vm.openCloseUserSettingModal();
+    await flushPromises();
+    expect(hours.element.value).toBe("12");
+    expect(getMapCacheHours(baseUrl, "duration-A")).toBe(1.5);
+    expect(api.put).not.toHaveBeenCalled();
+    w.unmount();
+  });
+
+  it("0時間の保存時にメモリと永続データを失効させ、保存拒否は成功として表示しない", async () => {
+    const account = "duration-zero";
+    useAuthStore().accountId = account;
+    setMapCacheHours(baseUrl, account, 6);
+    const markers = vi.spyOn(useMapObjectStore(), "invalidateCache");
+    const shapes = vi.spyOn(useShapeStore(), "invalidateCache");
+    const disk = vi.spyOn(persistence, "invalidateMapAccountRecords").mockResolvedValue(undefined);
+    const w = mount(UserPrivacySetting);
+    w.vm.openCloseUserSettingModal();
+    await flushPromises();
+    const hours = w.get<HTMLInputElement>("#map-cache-hours");
+    const row = hours.element.closest("tr")!;
+    const deny = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw Error("denied");
+    });
+    hours.element.value = "0";
+    await hours.trigger("input");
+    await hours.trigger("change");
+    await flushPromises();
+    expect(row.querySelector("[role=alert]")?.textContent).toContain("保存できません");
+    expect(hours.element.value).toBe("6");
+    expect(getMapCacheHours(baseUrl, account)).toBe(6);
+    expect(markers).not.toHaveBeenCalled();
+    expect(shapes).not.toHaveBeenCalled();
+    expect(disk).not.toHaveBeenCalled();
+    deny.mockRestore();
+    hours.element.value = "0";
+    await hours.trigger("input");
+    await hours.trigger("change");
+    await flushPromises();
+    expect(getMapCacheHours(baseUrl, account)).toBe(0);
+    expect(markers).toHaveBeenCalledTimes(1);
+    expect(shapes).toHaveBeenCalledTimes(1);
+    expect(disk).toHaveBeenCalledWith(account);
+    expect(row.querySelector("[role=status], [role=alert]")).toBeNull();
+    expect(row.textContent).not.toContain("保存しました");
+    hours.element.value = "0.5";
+    await hours.trigger("input");
+    await hours.trigger("change");
+    await flushPromises();
+    expect(getMapCacheHours(baseUrl, account)).toBe(0.5);
+    expect(markers).toHaveBeenCalledTimes(2);
+    expect(shapes).toHaveBeenCalledTimes(2);
+    expect(disk).toHaveBeenCalledTimes(1);
+    w.unmount();
+  });
   it.each([
     ["", "", "", "現在のパスワード"],
     ["current", "", "", "入力されていません"],

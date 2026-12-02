@@ -1,10 +1,18 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from "vue";
+import { ref, onMounted, computed, watch } from "vue";
 import { useRouter } from "vue-router";
 import { getUserInfoUrl, userPrivacySettingUrl, userPasswordUpdateUrl } from "@/router/urls";
 import apiClient from "@/axiosClient";
 import { useApplicationInitStore } from "@/stores/appInits";
 import { useAuthStore } from "@/stores/auth";
+import { invalidateMapAccountRecords } from "@/stores/map-persistence";
+import { useMapObjectStore } from "@/stores/mapobjects";
+import { useShapeStore } from "@/stores/shapes";
+import { baseUrl } from "@/settingMobile";
+import {
+  getMapCacheHours,
+  setMapCacheHours,
+} from "../../../template-scripts/src/map/common/map-cache-duration";
 
 const MIN_PASSWORD_LENGTH = 8;
 
@@ -43,6 +51,37 @@ const isPrivacyChanged = async (): Promise<void> => {
 };
 
 const isOpenUserSettingModal = ref(false);
+const cacheHours = ref<number | string>("");
+const cacheHoursSaveFailed = ref(false);
+watch(
+  [isOpenUserSettingModal, () => authStore.accountId],
+  ([open, accountId]) => {
+    if (open) {
+      cacheHours.value = getMapCacheHours(baseUrl, accountId);
+      cacheHoursSaveFailed.value = false;
+    }
+  },
+  { flush: "sync" },
+);
+const applyCacheHours = async () => {
+  const accountId = authStore.accountId;
+  if (!accountId) return;
+  const previous = getMapCacheHours(baseUrl, accountId);
+  let hours: number;
+  try {
+    hours = setMapCacheHours(baseUrl, accountId, cacheHours.value);
+  } catch {
+    cacheHours.value = previous;
+    cacheHoursSaveFailed.value = true;
+    return;
+  }
+  cacheHours.value = hours;
+  cacheHoursSaveFailed.value = false;
+  if (hours === previous || (hours > 0 && previous > 0)) return;
+  useMapObjectStore().invalidateCache();
+  useShapeStore().invalidateCache();
+  if (hours === 0) await invalidateMapAccountRecords(accountId);
+};
 const openCloseUserSettingModal = (): void => {
   isInitialized.value = true;
   if (isOpenUserSettingModal.value) {
@@ -176,6 +215,35 @@ defineExpose({
               <button class="setting-btn" v-on:click="openClosePasswordUpdateModal()">変更</button>
             </td>
           </tr>
+          <tr>
+            <td class="mode">
+              <strong><label for="map-cache-hours">地図キャッシュの有効時間</label></strong>
+              <p id="map-cache-hours-help">
+                このブラウザで使う設定です。0時間にするとキャッシュを使わずに取得します。
+              </p>
+            </td>
+            <td>
+              <span class="cache-hours-value">
+                <input
+                  id="map-cache-hours"
+                  v-model="cacheHours"
+                  type="number"
+                  min="0"
+                  step="any"
+                  inputmode="decimal"
+                  :disabled="!authStore.accountId"
+                  aria-describedby="map-cache-hours-help"
+                  @input="cacheHoursSaveFailed = false"
+                  @change="applyCacheHours"
+                  @keydown.enter.prevent="($event.currentTarget as HTMLInputElement).blur()"
+                />
+                時間
+              </span>
+              <p v-if="cacheHoursSaveFailed" class="cache-hours-error" role="alert">
+                このブラウザに設定を保存できませんでした。
+              </p>
+            </td>
+          </tr>
         </tbody>
       </table>
       <div class="btn-close">
@@ -283,6 +351,21 @@ defineExpose({
 .setting-btn {
   min-width: 56px;
   padding: 0.4em 0.8em;
+}
+
+.cache-hours-value {
+  white-space: nowrap;
+}
+
+.cache-hours-value input {
+  width: 4.5em;
+  padding: 0.3em;
+}
+
+#map-cache-hours-help,
+.cache-hours-error {
+  margin: 0.4em 0 0;
+  font-size: 0.9em;
 }
 
 #overlay-update-password,

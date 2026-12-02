@@ -5,6 +5,7 @@ import { createMapCacheAccount } from "../../../template-scripts/src/map/common/
 export const {
   mapPersistence,
   verifiedMapSession,
+  invalidateMapAccountRecords,
   selectMapAccount,
   revokeMapAccount,
   watchMapAccount,

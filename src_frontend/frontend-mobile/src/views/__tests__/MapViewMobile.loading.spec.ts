@@ -966,12 +966,79 @@ describe("persistent editor startup", () => {
   const fetchedAt = Date.UTC(2026, 11, 1, 0, 30);
 
   function storage() {
+    vi.spyOn(Date, "now").mockReturnValue(fetchedAt + 60_000);
     vi.spyOn(mapPersistence, "session").mockResolvedValue(session);
     vi.spyOn(mapPersistence, "begin").mockResolvedValue(ticket);
     const read = vi.spyOn(mapPersistence, "read");
     const save = vi.spyOn(mapPersistence, "save").mockResolvedValue(true);
     return { read, save };
   }
+
+  it.each(["master", "a"])(
+    "起動時に期限切れの %s の端末保存を両方とも再取得する",
+    async (layer) => {
+      const { read, save } = storage();
+      vi.mocked(Date.now).mockReturnValue(fetchedAt + 6 * 3_600_000);
+      read.mockResolvedValue({ markers: [], shapes: [], fetchedAt });
+      localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, layer);
+      mountView();
+      await flushPromises();
+      expect(dataRequests().filter(([url]) => url.startsWith(getMapObjectsUrl))).toHaveLength(1);
+      expect(dataRequests().filter(([url]) => url.startsWith(shapesUrl))).toHaveLength(1);
+      expect(save.mock.lastCall?.[6]).toBe(Date.now());
+    },
+  );
+
+  it("片側の期限境界で両方を再取得し、失敗時の取得日時と他の有効レイヤを保持する", async () => {
+    const { read, save } = storage();
+    vi.spyOn(mapPersistence, "hours").mockReturnValue(1);
+    read.mockResolvedValue(null);
+    localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, "a");
+    mountView();
+    await flushPromises();
+    const objects = useMapObjectStore();
+    const shapes = useShapeStore();
+    const originalTime = objects.getScopeFetchedAt("a", false)!;
+    vi.mocked(Date.now).mockReturnValue(originalTime + 30 * 60_000);
+    await changeLayer("b");
+    shapes.setScopeFetchedAt("a", false, Date.now());
+    vi.mocked(Date.now).mockReturnValue(originalTime + 3_600_000);
+    api.get.mockClear();
+    save.mockClear();
+    getShapes = async () => {
+      throw Error("offline");
+    };
+    await changeLayer("a");
+    expect(dataRequests()).toHaveLength(2);
+    expect(save).not.toHaveBeenCalled();
+    expect(objects.getScopeFetchedAt("a", false)).toBe(originalTime);
+    expect(shapes.getScopeFetchedAt("a", false)).toBe(originalTime + 30 * 60_000);
+    getShapes = async (id) => ({ data: [shape(id)] });
+    await changeLayer("a");
+    expect(dataRequests()).toHaveLength(4);
+    expect(objects.getScopeFetchedAt("a", false)).toBe(Date.now());
+    await changeLayer("b");
+    expect(dataRequests()).toHaveLength(4);
+  });
+
+  it("0時間では起動・再選択ごとに両一覧を取得し、端末保存を読み書きしない", async () => {
+    const { read, save } = storage();
+    const hours = vi.spyOn(mapPersistence, "hours").mockReturnValue(0);
+    localStorage.setItem(LAST_ACTIVE_LAYER_STORAGE_KEY, "a");
+    mountView();
+    await flushPromises();
+    await changeLayer("b");
+    await changeLayer("a");
+    expect(dataRequests().filter(([url]) => url.startsWith(getMapObjectsUrl))).toHaveLength(3);
+    expect(dataRequests().filter(([url]) => url.startsWith(shapesUrl))).toHaveLength(3);
+    expect(read).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    // 別タブで0を解除した場合も、0時間の間に表示したBを保存分として使わない。
+    hours.mockReturnValue(6);
+    api.get.mockClear();
+    await changeLayer("b");
+    expect(dataRequests()).toHaveLength(2);
+  });
 
   it.each([false, true])(
     "includes a newly created owned layer when opening master (created during GET: %s)",

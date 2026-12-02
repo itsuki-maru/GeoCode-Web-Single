@@ -14,7 +14,7 @@ const props = defineProps<{
     layerId: string,
     accountId: string,
     signal: AbortSignal,
-  ) => Promise<{ markers: Record<string, MapObjectData>; shapes: ShapeData[] }>;
+  ) => Promise<{ markers: Record<string, MapObjectData>; shapes: ShapeData[]; fetchedAt?: number }>;
 }>();
 
 const emit = defineEmits<{
