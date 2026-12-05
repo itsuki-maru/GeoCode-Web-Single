@@ -50,9 +50,13 @@ npm run build --prefix src_frontend/template-scripts
 フロントエンドのテスト:
 
 ```powershell
-npm run test:run --prefix src_frontend/frontend
-npm test --prefix src_frontend/template-scripts
+python -B scripts/coverage/run_frontend.py
+npm --prefix src_frontend/template-scripts exec --no -- playwright install --only-shell chromium
+npm --prefix src_frontend/template-scripts run test:browser -- --coverage
+python -B scripts/coverage/frontend_report.py --base origin/develop
 ```
+
+4構成のVitest、ChromiumのIndexedDBテスト、PRの変更行を集計します。[カバレッジの計測方法](scripts/coverage/README.md)
 
 Rust 側の検証（テスト用のPowerShellで実行）:
 

@@ -452,12 +452,7 @@ $env:TAURI_CONFIG = @{ build = @{ frontendDist = $env:GEOCODE_FRONTEND_DIST } } 
 
 SQLite版のビルド制御はルートの`scripts/build-frontend-assets.ps1`で行います。選択した`target/`配下だけで資材を作り、実行中アプリのルート`dist/`や各フロントの既存`dist/`は変更しません。既存の未管理ディレクトリは上書きせず、新しい`-OutputRoot`を指定する方式です。`GEOCODE_FRONTEND_DIST`はRust側、`TAURI_CONFIG`はTauri側へ同じ資材を渡す設定です。
 
-地図テンプレート用TypeScriptとフロントエンド全体のテスト:
-
-```powershell
-npm test --prefix src_frontend/template-scripts
-npm run test:run --prefix src_frontend/frontend
-```
+PC・モバイル・管理・テンプレートの4構成をVitestで検証し、地図キャッシュの保存・復元はChromiumのIndexedDBでも確認します。PRでは共有コードと変更行のカバレッジを表示します。[フロントエンドのテスト・計測手順](scripts/coverage/README.md#フロントエンドとprの変更行)
 
 バックエンドのテストとカバレッジは、開発用DBを使わずに実行できます。[計測手順](scripts/coverage/README.md)、[計測結果](docs/COVERAGE_BACKEND.md)、[テスト改善の反映内容](docs/BACKEND_TEST_PORT.md)を参照してください。
 

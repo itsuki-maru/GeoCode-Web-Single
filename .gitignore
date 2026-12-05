@@ -1,4 +1,6 @@
 /target
+/src_frontend/*/coverage/
+/src_frontend/template-scripts/debug.log
 .env
 geocode-web-single.env.json
 geocode-web-single.env.json.bak
