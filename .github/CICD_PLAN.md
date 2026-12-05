@@ -53,7 +53,7 @@ PR CI では以下を確認する。
 - 3 系統の Vue フロントエンドと地図テンプレート用 `template-scripts` の `npm ci`
 - 3 系統の Vue フロントエンドの `type-check`
 - 3 系統の Vue フロントエンドの `build-only`
-- 通常フロントエンドと `template-scripts` のテスト
+- 4構成のVitest、ChromiumのIndexedDBテスト、共有TSを含むカバレッジとPR変更行の集計
 - `template-scripts` の型検査とビルド
 - Tauri/Rust に埋め込む `dist/` 成果物の生成
 - `cargo fmt --check`
@@ -63,7 +63,7 @@ PR CI では以下を確認する。
 
 releaseでは最適化構成の`render_golden`・`standard_tile_render`・`carto_tile_render`も実行し、Tauriのパッケージ作成後に実exeの`local-tiles build-info --json`が`execution.verified=true`・`standard_generation_verified=true`・`osm_generation_verified=true`を返すことを確認する。`GEOCODE_TEST_CLI_EXE`に実exeを指定した`local_tile_standard_exe`で、CLI取り込み・事前生成・元入力削除後の生成とSDKとの画素一致も確認する。未認定・試験失敗のexeは配布物へ収集しない。認定構成を追加する場合は、固定画像・取り込み・世代管理の回帰後に`res/tile-render-execution.json`、互換性判断記録、toolchain指定をそろえて更新する。
 
-通常フロントエンドのテストは `../template-scripts/src` を直接読み込むため、`frontend` のmatrixジョブでも `template-scripts` の依存を `npm ci` で準備する。各ジョブの `node_modules` は独立しており、別の `template-scripts` ジョブでインストールしても共有されない。通常フロントエンドのnpmキャッシュキーには、両プロジェクトのlockファイルを含める。
+型検査とビルドは既存のmatrixで実行する。テストは `template-scripts` ジョブに4構成の依存を用意し、各スイートを1回ずつ実行する。PRには全体と変更行の到達率を表示し、記録基準からの低下を警告する。
 
 Node.jsは全ジョブで24系を使用し、テンプレートのMapLibre依存を含むlockfileの対応範囲に揃える。PowerShellの複数コマンドからなる手順では、各検査の非0終了をその場で伝播し、後続処理の成功で検査失敗を上書きしない。
 
@@ -98,11 +98,13 @@ Vue / TypeScript の型検査を行い、コンポーネント、store、router�
 ### フロントエンドテスト
 
 ```powershell
-npm run test:run --prefix src_frontend/frontend
-npm test --prefix src_frontend/template-scripts
+python -B scripts/coverage/run_frontend.py
+npm --prefix src_frontend/template-scripts exec --no -- playwright install --only-shell chromium
+npm --prefix src_frontend/template-scripts run test:browser -- --coverage
+python -B scripts/coverage/frontend_report.py --base origin/develop
 ```
 
-通常フロントエンドの単体・ルーターテスト、地図5画面の配布契約・ランタイムスモークテスト、および地図テンプレート共通moduleの単体テストを実行する。
+4構成の単体・統合テストと、実Chromiumでのキャッシュの競合・復元を検証する。[集計結果の見方と基準の更新](../scripts/coverage/README.md)
 
 ### 埋め込み用フロントエンド成果物の生成確認
 
@@ -122,14 +124,14 @@ CI/releaseでは、出力先を`target/frontend-dist-<run_id>-<run_attempt>`と�
 
 通常のCI/releaseは、リポジトリに保存した`tests/fixtures/frontend-compat-baseline.json`との照合を必須とする。非公開の移植元リポジトリを取得せず、`FRONTEND_SOURCE_TOKEN`等の追加Secretも要求しない。これにより、移植元へのアクセス権がない環境やforkのPRでも同じ固定基準を検査できる。内容差・欠落・余剰は引き続き失敗とし、CIで基準を自動更新しない。Tauri自身の埋込先も`TAURI_CONFIG`または`--config`で隔離先へ指定する。
 
-フロントを移植して採用版を更新した際は、移植元の変更とSQLite側の内容をレビューした後、固定基準も同じコミットへ明示的に更新する。現在の採用版は、地図キャッシュの有効期間を入力確定時に自動保存するPostgreSQL版のコミット `1296ad5af4fd5fbbff39b6a15b12129e43fa19d6` で、共通フロント865ファイルを記録している。製品バージョンと改行の正規化規則は変更しない。
+フロントを移植して採用版を更新した際は、移植元の変更とSQLite側の内容をレビューした後、固定基準も同じコミットへ明示的に更新する。現在の採用版は、ChromiumのIndexedDBテストと共有カバレッジ集計を含むPostgreSQL版のコミット `1ec5e390654730c3ff9374a3119010690a33e2f7` で、共通フロント866ファイルを記録している。製品バージョンと改行の正規化規則は変更しない。
 
 更新例は次のとおり。移植元の専用コピーは採用コミットのHEADと一致し、共通フロントに未コミット変更がない状態を用意する。`--write-baseline`は指定した移植元のファイルを記録するため、コミット番号だけを渡して内容の確認を省略しない。
 
 ```powershell
 $sourceRoot = 'C:/src/GeoCode-Web-audit'
 $sourceRef = git -C $sourceRoot rev-parse HEAD
-if ($LASTEXITCODE -ne 0 -or $sourceRef -ne '1296ad5af4fd5fbbff39b6a15b12129e43fa19d6') {
+if ($LASTEXITCODE -ne 0 -or $sourceRef -ne '1ec5e390654730c3ff9374a3119010690a33e2f7') {
     throw '移植元の専用コピーを採用コミットへ用意してください。'
 }
 $sourceChanges = git -C $sourceRoot status --porcelain -- src_frontend src/templates

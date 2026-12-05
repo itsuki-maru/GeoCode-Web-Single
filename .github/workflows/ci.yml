@@ -52,7 +52,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --prefix ${{ matrix.app }}
 
-      # フロントエンドのテストは隣接するテンプレートのソースを読み込む。ジョブ間では node_modules を共有しない。
+      # PC版は隣接するテンプレートの共有モジュールも参照する。
       - name: Install template test dependencies
         if: matrix.app == 'src_frontend/frontend'
         run: npm ci --prefix src_frontend/template-scripts
@@ -63,10 +63,6 @@ jobs:
       - name: Build
         run: npm run build-only --prefix ${{ matrix.app }}
 
-      - name: Test
-        if: matrix.app == 'src_frontend/frontend'
-        run: npm run test:run --prefix ${{ matrix.app }}
-
   template-scripts:
     name: Template scripts test and build
     runs-on: ubuntu-latest
@@ -74,25 +70,49 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # PRのマージ結果と、その比較元コミットを取得する。
+          fetch-depth: 2
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: |
-            src_frontend/template-scripts/package-lock.json
-            src_frontend/frontend/package-lock.json
+          cache-dependency-path: src_frontend/*/package-lock.json
 
-      - name: Install dependencies
-        run: npm ci --prefix src_frontend/template-scripts
+      - name: フロント4構成の依存を準備
+        run: |
+          for app in frontend frontend-mobile frontend-admin template-scripts; do
+            npm ci --prefix "src_frontend/$app"
+          done
 
-      # 共通の統合テスト群は、フロントエンドのテスト、tsconfig、外部ライブラリのアセットを読み込む。
-      - name: Install frontend test dependencies
-        run: npm ci --prefix src_frontend/frontend
+      - name: 4構成のVitestと共有TSのカバレッジを計測
+        run: python3 -B scripts/coverage/run_frontend.py
 
-      - name: Test
-        run: npm test --prefix src_frontend/template-scripts
+      - name: ChromiumでIndexedDBのテストと計測を実行
+        working-directory: src_frontend/template-scripts
+        timeout-minutes: 5
+        run: |
+          npm exec --no -- playwright install --with-deps --only-shell chromium
+          npm run test:browser -- --coverage
+
+      - name: 集計スクリプトを検証してPRの変更行を表示
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -B -m unittest discover -s scripts/coverage -p 'test_*.py' -v
+          python3 -B scripts/coverage/frontend_report.py --base "$PR_BASE_SHA" --step-summary "$GITHUB_STEP_SUMMARY"
+
+      - name: フロントカバレッジを保存
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-coverage
+          path: |
+            target/coverage/frontend-pr/summary.md
+            target/coverage/frontend-pr/summary.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Type-check and build
         run: npm run build --prefix src_frontend/template-scripts

@@ -1,4 +1,4 @@
-// node tests/map-record-persistence.browser.mjs --playwright-path=/path/to/playwright/index.mjs
+// npm run test:browser（既存のChromeを使う場合は -- --playwright-path=/path/to/playwright/index.mjs）
 // 実際の IndexedDB を使う。外部サーバー・認証情報は使用しない。
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -10,37 +10,49 @@ const playwrightPath = process.argv.find((arg) => arg.startsWith("--playwright-p
 const { chromium } = await import(
   playwrightPath ? pathToFileURL(resolve(playwrightPath)).href : "playwright"
 );
+const measure = process.argv.includes("--coverage");
 async function browserModule(file) {
-  const source = await readFile(new URL("../src/map/common/" + file, import.meta.url), "utf8");
-  return ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
-  }).outputText;
+  const source = new URL("../src/map/common/" + file, import.meta.url);
+  const compiled = ts.transpileModule(await readFile(source, "utf8"), {
+    fileName: file,
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
+      sourceMap: measure, inlineSources: measure,
+    },
+  });
+  const sourceMap = measure ? JSON.parse(compiled.sourceMapText) : null;
+  if (sourceMap) sourceMap.sources = [source.href];
+  return { code: compiled.outputText, sourceMap, source };
 }
-const browser = await chromium.launch({ headless: true, channel: "chrome" });
+const browser = await chromium.launch(playwrightPath ? { channel: "chrome" } : {});
 try {
   const context = await browser.newContext();
   const modules = new Map([
-    ["/cache.js", await browserModule("map-record-persistence.ts")],
-    ["/map-cache-duration", await browserModule("map-cache-duration.ts")],
+    ["https://map.test/cache.js", await browserModule("map-record-persistence.ts")],
+    ["https://map.test/map-cache-duration", await browserModule("map-cache-duration.ts")],
   ]);
+  const coverage = measure
+    ? (await import("./support/browser-coverage.mjs")).browserCoverage(modules)
+    : null;
   await context.addInitScript(() => {
     Date.now = () => 1000;
   });
   await context.route("https://map.test/**", (route) => {
-    const body = modules.get(new URL(route.request().url()).pathname);
-    return body !== undefined
-      ? route.fulfill({ contentType: "application/javascript", body })
+    const module = modules.get(route.request().url());
+    return module
+      ? route.fulfill({ contentType: "application/javascript", body: module.code })
       : route.fulfill({
           contentType: "text/html",
           body: "<!doctype html><title>Map cache</title>",
         });
   });
-  async function newTab() {
+  async function newTab(apiBase = "/api") {
     const tab = await context.newPage();
+    if (coverage) await tab.coverage.startJSCoverage({ resetOnNavigation: false });
     await tab.goto("https://map.test/");
-    await tab.evaluate(async () => {
+    await tab.evaluate(async (apiBase) => {
       const { MapRecordPersistence } = await import("/cache.js");
-      window.db = new MapRecordPersistence("/api");
+      window.db = new MapRecordPersistence(apiBase);
       window.start = async (accountId) => {
         window.session = await db.session(accountId);
       };
@@ -80,7 +92,7 @@ try {
         created_at: "2026-12-01T01:00:00",
         updated_at: "2026-12-01T01:00:00",
       });
-    });
+    }, apiBase);
     return tab;
   }
   const first = await newTab(),
@@ -429,7 +441,7 @@ try {
 
   // 実際のv1 DBを作成。既存の全件・個別・破損した保存分をv2で開く。
   for (const fixture of ["master", "layer", "invalid"]) {
-    const restored = await multi.evaluate(async (fixture) => {
+    await multi.evaluate(async (fixture) => {
       const endpoint = new URL("/legacy-" + fixture, location.origin).href;
       const old = await new Promise((resolve, reject) => {
         const open = indexedDB.open("geocode-web:map-records:" + endpoint, 1);
@@ -470,15 +482,29 @@ try {
         tx.oncomplete = resolve;
         tx.onabort = () => reject(tx.error);
       });
-      old.close();
-      const migrated = new (await import("/cache.js")).MapRecordPersistence(endpoint);
-      const account = await migrated.session("A");
+      window.legacyDb = old;
+      window.requestedVersion = null;
+      old.onversionchange = (event) => {
+        window.requestedVersion = event.newVersion;
+      };
+    }, fixture);
+
+    const reader = await newTab("/legacy-" + fixture);
+    if (fixture === "layer") {
+      // v1接続を保持したまま別タブでv2を要求し、ブロック中も呼び出し元に制御が戻ることを確認する。
+      await reader.evaluate(() => {
+        void start("A");
+      });
+      await reader.waitForFunction(() => window.session !== undefined, undefined, { timeout: 5_000 });
+      assert.equal(await multi.evaluate(() => window.requestedVersion), 2);
+      assert.equal(await reader.evaluate(() => window.session), null, "v1接続の保持中は復元を見送る");
+    }
+    await multi.evaluate(() => window.legacyDb.close());
+    const restored = await reader.evaluate(async () => {
+      // ブロックされた場合も同じインスタンスで再試行し、旧タブが保存した内容を読み直す。
+      await start("A");
       const load = async (id) =>
-        migrated.read(await migrated.begin(account), id, id === "master", [
-          "one",
-          "empty",
-          "master",
-        ]);
+        db.read(await ticket(), id, id === "master", ["one", "empty", "master"]);
       const one = await load("one");
       return [
         one?.markers[0]?.id ?? null,
@@ -486,7 +512,7 @@ try {
         (await load("master"))?.markers.length ?? null,
         (await load("empty"))?.markers.length ?? null,
       ];
-    }, fixture);
+    });
     assert.deepEqual(
       restored,
       fixture === "master"
@@ -494,7 +520,21 @@ try {
         : fixture === "layer"
           ? ["old", 17, null, null]
           : [null, null, null, null],
+      "v1データの復元: " + fixture,
     );
+    if (fixture === "layer") {
+      // 再試行したタブを開いたまま次の更新を要求し、放棄した接続も残っていないことを確認する。
+      await multi.evaluate(() =>
+        new Promise((resolve, reject) => {
+          const cleanup = indexedDB.deleteDatabase(window.legacyDb.name);
+          cleanup.onblocked = () => reject(new Error("再試行後も古い接続がDBの削除をブロックした"));
+          cleanup.onerror = () => reject(cleanup.error);
+          cleanup.onsuccess = () => resolve();
+        }),
+      );
+    }
+    if (coverage) await coverage.collect(reader);
+    await reader.close();
   }
   // master 由来の空レイヤも元の時刻で期限切れになる。個別の再取得は他レイヤを延命しない。
   const ttl = await newTab();
@@ -527,9 +567,64 @@ try {
     disabled: null,
     written: false,
   });
-  console.log(
-    "Verified IndexedDB master/layer coverage, v1 migration, concurrent writes, mutations, ownership and stale tabs.",
-  );
+
+  // 保存と編集の両方で、行の書き込み開始後にキャッシュが無効になった場合を検証する。
+  for (const operation of ["save", "patch"]) {
+    const account = "interrupted-" + operation;
+    assert.equal(
+      await first.evaluate(async (account) => {
+        await start(account);
+        return save([marker("original")], [shape("original-shape", account)]);
+      }, account),
+      true,
+    );
+    await other.evaluate((account) => start(account), account);
+    const before = await other.evaluate(() => read());
+    assert.equal(before.markers[0].id, "original");
+    assert.equal(before.shapes[0].id, "original-shape");
+
+    const result = await first.evaluate(async (operation) => {
+      const { setMapCacheHours } = await import("/map-cache-duration");
+      const put = IDBObjectStore.prototype.put;
+      let transactionOutcome;
+      IDBObjectStore.prototype.put = function (...args) {
+        const request = put.apply(this, args);
+        if (this.name === "marker" && args[0].id === "original") {
+          // 本物のputを発行した直後、同じトランザクションのコミット前に設定を変更する。
+          setMapCacheHours("/api", session.accountId, 0);
+          transactionOutcome = new Promise((resolve) => {
+            this.transaction.addEventListener("abort", () => resolve("abort"), { once: true });
+            this.transaction.addEventListener("complete", () => resolve("complete"), { once: true });
+          });
+        }
+        return request;
+      };
+      try {
+        const changed = { ...marker("original"), detail: "interrupted edit" };
+        const written =
+          operation === "save"
+            ? await save([changed], [shape("replacement", session.accountId)])
+            : await db.patch(session, "marker", changed.id, changed);
+        return { written, outcome: await transactionOutcome };
+      } finally {
+        IDBObjectStore.prototype.put = put;
+      }
+    }, operation);
+    assert.deepEqual(result, { written: false, outcome: "abort" }, operation);
+    assert.equal(await other.evaluate(() => read()), null, operation + " 無効中の読み取り");
+    const reopened = await other.evaluate(async () => {
+      const { setMapCacheHours } = await import("/map-cache-duration");
+      setMapCacheHours("/api", session.accountId, 6);
+      return read();
+    });
+    // 保存の中断では前の完全版を保持する。サーバー確定済みの編集を反映できなければ原本を失効させる。
+    assert.deepEqual(reopened, operation === "save" ? before : null, operation + " 再有効化後の原本");
+  }
+  if (coverage) {
+    for (const page of context.pages()) await coverage.collect(page);
+    await coverage.write();
+  }
+  console.log("Verified IndexedDB persistence, upgrade recovery and interrupted writes.");
 } finally {
   await browser.close();
 }

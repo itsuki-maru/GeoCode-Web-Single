@@ -1,0 +1,27 @@
+{
+  "commit": "c90e797e5135db372225f379970535219f4b3ccb",
+  "standard": {
+    "branches": {
+      "covered": 21353,
+      "total": 25410,
+      "pct": 84.03
+    },
+    "lines": {
+      "covered": 28199,
+      "total": 30582,
+      "pct": 92.21
+    }
+  },
+  "combined": {
+    "branches": {
+      "covered": 22409,
+      "total": 25410,
+      "pct": 88.19
+    },
+    "lines": {
+      "covered": 29244,
+      "total": 30582,
+      "pct": 95.62
+    }
+  }
+}
