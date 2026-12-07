@@ -94,7 +94,7 @@ async fn ai_routes_require_login_admin_and_enabled_state() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         capabilities,
-        json!({"enabled":false,"voice_enabled":false,"revision":null,"protocol_version":2,"write_enabled":false})
+        json!({"enabled":false,"voice_enabled":false,"revision":null,"protocol_version":2,"guide_links":true,"write_enabled":false})
     );
     let (_, settings) = request(&app, Some(&admin), "GET", "/admin/ai-settings", Value::Null).await;
     assert_eq!(settings["enabled"], false);

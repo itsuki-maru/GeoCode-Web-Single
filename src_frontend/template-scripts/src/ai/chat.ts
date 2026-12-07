@@ -7,6 +7,7 @@ import {
   type SavedMapPreset,
 } from "../map/common/answer-map-presets";
 import {
+  isGuideLink,
   validateCapabilities,
   validateExecutionResult,
   validateDefinition,
@@ -1189,12 +1190,23 @@ export function createAiChat(options: ChatOptions) {
       }
     }, 240000);
     controller.signal.addEventListener("abort", () => clearTimeout(timeout), { once: true });
-    const showAnswer = (answer: string) => {
+    const showAnswer = (answer: string, reference?: unknown) => {
+      const guide = isGuideLink(reference) ? reference : undefined;
       // 有効な応答が届いたやり取りを、次のAIリクエストへ渡す履歴に加える。
       rememberMessage("user", message);
-      reply.entry = rememberMessage("assistant", answer);
+      reply.entry = rememberMessage(
+        "assistant",
+        guide ? `${answer}\n参照：${guide.title}` : answer,
+      );
       followConversation(() => {
         reply.body.textContent = answer;
+        if (guide) {
+          const link = node("a", "ai-guide-link", `マニュアル：${guide.title}`);
+          link.href = guide.url;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          reply.body.append(link);
+        }
       });
     };
     let plannedAction: unknown;
@@ -1211,12 +1223,19 @@ export function createAiChat(options: ChatOptions) {
           message,
           history: history.slice(-6),
           context,
+          ...(available.guide_links ? { guide_links: true } : {}),
           ...(available.protocol_version === 2
             ? { protocol_version: 2, state: structuredClone(appliedState) }
             : {}),
         },
         controller.signal,
-      )) as { message?: unknown; action?: unknown; revision?: unknown; outcome?: unknown };
+      )) as {
+        message?: unknown;
+        action?: unknown;
+        revision?: unknown;
+        outcome?: unknown;
+        guide_link?: unknown;
+      };
       assertCurrent(id, key, controller.signal);
       if (
         !response ||
@@ -1224,7 +1243,10 @@ export function createAiChat(options: ChatOptions) {
         typeof response.revision !== "string"
       )
         throw Error("AIの応答を確認できませんでした。");
-      showAnswer(response.outcome === "denied" ? AI_OPERATION_NOT_ALLOWED : response.message);
+      showAnswer(
+        response.outcome === "denied" ? AI_OPERATION_NOT_ALLOWED : response.message,
+        response.outcome === "answer" && response.action == null ? response.guide_link : undefined,
+      );
       if (response.outcome !== "denied" && response.action != null) {
         plannedAction = response.action;
         rememberAction("適用待ち・未実行");

@@ -291,10 +291,7 @@ pub fn reply(value: &Value, protocol: u8, config: &AiConfig) -> Result<Value, Ap
 }
 
 pub fn instructions(write_enabled: bool) -> String {
-    let mut result = actions::instructions().replace(
-        "応答は必ずJSON {\"message\":\"利用者向け説明\",\"action\":操作またはnull} のみです。",
-        "応答は提示されたJSON Schemaに従うJSONのみです。",
-    );
+    let mut result = actions::instructions();
     result.push_str(r#"
 追加仕様(protocol 2): outcomeはanswer（回答）,clarify（確認）,denied（許可外）,action（操作提案）のいずれかです。action区分だけ操作を返し、それ以外はaction:null。
 削除・編集・移動による所属変更・外部データ取得・任意API/SQL/コードの実行など、許可されていない操作はoutcome:denied。許可外を含む複合要求も一部だけ実行せず拒否してください。拒否文はアプリが固定します。
