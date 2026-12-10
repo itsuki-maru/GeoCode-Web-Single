@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import { formatShareExpiration } from "../../../../template-scripts/src/map/common/share-url";
 import BaseModal from "@/components/common/BaseModal.vue";
 import { invalidateOntimeMapUrl } from "@/router/urls";
 import apiClient from "@/axiosClient";
@@ -10,6 +11,7 @@ const props = defineProps<{
   uuid: string;
   isHttps: boolean;
   expiration?: string;
+  updated?: boolean;
   backgroundReplaced?: boolean;
   zIndex?: number;
 }>();
@@ -20,27 +22,6 @@ const emit = defineEmits<{
   message: [text: string];
 }>();
 const invalidating = ref(false);
-
-const formatExpiration = (value?: string): string => {
-  if (!value) {
-    return "";
-  }
-
-  const normalizedValue = value.includes("T") ? `${value}Z` : `${value.replace(" ", "T")}Z`;
-  const date = new Date(normalizedValue);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return new Intl.DateTimeFormat("ja-JP", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).format(date);
-};
 
 function selectTextOrClipboardCopy(elementId: string) {
   let element = document.getElementById(elementId);
@@ -95,15 +76,19 @@ const invalidateOneTimeMap = async (): Promise<void> => {
     <div class="onetime-url-content">
       <h2 class="modal-h2">メッセージ</h2>
       <div class="input-text-zone">
-        <p><strong>共有マップを作成しました。</strong></p>
+        <p>
+          <strong>{{
+            updated ? "共有マップを更新しました。" : "共有マップを作成しました。"
+          }}</strong>
+        </p>
         <p v-if="backgroundReplaced">
           選択中の背景地図は共有できないため、共有用の既定の背景地図に切り替えました。
         </p>
         <p v-if="expiration" class="expiration-text">
-          有効期限: {{ formatExpiration(expiration) }}
+          有効期限: {{ formatShareExpiration(expiration) }}
         </p>
         <template v-if="isHttps">
-          <pre :id="uuid" class="hidden-code-text"><code :id="uuid">{{ url }}</code></pre>
+          <pre class="hidden-code-text"><code :id="uuid">{{ url }}</code></pre>
           <button id="link-copy-btn" @click="selectTextOrClipboardCopy(uuid)">リンクを取得</button>
         </template>
         <pre v-else><code :id="uuid" @click="selectTextOrClipboardCopy(uuid)">{{ url }}</code></pre>

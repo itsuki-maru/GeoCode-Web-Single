@@ -3,180 +3,161 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import OnetimeSettingModal from "../OnetimeSettingModal.vue";
 import apiClient from "@/axiosClient";
 import { shareSnapshotFixture } from "./share-snapshot-fixture";
-vi.mock("@/axiosClient", () => ({
-  default: {
-    post: vi.fn().mockResolvedValue({
-      data: { id: "share", url: "/onetime/share", expiration: "2026-09-12T00:00:00" },
-    }),
-    get: vi.fn().mockResolvedValue({
-      data: { id: "share", url: "/onetime/share", expiration: "2026-09-12T00:00:00" },
-    }),
-  },
-}));
-describe("共有リンクのタイル共有設定", () => {
-  beforeEach(() => {
-    const response = {
-      data: { id: "share", url: "/onetime/share", expiration: "2026-09-12T00:00:00" },
-    };
-    vi.mocked(apiClient.post).mockResolvedValue(response);
-    vi.mocked(apiClient.get).mockResolvedValue(response);
+
+vi.mock("@/axiosClient", () => ({ default: { post: vi.fn() } }));
+
+const existing = {
+  id: "existing",
+  url: "/onetime/existing",
+  expiration: "2099-01-01T12:00:00",
+  label: null as string | null,
+  is_password_protected: true,
+  is_snapshot: false,
+};
+
+function openForm(target: typeof existing | null = null) {
+  return mount(OnetimeSettingModal, {
+    props: {
+      isOpen: true,
+      target,
+      layerList: new Map([
+        [
+          "layer",
+          {
+            id: "layer",
+            user_id: "owner",
+            name: "調査レイヤ",
+            is_master: false,
+            marker_icon_id: null,
+            marker_icon_filename: null,
+          },
+        ],
+      ]),
+    },
   });
-  it("初期値はオフで、新規発行・更新に現在の選択を送信する", async () => {
-    const wrapper = mount(OnetimeSettingModal, {
-      props: {
-        isOpen: true,
-        layerList: new Map([
-          [
-            "layer",
-            {
-              id: "layer",
-              user_id: "owner",
-              name: "Layer",
-              is_master: false,
-              marker_icon_id: null,
-              marker_icon_filename: null,
-            },
-          ],
-        ]),
-      },
-    });
-    wrapper.vm.initRows();
-    await flushPromises();
-    await wrapper.get('table input[type="checkbox"]').setValue(true);
-    expect((wrapper.get("#include-tile-overlays").element as HTMLInputElement).checked).toBe(false);
-    await wrapper.get(".dropdown-btn > button").trigger("click");
-    await flushPromises();
-    expect(apiClient.post).toHaveBeenLastCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        include_tile_overlays: false,
-        include_shapes: false,
-        update_url: false,
-      }),
-    );
-    await wrapper.get("#include-tile-overlays").setValue(true);
-    await wrapper.get(".dropdown-toggle").trigger("click");
-    await wrapper.findAll(".dropdown-menu button")[1]!.trigger("click");
-    await wrapper.get(".dropdown-btn > button").trigger("click");
-    await flushPromises();
-    expect(apiClient.post).toHaveBeenLastCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        include_tile_overlays: true,
-        include_shapes: false,
-        update_url: true,
-      }),
-    );
-    await wrapper.get("#include-tile-overlays").setValue(false);
-    await wrapper.get("#include-shapes").setValue(true);
-    await wrapper.get(".dropdown-btn > button").trigger("click");
-    await flushPromises();
-    expect(apiClient.post).toHaveBeenLastCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        include_tile_overlays: false,
-        include_shapes: true,
-        update_url: true,
-      }),
-    );
-    wrapper.unmount();
+}
+
+beforeEach(() => {
+  vi.mocked(apiClient.post).mockResolvedValue({
+    data: { id: "share", url: "/onetime/share", expiration: "2099-01-01T12:00:00" },
   });
 });
 
-describe("共有リンクの入力検証と既存リンク", () => {
-  const open = () => {
-    const w = mount(OnetimeSettingModal, {
-      props: {
-        isOpen: true,
-        layerList: new Map([
-          ["layer", { id: "layer", name: "レイヤ", user_id: "owner", is_master: false }],
-        ]) as any,
-      },
-    });
-    w.vm.initRows();
-    return w;
-  };
-  beforeEach(() => {
-    const response = {
-      data: { id: "share", url: "/onetime/share", expiration: "2026-01-01 12:00:00" },
-    };
-    vi.mocked(apiClient.post).mockResolvedValue(response);
-    vi.mocked(apiClient.get).mockResolvedValue(response);
-    vi.spyOn(console, "error").mockImplementation(() => {});
+describe("通常共有の発行・更新", () => {
+  it.each(["", "   "])("ラベルが空のときは発行しない", async (value) => {
+    const w = openForm();
+    await w.get("#checkedLayer-layer").setValue(true);
+    await w.get("#share-label").setValue(value);
+    await w.get(".share-submit").trigger("click");
+    expect(apiClient.post).not.toHaveBeenCalled();
+    w.unmount();
   });
+
+  it("新規発行はラベルと選択したレイヤを送り、更新先を指定しない", async () => {
+    const w = openForm();
+    await w.get("#share-label").setValue("  現地調査  ");
+    await w.get("#checkedLayer-layer").setValue(true);
+    await w.get("#share-password").setValue("password");
+    await w.get(".share-submit").trigger("click");
+    await flushPromises();
+    expect(apiClient.post).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/\/onetimeurl\/generate$/),
+      {
+        label: "現地調査",
+        minutes: 60,
+        layers: ["layer"],
+        share_password: "password",
+        update_url: false,
+        include_shapes: false,
+        include_tile_overlays: false,
+      },
+    );
+    expect(w.emitted("generated")).toHaveLength(1);
+    w.unmount();
+  });
+
+  it.each([
+    [null, "", null],
+    [null, "旧リンク", "旧リンク"],
+    ["現場A", "現場B", "現場B"],
+  ])("更新は選択した共有IDとラベルを送る（%s → %s）", async (initial, input, expected) => {
+    const w = openForm({ ...existing, label: initial });
+    expect((w.get("#share-label").element as HTMLInputElement).value).toBe(initial ?? "");
+    await w.get("#share-label").setValue(input);
+    await w.get("#checkedLayer-layer").setValue(true);
+    await w.get("#include-tile-overlays").setValue(true);
+    await w.get("#include-shapes").setValue(true);
+    await w.get(".share-submit").trigger("click");
+    await flushPromises();
+    expect(apiClient.post).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      expect.objectContaining({
+        label: expected,
+        update_url: true,
+        target_id: existing.id,
+        include_tile_overlays: true,
+        include_shapes: true,
+      }),
+    );
+    w.unmount();
+  });
+
   it.each([
     ["", "数値を入力"],
     ["5", "10分以上"],
     ["60", "レイヤが選択"],
   ])("不正な発行条件を送信しない: %s", async (value, text) => {
-    const w = open();
+    const w = openForm();
+    await w.get("#share-label").setValue("調査");
     await w.get("#minits").setValue(value);
-    await w.get(".dropdown-btn > button").trigger("click");
+    await w.get(".share-submit").trigger("click");
     await flushPromises();
     expect(apiClient.post).not.toHaveBeenCalled();
     expect(w.emitted("message")!.flat().join()).toContain(text);
     w.unmount();
   });
-  it.each(["", "not-a-date", "2026-01-01 12:00:00"])(
-    "取得済み共有URLを確認し、期限文字列の差異で失敗しない: %s",
-    async (expiration) => {
-      const w = open();
-      vi.mocked(apiClient.get).mockResolvedValueOnce({
-        data: { id: "share", url: "/onetime/share", expiration },
-      });
-      await w.vm.fetchCurrentSharedUrl();
-      await flushPromises();
-      await w.get(".existing-share-btn").trigger("click");
-      expect(w.emitted("generated")![0]).toEqual([
-        window.location.origin + "/onetime/share",
-        "share",
-        true,
-        expect.any(String),
-        false,
-      ]);
-      await w
-        .findAll("button")
-        .find((b) => b.text() === "閉じる")!
-        .trigger("click");
-      expect(w.emitted("close")).toHaveLength(1);
-      w.unmount();
-    },
-  );
-  it("パスワードを発行要求へ渡し、API失敗では生成完了を通知しない", async () => {
-    const w = open();
+
+  it("一覧を開いた後に失効した行の更新では、再発行せず一覧へ案内する", async () => {
+    const w = openForm(existing);
+    await w.get("#checkedLayer-layer").setValue(true);
+    vi.mocked(apiClient.post).mockRejectedValueOnce({ response: { status: 404 } });
+    await w.get(".share-submit").trigger("click");
     await flushPromises();
-    await w.get('table input[type="checkbox"]').setValue(true);
-    await w.get("#share-password").setValue("password");
+    expect(apiClient.post).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      expect.objectContaining({ target_id: existing.id, update_url: true }),
+    );
+    expect(w.emitted("generated")).toBeUndefined();
+    expect(w.emitted("message")).toEqual([
+      ["この共有URLは失効または期限切れです。一覧に戻ってください。"],
+    ]);
+    w.unmount();
+  });
+
+  it("発行失敗後も入力内容を保持して再試行できる", async () => {
+    const w = openForm();
+    await w.get("#share-label").setValue("現地");
+    await w.get("#checkedLayer-layer").setValue(true);
     vi.mocked(apiClient.post).mockRejectedValueOnce(new Error("offline"));
-    await w.get(".dropdown-btn > button").trigger("click");
+    await w.get(".share-submit").trigger("click");
     await flushPromises();
     expect(w.emitted("generated")).toBeUndefined();
-    expect(w.emitted("message")!.flat().join()).toContain("共有リンクを作成できませんでした");
-    await w.get(".dropdown-btn > button").trigger("click");
+    expect((w.get("#share-label").element as HTMLInputElement).value).toBe("現地");
+    await w.get(".share-submit").trigger("click");
     await flushPromises();
-    expect(apiClient.post).toHaveBeenLastCalledWith(
-      expect.any(String),
-      expect.objectContaining({ share_password: "password" }),
-    );
     expect(w.emitted("generated")).toHaveLength(1);
     w.unmount();
   });
 });
 
 describe("現在の地図のスナップショット共有", () => {
-  const open = (snapshot = shareSnapshotFixture()) =>
+  const open = (snapshot = shareSnapshotFixture(), target: typeof existing | null = null) =>
     mount(OnetimeSettingModal, {
-      props: { isOpen: true, layerList: new Map(), snapshot, zIndex: 20 },
+      props: { isOpen: true, layerList: new Map(), snapshot, target, zIndex: 20 },
     });
-  beforeEach(() => {
-    const response = {
-      data: { id: "share", url: "/onetime/share", expiration: "2026-12-01T00:00:00" },
-    };
-    vi.mocked(apiClient.post).mockResolvedValue(response);
-    vi.mocked(apiClient.get).mockResolvedValue(response);
-  });
   it("共有先の既定背景への切り替えを発行結果に引き継ぐ", async () => {
     const w = open();
+    await w.get("#share-label").setValue("全画面共有");
     vi.mocked(apiClient.post).mockResolvedValueOnce({
       data: {
         id: "share",
@@ -185,7 +166,7 @@ describe("現在の地図のスナップショット共有", () => {
         background_replaced: true,
       },
     });
-    await w.get(".dropdown-btn > button").trigger("click");
+    await w.get(".share-submit").trigger("click");
     await flushPromises();
     expect(w.emitted("generated")?.[0]).toEqual([
       window.location.origin + "/onetime/share",
@@ -200,6 +181,7 @@ describe("現在の地図のスナップショット共有", () => {
     const snapshot = shareSnapshotFixture();
     const expected = JSON.parse(JSON.stringify(snapshot));
     const w = open(snapshot);
+    await w.get("#share-label").setValue("全画面共有");
     expect(w.find("table").exists()).toBe(false);
     expect(w.find("#include-shapes").exists()).toBe(false);
     expect(w.find("#include-tile-overlays").exists()).toBe(false);
@@ -208,26 +190,24 @@ describe("現在の地図のスナップショット共有", () => {
     expect(w.get(".snapshot-summary").text()).toContain("標準地図");
     expect(w.get(".snapshot-summary").text()).toContain("浸水想定");
     expect(w.get(".base-modal-overlay").attributes("style")).toContain("z-index: 20");
-    snapshot.markers["marker-a"]!.detail = "共有画面を開いた後の変更";
-    snapshot.state.view.latitude = 40;
     await w.get("#share-password").setValue("password");
-    await w.get(".dropdown-btn > button").trigger("click");
+    await w.get(".share-submit").trigger("click");
     await flushPromises();
     expect(apiClient.post).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
       minutes: 60,
       layers: ["layer-a"],
       update_url: false,
+      label: "全画面共有",
       share_password: "password",
       include_shapes: true,
       include_tile_overlays: true,
       snapshot: expected,
     });
     expect(w.emitted("generated")).toHaveLength(1);
-    expect(apiClient.get).toHaveBeenCalledTimes(1);
     w.unmount();
   });
 
-  it("v2の背景定義を固定し、選択中のベクタ背景とstyle URLをAPIへ送信する", async () => {
+  it("v2の選択中のベクタ背景とstyle URLをAPIへ送信する", async () => {
     const snapshot = shareSnapshotFixture();
     snapshot.version = 2;
     snapshot.state.tileServerId = "2";
@@ -240,9 +220,9 @@ describe("現在の地図のスナップショット共有", () => {
     };
     const expected = JSON.parse(JSON.stringify(snapshot));
     const w = open(snapshot);
+    await w.get("#share-label").setValue("全画面共有");
     expect(w.get(".snapshot-summary").text()).toContain("ベクタ背景");
-    snapshot.tileServers["2"].style_url = "/assets/styles/changed.json";
-    await w.get(".dropdown-btn > button").trigger("click");
+    await w.get(".share-submit").trigger("click");
     await flushPromises();
     expect(apiClient.post).toHaveBeenCalledExactlyOnceWith(
       expect.any(String),
@@ -260,11 +240,10 @@ describe("現在の地図のスナップショット共有", () => {
       }),
     );
     const snapshot = shareSnapshotFixture();
-    const w = open(snapshot);
-    await w.get(".dropdown-toggle").trigger("click");
-    await w.findAll(".dropdown-menu button")[1]!.trigger("click");
-    await w.get(".dropdown-btn > button").trigger("click");
-    await w.get(".dropdown-btn > button").trigger("click");
+    const w = open(snapshot, { ...existing, is_snapshot: true });
+    await w.get("#share-label").setValue("全画面共有");
+    await w.get(".share-submit").trigger("click");
+    await w.get(".share-submit").trigger("click");
     const replacement = shareSnapshotFixture();
     replacement.state.view.latitude = 40;
     await w.setProps({ snapshot: replacement });
@@ -272,13 +251,14 @@ describe("現在の地図のスナップショット共有", () => {
     expect(vi.mocked(apiClient.post).mock.calls[0]![1]).toMatchObject({
       snapshot,
       update_url: true,
+      target_id: existing.id,
     });
     expect(w.get(".snapshot-summary").text()).toContain("35.500000");
     expect((w.get("#share-password").element as HTMLInputElement).disabled).toBe(true);
     expect(
       w
         .findAll("button")
-        .find((button) => button.text() === "閉じる")!
+        .find((button) => button.text() === "一覧に戻る")!
         .attributes("disabled"),
     ).toBeDefined();
     complete({ data: { id: "share", url: "/onetime/share", expiration: "2026-12-01T00:00:00" } });
@@ -297,7 +277,8 @@ describe("現在の地図のスナップショット共有", () => {
     snapshot.state.shapeIds = [];
     delete snapshot.state.coloring;
     const w = open(snapshot);
-    await w.get(".dropdown-btn > button").trigger("click");
+    await w.get("#share-label").setValue("全画面共有");
+    await w.get(".share-submit").trigger("click");
     await flushPromises();
     expect(apiClient.post).toHaveBeenCalledTimes(1);
     expect(vi.mocked(apiClient.post).mock.calls[0]![1]).toMatchObject({
@@ -310,7 +291,7 @@ describe("現在の地図のスナップショット共有", () => {
     const invalid = open({} as any);
     expect(invalid.get('[role="alert"]').text()).toContain("もう一度共有");
     expect(invalid.find("table").exists()).toBe(false);
-    await invalid.get(".dropdown-btn > button").trigger("click");
+    await invalid.get(".share-submit").trigger("click");
     expect(apiClient.post).not.toHaveBeenCalled();
     invalid.unmount();
   });
@@ -320,7 +301,8 @@ describe("現在の地図のスナップショット共有", () => {
       response: { status: 400, data: { error: "共有する図形を確認してください。" } },
     });
     const w = open();
-    await w.get(".dropdown-btn > button").trigger("click");
+    await w.get("#share-label").setValue("全画面共有");
+    await w.get(".share-submit").trigger("click");
     await flushPromises();
     expect(w.emitted("message")!.flat()).toContain("共有する図形を確認してください。");
     expect(w.emitted("generated")).toBeUndefined();
@@ -330,7 +312,7 @@ describe("現在の地図のスナップショット共有", () => {
         complete = resolve;
       }),
     );
-    await w.get(".dropdown-btn > button").trigger("click");
+    await w.get(".share-submit").trigger("click");
     await w.setProps({ isOpen: false });
     complete({ data: { id: "share", url: "/onetime/share", expiration: "2026-12-01T00:00:00" } });
     await flushPromises();

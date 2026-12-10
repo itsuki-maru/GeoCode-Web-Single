@@ -124,7 +124,7 @@ const changeLayer = async (id: string) => {
 
 const clickIn = async (root: Element, text: string) => {
   [...root.querySelectorAll<HTMLButtonElement>("button")]
-    .find((b) => b.textContent === text)!
+    .find((b) => b.textContent?.trim() === text)!
     .click();
   await flushPromises();
 };
@@ -1398,8 +1398,6 @@ const OPERATIONS_MOBILE = true;
 
 // 実際の Pinia ストアと再現可能なテストデータを使い、親子間の取り決めを検証する。
 const insertMarkdown = vi.fn();
-const refreshShared = vi.fn();
-const initializeShared = vi.fn();
 const initializeLayerList = vi.fn();
 const operationStub = (name: string, props: string[], methods: Record<string, unknown>) =>
   defineComponent({
@@ -1424,11 +1422,6 @@ async function operationsReady(extraStubs: Record<string, unknown> = {}, attache
         LayerListModal: operationStub("LayerListModal", ["isOpen"], {
           initSearch: initializeLayerList,
           handleOpen: initializeLayerList,
-        }),
-        OnetimeSettingModal: operationStub("OnetimeSettingModal", ["isOpen", "layerList"], {
-          initRows: initializeShared,
-          copiedLayer: initializeShared,
-          fetchCurrentSharedUrl: refreshShared,
         }),
         MapObjectEditModal: operationStub(
           "MapObjectEditModal",
@@ -1597,31 +1590,130 @@ describe("地図画面のレイヤ・編集・共有操作", () => {
     expect(operationComponent("ImagePreviewModal").props("isOpen")).toBe(false);
   });
 
-  it("生成した共有情報を表示し、無効化後に情報を消して現在値を再取得する", async () => {
-    await operationsReady();
-    const settings = operationComponent("OnetimeSettingModal");
-    const expiry = "2026-12-01 00:00:00"; // ペイロード用のテストデータであり、実際の時計とは比較しない。
-    settings.vm.$emit("generated", "https://example.test/share/id", "share-id", false, expiry);
-    await flushPromises();
-    const modal = operationComponent("OnetimeUrlModal");
-    expect(modal.props()).toMatchObject({
-      isOpen: true,
-      url: "https://example.test/share/id",
-      uuid: "share-id",
-      expiration: expiry,
+  it("地図トップの共有一覧から複数のレイヤ共有を続けて発行できる", async () => {
+    await operationsReady({
+      OnetimeListModal: false,
+      OnetimeSettingModal: false,
+      OnetimeUrlModal: false,
+      BaseModal: false,
     });
-    modal.vm.$emit("invalidated");
+    const shares: {
+      id: string;
+      label: string;
+      url: string;
+      expiration: string;
+      is_snapshot: boolean;
+      is_password_protected: boolean;
+    }[] = [];
+    const originalGet = api.get.getMockImplementation()!;
+    api.get.mockImplementation(async (url: string, ...args: unknown[]) =>
+      url.endsWith("/onetimeurl/list") ? { data: [...shares] } : originalGet(url, ...args),
+    );
+    api.post.mockImplementation(async (url, payload) => {
+      expect(url).toMatch(/\/onetimeurl\/generate$/);
+      if (payload.update_url) {
+        const row = shares.find((item) => item.id === payload.target_id)!;
+        row.label = payload.label;
+        return { data: row };
+      }
+      const id = "share-" + (shares.length + 1);
+      const row = {
+        id,
+        label: payload.label,
+        url: "/onetime/" + id,
+        expiration: "2099-01-01T00:00:00",
+        is_snapshot: false,
+        is_password_protected: false,
+      };
+      shares.push(row);
+      return { data: row };
+    });
+    await wrapper!.get('button[title="共有マップ一覧"]').trigger("click");
     await flushPromises();
-    expect(modal.props()).toMatchObject({ isOpen: false, url: "", uuid: "", expiration: "" });
-    expect(refreshShared).toHaveBeenCalledTimes(1);
+    const list = operationComponent("OnetimeListModal");
+    const form = operationComponent("OnetimeSettingModal");
+    const result = operationComponent("OnetimeUrlModal");
+    list.vm.$emit("edit", {
+      id: "captured",
+      label: "全画面共有",
+      url: "/onetime/captured",
+      expiration: "2099-01-01T00:00:00",
+      is_snapshot: true,
+      is_password_protected: false,
+    });
+    await flushPromises();
+    expect(list.props("isOpen")).toBe(true);
+    expect(form.props("isOpen")).toBe(false);
+
+    for (const [layer, label] of [
+      ["a", "第一区"],
+      ["b", "第二区"],
+    ]) {
+      expect(list.props("isOpen")).toBe(true);
+      await clickIn(list.element, "新規発行");
+      expect(form.props("isOpen")).toBe(true);
+      await form.get("#share-label").setValue(label);
+      await form.get("#checkedLayer-" + layer).setValue(true);
+      await form.get(".share-submit").trigger("click");
+      await flushPromises();
+      expect(api.post).toHaveBeenLastCalledWith(
+        expect.any(String),
+        expect.objectContaining({ label, layers: [layer], update_url: false }),
+      );
+      expect(result.props()).toMatchObject({ isOpen: true, uuid: shares.at(-1)!.id });
+      await clickIn(result.element, "閉じる");
+    }
+    expect(list.props("isOpen")).toBe(true);
+    expect(list.findAll("tbody tr").map((row) => row.get("td strong").text())).toEqual([
+      "第一区",
+      "第二区",
+    ]);
+
+    const secondRow = list.findAll("tbody tr")[1]!;
+    await clickIn(secondRow.element, "更新");
+    expect((form.get("#share-label").element as HTMLInputElement).value).toBe("第二区");
+    await form.get("#share-label").setValue("第二区・改訂");
+    await form.get("#checkedLayer-b").setValue(true);
+    await form.get(".share-submit").trigger("click");
+    await flushPromises();
+    expect(api.post).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        label: "第二区・改訂",
+        layers: ["b"],
+        update_url: true,
+        target_id: "share-2",
+      }),
+    );
+    expect(result.props()).toMatchObject({
+      isOpen: true,
+      uuid: "share-2",
+      url: window.location.origin + "/onetime/share-2",
+    });
+    api.delete.mockImplementationOnce(async (url: string) => {
+      const index = shares.findIndex((item) => url.endsWith("/" + item.id));
+      if (index < 0) throw Error("Unknown share");
+      shares.splice(index, 1);
+      return { status: 204 };
+    });
+    await clickIn(result.element, "共有停止");
+    expect(api.delete).toHaveBeenCalledWith(
+      expect.stringMatching(/\/onetimeurl\/delete\/share-2$/),
+    );
+    expect(result.props()).toMatchObject({ isOpen: false, uuid: "", url: "", expiration: "" });
+    expect(list.props("isOpen")).toBe(true);
+    expect(list.findAll("tbody tr").map((row) => row.get("td strong").text())).toEqual(["第一区"]);
   });
 
-  it("子画面のメッセージを表示し、閉じると内容を消す", async () => {
+  it.each([
+    ["LayerRenameModal", "名前を更新しました。"],
+    ["OnetimeListModal", "URLをコピーしました。"],
+  ])("%sのメッセージを表示し、閉じると内容を消す", async (source, message) => {
     await operationsReady();
-    operationComponent("LayerRenameModal").vm.$emit("message", "名前を更新しました。");
+    operationComponent(source).vm.$emit("message", message);
     await flushPromises();
     const modal = operationComponent("MessageModal");
-    expect(modal.props()).toMatchObject({ isOpen: true, message: "名前を更新しました。" });
+    expect(modal.props()).toMatchObject({ isOpen: true, message });
     modal.vm.$emit("close");
     await flushPromises();
     expect(modal.props()).toMatchObject({ isOpen: false, message: "" });
@@ -2146,7 +2238,7 @@ describe("モバイルの画像削除とツールバー", () => {
     ["ファイルの追加", "ImageUploadModal"],
     ["ファイル一覧", "ImageListModal"],
     ["QRコード生成", "QRCodeGeneratorModal"],
-    ["レイヤーの共有URLを作成", "OnetimeSettingModal"],
+    ["共有マップ一覧", "OnetimeListModal"],
     ["新規レイヤの追加", "LayerCreateModal"],
     ["レイヤ一覧", "LayerListModal"],
   ])("ツールバーの%sから表示・閉じるを操作する", async (title, name) => {

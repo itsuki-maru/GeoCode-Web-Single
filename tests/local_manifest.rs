@@ -55,6 +55,8 @@ async fn localize_manifests_for_shared_desktop_mobile_entries_and_share_template
             minutes: 60,
             layers: vec![layer],
             update_url: false,
+            target_id: None,
+            label: Some("調査用".into()),
             share_password: None,
             include_shapes: true,
             include_tile_overlays: false,

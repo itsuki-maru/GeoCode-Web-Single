@@ -114,7 +114,7 @@ PCの全画面地図を表示する `map-anather.html` は `shareParentOrigins` 
 
 地図の参照・entry接続テストはPCディレクトリで `npm run test:template-js`、初期データやフォームの単体テストはtemplate-scriptsディレクトリで `npm test`。共有期限・パスワード・認可・Teraレンダリングを含む動作はバックエンドと組み合わせて確認する。
 
-共有変更では [read-only-pages-smoke.spec.ts](../../src_frontend/frontend/tests/template-js/read-only-pages-smoke.spec.ts)、[share-snapshot.spec.ts](../../src_frontend/template-scripts/tests/share-snapshot.spec.ts)、[read-only-lazy-objects.spec.ts](../../src_frontend/template-scripts/tests/read-only-lazy-objects.spec.ts) を確認する。バックエンドは [一時共有の検証手順](../../docs/TEMPORARY_SHARING.md#検証手順) に従い、隔離PostgreSQL runnerで実行する。[onetime_snapshot.rs](../../tests/onetime_snapshot.rs) は対象削減、PC／モバイル共有HTMLへの保存済みデータ・定義の受け渡し、不正な対象・タイルの拒否、更新失敗時の旧共有保持、通常共有との同時操作でも1枠であることを検証する。
+共有変更では [read-only-pages-smoke.spec.ts](../../src_frontend/frontend/tests/template-js/read-only-pages-smoke.spec.ts)、[share-snapshot.spec.ts](../../src_frontend/template-scripts/tests/share-snapshot.spec.ts)、[read-only-lazy-objects.spec.ts](../../src_frontend/template-scripts/tests/read-only-lazy-objects.spec.ts) を確認する。バックエンドは [一時共有の検証手順](../../docs/TEMPORARY_SHARING.md#検証手順) に従い、隔離PostgreSQL runnerで実行する。[onetime_snapshot.rs](../../tests/onetime_snapshot.rs) は対象削減、PC／モバイル共有HTMLへの保存済みデータ・定義の受け渡し、不正な対象・タイルの拒否、更新失敗時の旧共有保持、通常共有と並行発行したURLを個別に更新・停止できることを検証する。
 
 HTMLと地図スクリプトを変更した場合は、個別テスト後に [統合ビルド](../../src_frontend/SPECIFICATION.md#5-ビルド配布) でtemplate-scriptsの全chunkとHTMLを配置し、Rustバイナリを再ビルドする。既存バイナリのままではテンプレート・共有表示の変更は配信されない。
 

@@ -81,14 +81,16 @@ pub struct TemporaryUrlFromDB {
     pub create_at: String,
 }
 
+pub fn is_expired(expiration: &str) -> bool {
+    // SQLiteの既存日時形式と小数秒の精度を維持する。
+    NaiveDateTime::parse_from_str(expiration, "%Y-%m-%d %H:%M:%S%.f")
+        .map(|expiration| expiration < Utc::now().naive_utc())
+        .unwrap_or(false)
+}
+
 impl TemporaryUrlFromDB {
     pub fn is_expired(&self) -> bool {
-        // SQLiteでの文字列から日付型に戻す
-        let expiration = NaiveDateTime::parse_from_str(&self.expiration, "%Y-%m-%d %H:%M:%S%.f");
-        match expiration {
-            Ok(exp) => exp < Utc::now().naive_utc(),
-            Err(_e) => false,
-        }
+        is_expired(&self.expiration)
     }
 }
 
@@ -97,6 +99,8 @@ pub struct GenarateUrlPayload {
     pub minutes: u64,
     pub layers: Vec<String>,
     pub update_url: bool,
+    pub target_id: Option<uuid::Uuid>,
+    pub label: Option<String>,
     pub share_password: Option<String>,
     #[serde(default)]
     pub include_shapes: bool,
@@ -123,6 +127,8 @@ pub struct CurrentTemporaryUrlResponse {
     pub url: String,
     pub expiration: String,
     pub is_password_protected: bool,
+    pub label: Option<String>,
+    pub is_snapshot: bool,
 }
 
 #[derive(Debug, Deserialize)]

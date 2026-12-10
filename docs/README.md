@@ -22,7 +22,7 @@ GeoCode-Web-Singleの主要機能について、利用手順、現在の処理�
 
 | 文書 | 内容 |
 |---|---|
-| [一時共有URL](TEMPORARY_SHARING.md) | 通常共有・PC全画面地図の状態共有、共通1URL枠、期限、パスワード、SQLite移行 |
+| [一時共有URL](TEMPORARY_SHARING.md) | 通常共有・PC全画面地図の状態共有、ラベル付きURLの複数発行と個別管理、期限、パスワード、SQLite移行 |
 | [公開入力フォーム](PUBLIC_FORMS.md) | マーカー・図形への第三者からの回答受付 |
 | [共通フォーム](COMMON_FORMS.md) | 作成・個別コピー・レイヤ管理、パスワードと解除 |
 | [フォーム回答](FORM_ANSWERS.md) | 所有者入力、回答検索・編集、地図確認・CSV |

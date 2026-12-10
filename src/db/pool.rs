@@ -606,6 +606,13 @@ const MIGRATIONS: &[Migration] = &[
             "../../migrations/20261124090000_add_osrm_base_urls.sql"
         )],
     },
+    Migration {
+        version: 33,
+        name: "add_temporary_url_label",
+        statements: &[include_str!(
+            "../../migrations/20261210090000_add_temporary_url_label.sql"
+        )],
+    },
 ];
 
 /// 設定済みの本体DBを開き、既知の旧版のみ通常のマイグレーションで更新する。
@@ -889,15 +896,21 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), Error> {
                     continue;
                 }
             }
-            if migration.version == 23 {
+            if matches!(migration.version, 23 | 33) {
+                let column = if migration.version == 23 {
+                    "map_snapshot"
+                } else {
+                    "label"
+                };
                 let exists: i64 = sqlx::query_scalar(
                     r#"
                     SELECT
                         COUNT(*)
                     FROM pragma_table_info('temporary_urls')
-                    WHERE name = 'map_snapshot'
+                    WHERE name = $1
                     "#,
                 )
+                .bind(column)
                 .fetch_one(&mut *tx)
                 .await?;
                 if exists > 0 {

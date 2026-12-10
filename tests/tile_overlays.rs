@@ -661,6 +661,7 @@ async fn temporary_overlay_sharing_is_opt_in_and_query_only_controls_visibility(
             Json(
                 serde_json::from_value(json!({
                     "minutes": 60, "layers": [layer], "update_url": previous_id.is_some(),
+                    "target_id": previous_id, "label": "タイル共有",
                     "include_tile_overlays": enabled
                 }))
                 .unwrap(),
