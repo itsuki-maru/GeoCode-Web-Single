@@ -1339,6 +1339,8 @@ async fn onetime_url_handlers_cover_generate_current_render_and_invalidate() {
                 minutes: 10,
                 layers: Vec::new(),
                 update_url: false,
+                target_id: None,
+                label: Some("調査用".into()),
                 share_password: None,
                 include_shapes: false,
                 include_tile_overlays: false,
@@ -1358,6 +1360,8 @@ async fn onetime_url_handlers_cover_generate_current_render_and_invalidate() {
             minutes: 10,
             layers: vec![layer_id],
             update_url: false,
+            target_id: None,
+            label: Some("調査用".into()),
             share_password: Some("pass1234".to_string()),
             include_shapes: true,
             include_tile_overlays: true,
@@ -1410,7 +1414,7 @@ async fn onetime_url_handlers_cover_generate_current_render_and_invalidate() {
             zoom: None,
             is_map_ui_hidden: Some("false".to_string()),
         }),
-        Path(current.id),
+        Path(current.id.clone()),
         Form(OnetimePasswordForm {
             password: "pass1234".to_string(),
         }),
@@ -1426,9 +1430,13 @@ async fn onetime_url_handlers_cover_generate_current_render_and_invalidate() {
     let body = String::from_utf8(bytes.to_vec()).expect("temporary map should be utf-8");
     assert_eq!(body, "false");
 
-    let status = invalidate_url_handler(Extension(user_id), Extension(pool))
-        .await
-        .expect("share url should invalidate");
+    let status = invalidate_url_handler(
+        Extension(user_id),
+        Extension(pool),
+        Path(current.id.parse().unwrap()),
+    )
+    .await
+    .expect("share url should invalidate");
     assert_eq!(status, StatusCode::NO_CONTENT);
 }
 

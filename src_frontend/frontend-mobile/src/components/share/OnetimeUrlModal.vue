@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { ref } from "vue";
+import { formatShareExpiration } from "../../../../template-scripts/src/map/common/share-url";
 import BaseModal from "@/components/common/BaseModal.vue";
 import { invalidateOntimeMapUrl } from "@/router/urls";
 import apiClient from "@/axiosClient";
@@ -9,6 +11,7 @@ const props = defineProps<{
   uuid: string;
   isHttps: boolean;
   expiration?: string;
+  updated?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -16,27 +19,6 @@ const emit = defineEmits<{
   invalidated: [];
   message: [text: string];
 }>();
-
-const formatExpiration = (value?: string): string => {
-  if (!value) {
-    return "";
-  }
-
-  const normalizedValue = value.includes("T") ? `${value}Z` : `${value.replace(" ", "T")}Z`;
-  const date = new Date(normalizedValue);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return new Intl.DateTimeFormat("ja-JP", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).format(date);
-};
 
 function selectTextOrClipboardCopy(elementId: string) {
   const element = document.getElementById(elementId);
@@ -62,35 +44,52 @@ function selectTextOrClipboardCopy(elementId: string) {
   }
 }
 
+const invalidating = ref(false);
 const invalidateOneTimeMap = async (): Promise<void> => {
+  if (invalidating.value) return;
+  invalidating.value = true;
   try {
     await apiClient.delete(invalidateOntimeMapUrl + `${props.uuid}`);
     emit("invalidated");
     emit("message", "共有を停止しました。");
   } catch (error) {
-    console.error("Error");
+    console.error("共有を停止できませんでした。");
+  } finally {
+    invalidating.value = false;
   }
 };
 </script>
 
 <template>
-  <BaseModal :isOpen="isOpen" :zIndex="15" :close-on-overlay-click="false" @close="emit('close')">
+  <BaseModal
+    :isOpen="isOpen"
+    :zIndex="15"
+    :close-on-overlay-click="false"
+    @close="!invalidating && emit('close')"
+  >
     <h2 class="modal-h2">メッセージ</h2>
     <div class="input-text-zone" v-if="isHttps">
-      <p><strong>共有マップを作成しました。</strong></p>
-      <p v-if="expiration" class="expiration-text">有効期限: {{ formatExpiration(expiration) }}</p>
-      <pre :id="uuid" class="hidden-code-text"><code :id="uuid">{{ url }}</code></pre>
+      <p>
+        <strong>{{ updated ? "共有マップを更新しました。" : "共有マップを作成しました。" }}</strong>
+      </p>
+      <p v-if="expiration" class="expiration-text">
+        有効期限: {{ formatShareExpiration(expiration) }}
+      </p>
+      <pre class="hidden-code-text"><code :id="uuid">{{ url }}</code></pre>
       <button id="link-copy-btn" @click="selectTextOrClipboardCopy(`${uuid}`)">リンクを取得</button>
     </div>
     <div class="input-text-zone" v-else>
-      <p><strong>共有マップを作成しました。</strong></p>
-      <p v-if="expiration" class="expiration-text">有効期限: {{ formatExpiration(expiration) }}</p>
-      <pre :id="uuid"><code :id="uuid">{{ url }}</code></pre>
+      <p>
+        <strong>{{ updated ? "共有マップを更新しました。" : "共有マップを作成しました。" }}</strong>
+      </p>
+      <p v-if="expiration" class="expiration-text">
+        有効期限: {{ formatShareExpiration(expiration) }}
+      </p>
       <pre><code :id="uuid" @click="selectTextOrClipboardCopy(`${uuid}`)">{{ url }}</code></pre>
     </div>
     <div class="btn-zone">
-      <button id="message-close-btn" @click="emit('close')" class="btn-standard">閉じる</button>
-      <button id="message-close-btn" @click="invalidateOneTimeMap()" class="btn-standard">
+      <button :disabled="invalidating" @click="emit('close')" class="btn-standard">閉じる</button>
+      <button :disabled="invalidating" @click="invalidateOneTimeMap()" class="btn-standard">
         共有停止
       </button>
     </div>

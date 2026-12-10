@@ -3,7 +3,11 @@ import { ref, shallowRef, computed, watch, onBeforeUnmount } from "vue";
 import type { Ref } from "vue";
 import BaseModal from "@/components/common/BaseModal.vue";
 import type { LayersData, ShareLayerCheckList } from "@/interface";
-import { generateOnetimeMapUrl, getCurrentOnetimeMapUrl } from "@/router/urls";
+import { generateOnetimeMapUrl } from "@/router/urls";
+import {
+  shareSaveErrorMessage,
+  type SharedUrlSummary,
+} from "../../../../template-scripts/src/map/common/share-url";
 import apiClient from "@/axiosClient";
 import {
   isShareMapSnapshot,
@@ -12,6 +16,7 @@ import {
 
 const props = defineProps<{
   isOpen: boolean;
+  target?: SharedUrlSummary | null;
   layerList: Map<string, LayersData>;
   snapshot?: ShareMapSnapshot | null;
   zIndex?: number;
@@ -31,11 +36,8 @@ const emit = defineEmits<{
 
 type MapShareLayerCheckList = Map<string, ShareLayerCheckList>;
 const rows: Ref<MapShareLayerCheckList> = ref(new Map<string, ShareLayerCheckList>());
-const onetimeDurationMinits = ref(60);
-const existingSharedUrl = ref("");
-const existingSharedUuid = ref("");
-const existingSharedExpiration = ref("");
-const existingSharedProtected = ref(false);
+const durationMinutes = ref(60);
+const shareLabel = ref("");
 const sharePassword = ref("");
 const includeShapes = ref(false);
 const includeTileOverlays = ref(false);
@@ -43,23 +45,38 @@ const submitting = ref(false);
 const snapshotMode = ref(false);
 const frozenSnapshot = shallowRef<ShareMapSnapshot | null>(null);
 const snapshotError = ref("");
-const isDropdownOpen = ref(false);
 let session = 0;
-let currentFetchId = 0;
+
+const initRows = (): void => {
+  rows.value.clear();
+  for (let [key, value] of props.layerList) {
+    rows.value.set(key, {
+      id: value.id,
+      layerName: value.name,
+      checked: false,
+    });
+  }
+};
 
 watch(
   () => props.isOpen,
   (open) => {
     ++session;
-    isDropdownOpen.value = false;
     frozenSnapshot.value = null;
-    snapshotMode.value = open && props.snapshot != null;
+    if (!open) return;
+    shareLabel.value = props.target?.label ?? "";
+    durationMinutes.value = 60;
+    sharePassword.value = "";
+    includeShapes.value = false;
+    includeTileOverlays.value = false;
+    submitting.value = false;
+    initRows();
+    snapshotMode.value = props.snapshot != null;
     snapshotError.value = "";
     if (!snapshotMode.value) return;
-    try {
-      if (!isShareMapSnapshot(props.snapshot)) throw Error("Invalid snapshot");
-      frozenSnapshot.value = JSON.parse(JSON.stringify(props.snapshot));
-    } catch {
+    if (isShareMapSnapshot(props.snapshot)) {
+      frozenSnapshot.value = props.snapshot;
+    } else {
       snapshotError.value =
         "共有する地図を取得できませんでした。地図からもう一度共有してください。";
     }
@@ -68,7 +85,6 @@ watch(
 );
 onBeforeUnmount(() => {
   ++session;
-  ++currentFetchId;
 });
 
 const snapshotSummary = computed(() => {
@@ -87,96 +103,21 @@ const snapshotSummary = computed(() => {
   };
 });
 
-type OnetimeAction = { label: string; updateUrl: boolean };
-const actions: OnetimeAction[] = [
-  { label: "共有マップ作成（リンクを新規発行）", updateUrl: false },
-  { label: "共有マップ作成（リンクを更新）", updateUrl: true },
-];
-const selectedAction = ref<OnetimeAction>(actions[0]!);
-
-const selectAction = (action: OnetimeAction): void => {
-  selectedAction.value = action;
-  isDropdownOpen.value = false;
-};
-
-const currentUrl = window.location.href;
-const url = new URL(currentUrl);
-const protocol = url.protocol;
-const hostname = url.hostname;
-const port = url.port;
-
-const initRows = (): void => {
-  rows.value.clear();
-  for (let [key, value] of props.layerList) {
-    rows.value.set(key, {
-      id: value.id,
-      layerName: value.name,
-      checked: false,
-    });
-  }
-};
-
-const formatExpiration = (value: string): string => {
-  if (!value) {
-    return "";
-  }
-
-  const normalizedValue = value.includes("T") ? `${value}Z` : `${value.replace(" ", "T")}Z`;
-  const date = new Date(normalizedValue);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return new Intl.DateTimeFormat("ja-JP", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).format(date);
-};
-
-const buildAbsoluteUrl = (path: string): string => {
-  if (port === "") {
-    return `${protocol}//${hostname}${port}${path}`;
-  }
-  return `${protocol}//${hostname}:${port}${path}`;
-};
-
-const fetchCurrentSharedUrl = async (): Promise<void> => {
-  const fetchId = ++currentFetchId;
-  existingSharedUrl.value = "";
-  existingSharedUuid.value = "";
-  existingSharedExpiration.value = "";
-  existingSharedProtected.value = false;
-  try {
-    const response = await apiClient.get(getCurrentOnetimeMapUrl);
-    if (fetchId !== currentFetchId) return;
-    existingSharedUrl.value = buildAbsoluteUrl(response.data["url"]);
-    existingSharedUuid.value = response.data["id"];
-    existingSharedExpiration.value = formatExpiration(response.data["expiration"]);
-    existingSharedProtected.value = response.data["is_password_protected"];
-  } catch (_error) {
-    // 未作成時は何もしない
-  }
-};
-
 const getCheckedLayersIds = () => {
   return Array.from(rows.value.values())
     .filter((row) => row.checked)
     .map((row) => row.id);
 };
 
-const genOnetimeMapUrl = async (updateUrl: boolean = true): Promise<void> => {
+const genOnetimeMapUrl = async (): Promise<void> => {
   if (!props.isOpen || submitting.value) return;
   const requestSession = session;
   try {
-    if (Number.isInteger(onetimeDurationMinits.value) === false) {
+    if (Number.isInteger(durationMinutes.value) === false) {
       emit("message", "数値を入力してください。");
       return;
     }
-    if (onetimeDurationMinits.value < 10) {
+    if (durationMinutes.value < 10) {
       emit("message", "10分以上の設定が必要です。");
       return;
     }
@@ -193,10 +134,17 @@ const genOnetimeMapUrl = async (updateUrl: boolean = true): Promise<void> => {
       return;
     }
 
+    const label = shareLabel.value.trim() || null;
+    if (!props.target && !label) {
+      emit("message", "ラベルを入力してください。");
+      return;
+    }
     const payload = {
-      minutes: onetimeDurationMinits.value,
+      minutes: durationMinutes.value,
       layers: checkedLayers,
-      update_url: updateUrl,
+      update_url: Boolean(props.target),
+      ...(props.target ? { target_id: props.target.id } : {}),
+      label,
       share_password: sharePassword.value,
       include_shapes: snapshot ? snapshot.shapes.length > 0 : includeShapes.value,
       include_tile_overlays: snapshot
@@ -211,47 +159,19 @@ const genOnetimeMapUrl = async (updateUrl: boolean = true): Promise<void> => {
 
     emit(
       "generated",
-      buildAbsoluteUrl(response.data["url"]),
+      new URL(response.data["url"], window.location.origin).href,
       response.data["id"],
-      updateUrl,
+      Boolean(props.target),
       response.data["expiration"],
       response.data["background_replaced"] === true,
     );
-    await fetchCurrentSharedUrl();
   } catch (error) {
     if (requestSession !== session || !props.isOpen) return;
-    const response = (error as { response?: { status?: number; data?: { error?: unknown } } })
-      ?.response;
-    const detail = response?.data?.error;
-    emit(
-      "message",
-      typeof detail === "string" && detail.length > 0 && detail.length <= 500
-        ? detail
-        : response?.status === 413
-          ? "共有するデータが大きすぎます。地図の対象を絞ってからもう一度実行してください。"
-          : "共有リンクを作成できませんでした。通信状態を確認してもう一度実行してください。",
-    );
+    emit("message", shareSaveErrorMessage(error, Boolean(props.target)));
   } finally {
-    submitting.value = false;
+    if (requestSession === session) submitting.value = false;
   }
 };
-
-const openExistingSharedUrl = (): void => {
-  if (!existingSharedUrl.value || !existingSharedUuid.value) {
-    emit("message", "現在有効な共有リンクはありません。");
-    return;
-  }
-  emit(
-    "generated",
-    existingSharedUrl.value,
-    existingSharedUuid.value,
-    true,
-    existingSharedExpiration.value,
-    false,
-  );
-};
-
-defineExpose({ initRows, fetchCurrentSharedUrl });
 </script>
 
 <template>
@@ -263,14 +183,41 @@ defineExpose({ initRows, fetchCurrentSharedUrl });
   >
     <div class="onetime-setting-content">
       <h2 class="modal-h2">
-        {{ snapshotMode ? "現在の地図を共有する" : "マップの共有リンク作成" }}
+        {{
+          target
+            ? "共有マップの更新"
+            : snapshotMode
+              ? "現在の地図を共有する"
+              : "共有マップの新規発行"
+        }}
       </h2>
+      <p v-if="target" class="update-summary">
+        「{{ target.label ?? "未設定" }}」（{{
+          target.is_snapshot ? "全画面地図" : "レイヤ選択"
+        }}）の内容を、{{
+          snapshotMode ? "現在の全画面地図" : "今回選択するレイヤ"
+        }}で更新します。有効期限とパスワードも以下の設定に変更します。
+      </p>
       <div class="setting-layout">
         <div class="setting-side-panel">
           <div class="input-area-duration">
+            <label class="field-label" for="share-label">{{
+              target ? "ラベル" : "ラベル（必須）"
+            }}</label>
+            <input
+              id="share-label"
+              class="input-minits"
+              type="text"
+              v-model="shareLabel"
+              :required="!target"
+              :disabled="submitting"
+              :placeholder="target?.label === null ? '未設定' : undefined"
+            />
+          </div>
+          <div class="input-area-duration">
             <label for="minits" class="field-label">有効期限（分）</label>
             <input
-              v-model="onetimeDurationMinits"
+              v-model="durationMinutes"
               type="number"
               step="10"
               class="input-minits"
@@ -312,20 +259,6 @@ defineExpose({ initRows, fetchCurrentSharedUrl });
               :disabled="submitting"
             />
           </div>
-          <div v-if="existingSharedUrl" class="existing-share-box">
-            <div class="existing-share-title">現在有効な共有リンクがあります</div>
-            <div class="existing-share-expiration">有効期限: {{ existingSharedExpiration }}</div>
-            <div class="existing-share-expiration">
-              パスワード保護: {{ existingSharedProtected ? "あり" : "なし" }}
-            </div>
-            <button
-              class="existing-share-btn"
-              :disabled="submitting"
-              @click="openExistingSharedUrl()"
-            >
-              現在のリンクを確認
-            </button>
-          </div>
         </div>
         <div v-if="snapshotMode" class="setting-layer-panel snapshot-summary">
           <div class="layer-table-title">共有する地図の内容</div>
@@ -354,7 +287,6 @@ defineExpose({ initRows, fetchCurrentSharedUrl });
               <dd>{{ snapshotSummary.layers.join("、") || "なし" }}</dd>
             </dl>
             <p>地図画面の外にある対象も含めます。背景地図やタイル画像は閲覧時に読み込みます。</p>
-            <p>共有リンクは通常の共有と共通です。新規発行すると以前のリンクは使えなくなります。</p>
           </template>
         </div>
         <div v-else class="setting-layer-panel">
@@ -386,32 +318,14 @@ defineExpose({ initRows, fetchCurrentSharedUrl });
         </div>
       </div>
       <div class="btn-zone">
-        <button :disabled="submitting" @click="emit('close')">閉じる</button>
-        <div class="dropdown-btn">
-          <button
-            :disabled="submitting || !!snapshotError"
-            @click="genOnetimeMapUrl(selectedAction.updateUrl)"
-          >
-            {{ submitting ? "共有リンクを作成しています…" : selectedAction.label }}
-          </button>
-          <button
-            :class="['dropdown-toggle', { 'is-open': isDropdownOpen }]"
-            :disabled="submitting || !!snapshotError"
-            aria-label="共有リンクの作成方法"
-            :aria-expanded="isDropdownOpen"
-            @click="isDropdownOpen = !isDropdownOpen"
-          ></button>
-          <div v-if="isDropdownOpen" class="dropdown-menu">
-            <button
-              v-for="action in actions"
-              :key="action.label"
-              :class="{ 'is-selected': action.label === selectedAction.label }"
-              @click="selectAction(action)"
-            >
-              {{ action.label }}
-            </button>
-          </div>
-        </div>
+        <button :disabled="submitting" @click="emit('close')">一覧に戻る</button>
+        <button
+          class="share-submit"
+          :disabled="submitting || !!snapshotError"
+          @click="genOnetimeMapUrl()"
+        >
+          {{ target ? "更新" : "新規発行" }}
+        </button>
       </div>
     </div>
   </BaseModal>
@@ -552,111 +466,14 @@ defineExpose({ initRows, fetchCurrentSharedUrl });
   background-color: #69a5b8;
 }
 
-.existing-share-box {
-  padding: 12px;
-  background: #f4f8fc;
-  border: 1px solid #c9d8ea;
-  border-radius: 10px;
-}
-
-.existing-share-title {
-  font-weight: 600;
-  margin-bottom: 6px;
-}
-
-.existing-share-expiration {
-  font-size: 13px;
-  color: #49566a;
-  margin-bottom: 10px;
-}
-
-.existing-share-btn {
-  width: 100%;
+.update-summary {
+  overflow-wrap: anywhere;
 }
 
 .btn-zone {
   margin-top: 20px;
   display: flex;
   justify-content: space-between;
-}
-
-.dropdown-btn {
-  position: relative;
-  display: flex;
-  border-radius: 4px;
-  overflow: visible;
-}
-
-.dropdown-btn > button:first-child {
-  border-radius: 4px 0 0 4px;
-  border-right: none;
-}
-
-.dropdown-toggle {
-  padding: 0 8px;
-  border-radius: 0 4px 4px 0;
-  border-left: 1px solid rgba(0, 0, 0, 0.15);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-}
-
-.dropdown-toggle::after {
-  content: "";
-  display: block;
-  width: 0;
-  height: 0;
-  border-left: 4px solid transparent;
-  border-right: 4px solid transparent;
-  border-top: 5px solid currentColor;
-  transition: transform 0.15s ease;
-}
-
-.dropdown-toggle.is-open::after {
-  transform: rotate(180deg);
-}
-
-.dropdown-menu {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  right: 0;
-  min-width: 100%;
-  background: white;
-  border: 1px solid #d0d7de;
-  border-radius: 6px;
-  white-space: nowrap;
-  z-index: 10;
-  box-shadow: 0 8px 24px rgba(140, 149, 159, 0.2);
-  overflow: hidden;
-}
-
-.dropdown-menu button {
-  position: relative;
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 8px 16px 8px 34px;
-  background: none;
-  border: none;
-  font-size: 14px;
-  cursor: pointer;
-  color: #24292f;
-}
-
-.dropdown-menu button:hover {
-  background-color: #f6f8fa;
-}
-
-.dropdown-menu button.is-selected {
-  font-weight: 600;
-}
-
-.dropdown-menu button.is-selected::before {
-  content: "✓";
-  position: absolute;
-  left: 12px;
-  font-weight: normal;
-  color: rgb(44, 52, 78);
 }
 
 @media (max-width: 900px) {

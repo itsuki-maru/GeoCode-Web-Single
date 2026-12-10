@@ -94,11 +94,13 @@ fn snapshot(owner: &str, layer: &str, marker: &str, version: i32, tiles: Value, 
     })
 }
 
-fn payload(layer: &str, snapshot: Option<Value>, update: bool) -> GenarateUrlPayload {
+fn payload(layer: &str, snapshot: Option<Value>, target: Option<&str>) -> GenarateUrlPayload {
     GenarateUrlPayload {
         minutes: 60,
         layers: vec![layer.to_owned()],
-        update_url: update,
+        update_url: target.is_some(),
+        target_id: target.map(|id| id.parse().unwrap()),
+        label: Some("調査用".into()),
         share_password: None,
         include_shapes: true,
         include_tile_overlays: false,
@@ -116,7 +118,7 @@ async fn create_share(
         Extension(owner.to_owned()),
         Extension(pool.clone()),
         None,
-        Json(payload(layer, snapshot, false)),
+        Json(payload(layer, snapshot, None)),
     )
     .await
     .unwrap()
@@ -321,7 +323,7 @@ async fn editing_vector_style_or_kind_keeps_saved_v2_frozen_and_failed_updates_k
             Extension(owner.clone()),
             Extension(pool.clone()),
             None,
-            Json(payload(&layer, Some(captured), true)),
+            Json(payload(&layer, Some(captured), Some(&shared.id))),
         )
         .await
         .is_err()

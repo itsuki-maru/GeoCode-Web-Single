@@ -59,6 +59,11 @@ import ImageUploadModal from "@/components/image/ImageUploadModal.vue";
 import ImageListModal from "@/components/image/ImageListModal.vue";
 import ImagePreviewModal from "@/components/image/ImagePreviewModal.vue";
 import QRCodeGeneratorModal from "@/components/qrcode/QRCodeGeneratorModal.vue";
+import {
+  canUpdateSharedUrl,
+  type SharedUrlSummary,
+} from "../../../template-scripts/src/map/common/share-url";
+import OnetimeListModal from "@/components/share/OnetimeListModal.vue";
 import OnetimeSettingModal from "@/components/share/OnetimeSettingModal.vue";
 import OnetimeUrlModal from "@/components/share/OnetimeUrlModal.vue";
 import JsonImportModal from "@/components/json/JsonImportModal.vue";
@@ -935,8 +940,8 @@ const jsonImportSyncBusy = ref(false);
 const jsonImportSyncRequired = ref(false);
 const jsonExportBusy = ref(false);
 const isQRCodeGenModal = ref(false);
-const isOnetimeSettingModal = ref(false);
-const isOnetimeUrlModal = ref(false);
+const shareStep = ref<"closed" | "list" | "settings" | "result">("closed");
+const shareTarget = ref<SharedUrlSummary | null>(null);
 const isOpenFullScreenMapModal = ref(false);
 const fullScreenMapRef = ref<InstanceType<typeof FullScreenMapModal> | null>(null);
 // 別画面は表示や検索を切り替えず、実際の所属レイヤの原本だけを借りる。
@@ -1189,31 +1194,29 @@ function selectTextOrClipboardCopy(elementId: string) {
 }
 
 // --- 一時 URL ---
-const onetimeSettingRef = ref<InstanceType<typeof OnetimeSettingModal> | null>(null);
 const openOnetimeSetting = (): void => {
-  if (isOnetimeSettingModal.value || isOnetimeUrlModal.value) return;
+  if (shareStep.value !== "closed") return;
+  shareStep.value = "list";
+};
+
+const editSharedUrl = (target: SharedUrlSummary | null): void => {
+  if (target && !canUpdateSharedUrl(target, shareSnapshot.value !== null)) return;
+  shareTarget.value = target;
+  shareStep.value = "settings";
+};
+
+const closeShareList = (): void => {
+  shareStep.value = "closed";
+  shareTarget.value = null;
   shareSnapshot.value = null;
-  onetimeSettingRef.value?.initRows();
-  onetimeSettingRef.value?.fetchCurrentSharedUrl();
-  isOnetimeSettingModal.value = true;
 };
 
 const openCurrentMapSharing = (snapshot: ShareMapSnapshot): void => {
-  if (
-    !isOpenFullScreenMapModal.value ||
-    isOnetimeSettingModal.value ||
-    isOnetimeUrlModal.value ||
-    isMessageModal.value
-  )
+  if (!isOpenFullScreenMapModal.value || shareStep.value !== "closed" || isMessageModal.value)
     return;
-  shareSnapshot.value = snapshot;
-  onetimeSettingRef.value?.fetchCurrentSharedUrl();
-  isOnetimeSettingModal.value = true;
-};
-
-const closeOnetimeSetting = (): void => {
-  isOnetimeSettingModal.value = false;
-  shareSnapshot.value = null;
+  // 一覧・設定・発行結果を行き来する間は、共有ボタン押下時の複製を共用する。
+  shareSnapshot.value = JSON.parse(JSON.stringify(snapshot));
+  shareStep.value = "list";
 };
 
 const onOnetimeGenerated = (
@@ -1227,16 +1230,15 @@ const onOnetimeGenerated = (
   oneTimeUuid.value = uuid;
   oneTimeExpiration.value = expiration;
   oneTimeBackgroundReplaced.value = backgroundReplaced;
-  isOnetimeUrlModal.value = true;
+  shareStep.value = "result";
 };
 
-const handleOnetimeInvalidated = async (): Promise<void> => {
-  isOnetimeUrlModal.value = false;
+const handleOnetimeInvalidated = (): void => {
+  shareStep.value = "list";
   oneTimeUrl.value = "";
   oneTimeUuid.value = "";
   oneTimeExpiration.value = "";
   oneTimeBackgroundReplaced.value = false;
-  await onetimeSettingRef.value?.fetchCurrentSharedUrl();
 };
 
 // --- JSON の入出力 ---
@@ -1359,8 +1361,7 @@ const mapObjectQueryFormData = ref<QueryForm>({ query1: "", query2: "" });
 
 const openMapPrint = (): void => {
   if (isOpenFullScreenMapModal.value) {
-    if (!isOnetimeSettingModal.value && !isOnetimeUrlModal.value && !isMessageModal.value)
-      fullScreenMapRef.value?.openPrint();
+    if (shareStep.value === "closed" && !isMessageModal.value) fullScreenMapRef.value?.openPrint();
     return;
   }
   isOpenPrintMapModal.value = true;
@@ -1369,7 +1370,7 @@ const openMapPrint = (): void => {
 // --- キーボードショートカット ---
 const handleKeyDown = (event: KeyboardEvent) => {
   if (event.defaultPrevented || document.querySelector(".answer-map-overlay, dialog[open]")) return;
-  if (shareSnapshot.value && (isOnetimeSettingModal.value || isOnetimeUrlModal.value)) {
+  if (shareSnapshot.value && shareStep.value !== "closed") {
     if (event.key === "Escape" && isMessageModal.value) closeMessage();
     return;
   }
@@ -1781,9 +1782,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
     ref="fullScreenMapRef"
     :loadLayer="loadFullScreenLayer"
     :isOpen="isOpenFullScreenMapModal"
-    :close-blocked="
-      isMessageModal || (!!shareSnapshot && (isOnetimeSettingModal || isOnetimeUrlModal))
-    "
+    :close-blocked="isMessageModal || (!!shareSnapshot && shareStep !== 'closed')"
     @close="isOpenFullScreenMapModal = false"
     @share="openCurrentMapSharing"
   />
@@ -1794,26 +1793,37 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
     @message="showMessage"
   />
 
+  <OnetimeListModal
+    :snapshot-mode="shareSnapshot !== null"
+    :isOpen="shareStep === 'list'"
+    :zIndex="shareSnapshot ? 20 : 3"
+    @create="editSharedUrl(null)"
+    @edit="editSharedUrl"
+    @close="closeShareList"
+    @message="showMessage"
+  />
+
   <OnetimeSettingModal
-    ref="onetimeSettingRef"
-    :isOpen="isOnetimeSettingModal"
+    :isOpen="shareStep === 'settings'"
+    :target="shareTarget"
     :layerList="layerList"
     :snapshot="shareSnapshot"
     :zIndex="shareSnapshot ? 20 : 3"
-    @close="closeOnetimeSetting"
+    @close="shareStep = 'list'"
     @generated="onOnetimeGenerated"
     @message="showMessage"
   />
 
   <OnetimeUrlModal
-    :isOpen="isOnetimeUrlModal"
+    :isOpen="shareStep === 'result'"
+    :updated="Boolean(shareTarget)"
     :url="oneTimeUrl"
     :uuid="oneTimeUuid"
     :isHttps="isHttpsProtocol"
     :expiration="oneTimeExpiration"
     :background-replaced="oneTimeBackgroundReplaced"
     :zIndex="shareSnapshot ? 21 : 3"
-    @close="isOnetimeUrlModal = false"
+    @close="shareStep = 'list'"
     @invalidated="handleOnetimeInvalidated"
     @message="showMessage"
   />

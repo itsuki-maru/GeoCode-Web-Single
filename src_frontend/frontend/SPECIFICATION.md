@@ -72,12 +72,12 @@ PC通常地図の色分け凡例は編集地図のiframe内で表示する。`Ma
 
 ### 全画面地図のスナップショット共有
 
-通常共有と共通の1URL枠を使い、次の経路で現在の地図を共有する。
+地図トップと同じ共有一覧から、現在の地図を新しいURLで共有するか、全画面地図から発行したURLを選んで更新する。地図トップから発行したURLも一覧に表示し、「更新」を無効にして更新できる画面を案内する。地図トップの一覧では逆の扱いとなる。
 
 1. [FullScreenMapModal.vue](src/components/map/FullScreenMapModal.vue) 内の `/map-another` が「現在の地図を共有する」を表示する。iframe側で選択グループ、適用済みの属性条件と名前／本文検索、マーカー／図形の表示を組み合わせ、保持済みデータと中心・ズーム・背景地図・色分け・タイル・クラスター等の表示設定を複製する。
 2. iframeから `{ type: "shareMapSnapshot", snapshot }` を受信する。全画面表示中で、`event.source` が現在のiframeの `contentWindow`、`event.origin` がiframe URLのoriginと一致し、共有型の検証に通った場合だけ `MapView` へ渡す。閉じた画面や再表示前のiframeの通知は受け付けない。
-3. [OnetimeSettingModal.vue](src/components/share/OnetimeSettingModal.vue) をsnapshotモードで開く。受信した地図は再度複製して固定し、対象件数・色分け・背景地図・中心・ズーム・表示中タイル・選択グループを表示する。通常共有のレイヤ選択と図形／タイル追加チェックは出さず、期限・パスワード・新規発行／URL更新を設定する。
-4. `POST /onetimeurl/generate` へ固定した `snapshot` と対応する `layers` を送る。成功時は既存の [OnetimeUrlModal.vue](src/components/share/OnetimeUrlModal.vue) でURLと期限を表示し、コピーと共有停止を提供する。現在URLの取得・生成・停止は通常共有と同じAPIを使い、既存共有設定モーダルからも結果を確認できる。新規発行は以前のURLを失効させ、更新は同じURLの内容と設定を差し替える。
+3. 受信した時点のスナップショットを保持して共有一覧を開く。「新規発行」または対象行の更新から [OnetimeSettingModal.vue](src/components/share/OnetimeSettingModal.vue) をsnapshotモードで開く。固定済みの地図について対象件数・色分け・背景地図・中心・ズーム・表示中タイル・選択グループを表示する。通常共有のレイヤ選択と図形／タイル追加チェックは出さず、ラベル・期限・パスワードを設定する。
+4. `POST /onetimeurl/generate` へ固定した `snapshot` と対応する `layers` を送る。成功時は既存の [OnetimeUrlModal.vue](src/components/share/OnetimeUrlModal.vue) でURLと期限を表示し、コピーと共有停止を提供する。共有一覧は `GET /onetimeurl/list` で取得する。新規発行は別のURLを追加し、更新は指定したURLの内容と設定を差し替える。
 
 共有対象は画面内の描画数ではなく、条件を満たす保持済みレコードで決める。画面外も含め、除外データは本文・対象ID・色分け割当にも含めない。選択した空グループと0件の地図を保持できる。最大10,000対象・UTF-8 JSON 32MiBで、上限を超えた場合は切り捨てない。背景地図とタイルの定義・表示状態は固定し、画像は共有先で配信元から取得する。
 

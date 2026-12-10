@@ -1,6 +1,7 @@
 use super::admin::load_clustering_min_zoom;
 use crate::db::{BasemapScope, load_available_tile_servers};
 use crate::error::AppError;
+pub use crate::model::onetime_url::is_expired;
 use crate::model::{
     CreateUpdatedTemporaryUrlResponse, CurrentTemporaryUrlResponse, GenarateUrlPayload,
     LayerObjectFromRow, MapStateParams, MarkerObjectFromRow, OnetimePasswordForm, ShapeObject,
@@ -14,7 +15,7 @@ use axum::{
     response::{Html, IntoResponse},
 };
 use bcrypt::{DEFAULT_COST, hash, verify};
-use chrono::{NaiveDateTime, Utc};
+use chrono::Utc;
 use sqlx::sqlite::SqlitePool;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -42,7 +43,7 @@ async fn validate_snapshot_local_tiles(
     Ok(())
 }
 
-// 通常共有と全画面地図共有を、同じ1枠へ原子的に保存する。
+// 発行と更新は、対象URLの確認からスナップショット保存までを原子的に行う。
 pub async fn generate_url_handler(
     Extension(user_id): Extension<String>,
     Extension(pool): Extension<SqlitePool>,
@@ -51,6 +52,21 @@ pub async fn generate_url_handler(
 ) -> Result<Json<CreateUpdatedTemporaryUrlResponse>, AppError> {
     if payload.layers.is_empty() && payload.snapshot.is_none() {
         return Err(AppError::BadRequest);
+    }
+    if payload.update_url != payload.target_id.is_some() {
+        return Err(AppError::Validation(
+            "更新する共有URLを一覧から選択してください。".into(),
+        ));
+    }
+    let label = payload
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    if !payload.update_url && label.is_none() {
+        return Err(AppError::Validation(
+            "共有URLのラベルを入力してください。".into(),
+        ));
     }
     let seconds = payload
         .minutes
@@ -86,6 +102,25 @@ pub async fn generate_url_handler(
     if !owner_exists {
         return Err(AppError::NotFound);
     }
+    if let Some(target_id) = payload.target_id {
+        let is_snapshot: bool = sqlx::query_scalar(
+            r#"
+            SELECT map_snapshot IS NOT NULL
+            FROM temporary_urls
+            WHERE id = $1 AND user_id = $2
+                AND expiration >= $3
+            "#,
+        )
+        .bind(target_id.to_string())
+        .bind(&user_id)
+        .bind(Utc::now().naive_utc())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+        if is_snapshot != captured.is_some() {
+            return Err(AppError::ShareModeConflict);
+        }
+    }
     let (layers, markers, shapes, map_snapshot, background_replaced) =
         if let Some(mut captured) = captured {
             let background_replaced = snapshot::authorize(&mut tx, &user_id, &mut captured).await?;
@@ -120,7 +155,7 @@ pub async fn generate_url_handler(
             };
             (layers, markers, shapes, None, false)
         };
-    let id = Uuid::now_v7().to_string();
+    let id = payload.target_id.unwrap_or_else(Uuid::now_v7).to_string();
     let url = format!("/onetime/{id}");
     let mut temporary_url = TemporaryUrl::new(
         id,
@@ -135,77 +170,74 @@ pub async fn generate_url_handler(
     )
     .map_err(|_| AppError::BadRequest)?;
     temporary_url.map_snapshot = map_snapshot;
-    let mut response = save_temporary_url(&mut tx, temporary_url, payload.update_url).await?;
+    let mut response =
+        save_temporary_url(&mut tx, temporary_url, label, payload.update_url).await?;
     response.background_replaced = background_replaced;
     tx.commit().await?;
     Ok(Json(response))
 }
 
+// 旧クライアント向けに最新の有効な1件を返す。
 pub async fn current_url_handler(
     Extension(user_id): Extension<String>,
     Extension(pool): Extension<SqlitePool>,
 ) -> Result<Json<CurrentTemporaryUrlResponse>, AppError> {
-    let mut tx = super::answer_sqlite::begin_write(&pool).await?;
-    let current = sqlx::query_as::<_, CurrentTemporaryUrlResponse>(
-        r#"
-        SELECT
-            id,
-            url,
-            expiration,
-            password_hash IS NOT NULL AS is_password_protected
-        FROM temporary_urls
-        WHERE user_id = $1
-        ORDER BY create_at DESC, id DESC
-        LIMIT 1
-        "#,
-    )
-    .bind(&user_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(current) = current else {
-        return Err(AppError::NotFound);
-    };
-    if is_expired(&current.expiration) {
-        sqlx::query(
-            r#"
-            DELETE FROM temporary_urls
-            WHERE user_id = $1
-            "#,
-        )
-        .bind(&user_id)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        return Err(AppError::NotFound);
-    }
-    tx.commit().await?;
-    Ok(Json(current))
+    load_active_urls(&pool, &user_id, 1)
+        .await?
+        .pop()
+        .map(Json)
+        .ok_or(AppError::NotFound)
 }
 
-pub fn is_expired(expiration: &str) -> bool {
-    // SQLiteの既存日時形式と小数秒の精度を維持する。
-    NaiveDateTime::parse_from_str(expiration, "%Y-%m-%d %H:%M:%S%.f")
-        .map(|expiration| expiration < Utc::now().naive_utc())
-        .unwrap_or(false)
+pub async fn list_urls_handler(
+    Extension(user_id): Extension<String>,
+    Extension(pool): Extension<SqlitePool>,
+) -> Result<Json<Vec<CurrentTemporaryUrlResponse>>, AppError> {
+    Ok(Json(load_active_urls(&pool, &user_id, -1).await?))
+}
+
+async fn load_active_urls(
+    pool: &SqlitePool,
+    user_id: &str,
+    limit: i64,
+) -> Result<Vec<CurrentTemporaryUrlResponse>, AppError> {
+    let mut tx = super::answer_sqlite::begin_write(pool).await?;
+    let now = Utc::now().naive_utc();
+    sqlx::query(
+        r#"
+        DELETE FROM temporary_urls
+        WHERE user_id = $1 AND expiration < $2
+        "#,
+    )
+    .bind(user_id)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    let rows = sqlx::query_as::<_, CurrentTemporaryUrlResponse>(
+        r#"
+        SELECT id, url, label, expiration, password_hash IS NOT NULL AS is_password_protected,
+               map_snapshot IS NOT NULL AS is_snapshot
+        FROM temporary_urls
+        WHERE user_id = $1 AND expiration >= $2
+        ORDER BY create_at DESC, id DESC
+        LIMIT $3
+        "#,
+    )
+    .bind(user_id)
+    .bind(now)
+    .bind(limit)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(rows)
 }
 
 async fn save_temporary_url(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     temporary_url: TemporaryUrl,
+    label: Option<&str>,
     update_url: bool,
 ) -> Result<CreateUpdatedTemporaryUrlResponse, AppError> {
-    let existing: Option<String> = sqlx::query_scalar(
-        r#"
-        SELECT id
-        FROM temporary_urls
-        WHERE user_id = $1
-        ORDER BY create_at DESC, id DESC
-        LIMIT 1
-        "#,
-    )
-    .bind(&temporary_url.user_id)
-    .fetch_optional(&mut **tx)
-    .await?;
     let layers =
         serde_json::to_string(&temporary_url.layers).map_err(|_| AppError::InternalServerError)?;
     let markers =
@@ -218,31 +250,20 @@ async fn save_temporary_url(
         .map(serde_json::to_string)
         .transpose()
         .map_err(|_| AppError::InternalServerError)?;
-    if let Some(id) = existing.filter(|_| update_url) {
-        // 過去の並行発行で複数残っていた場合も、この操作で1枠へ戻す。
-        sqlx::query(
+    if update_url {
+        sqlx::query_as::<_, CreateUpdatedTemporaryUrlResponse>(
             r#"
-            DELETE FROM temporary_urls
-            WHERE user_id = $1
-                AND id <> $2
-            "#,
-        )
-        .bind(&temporary_url.user_id)
-        .bind(&id)
-        .execute(&mut **tx)
-        .await?;
-        Ok(sqlx::query_as::<_, CreateUpdatedTemporaryUrlResponse>(
-            r#"
-            UPDATE temporary_urls
-            SET
+            UPDATE temporary_urls SET
                 expiration = $1,
                 password_hash = $2,
                 layers = $3,
                 markers = $4,
                 shapes = $5,
                 include_tile_overlays = $6,
-                map_snapshot = $7
-            WHERE id = $8
+                map_snapshot = $7,
+                label = $8
+            WHERE id = $9 AND user_id = $10
+                AND expiration >= $11
             RETURNING
                 id,
                 url,
@@ -256,20 +277,14 @@ async fn save_temporary_url(
         .bind(shapes)
         .bind(temporary_url.include_tile_overlays)
         .bind(map_snapshot)
-        .bind(id)
-        .fetch_one(&mut **tx)
-        .await?)
+        .bind(label)
+        .bind(temporary_url.id)
+        .bind(temporary_url.user_id)
+        .bind(Utc::now().naive_utc())
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(AppError::NotFound)
     } else {
-        // DELETEとINSERTは同じトランザクション内。INSERT失敗時は旧URLも復元する。
-        sqlx::query(
-            r#"
-            DELETE FROM temporary_urls
-            WHERE user_id = $1
-            "#,
-        )
-        .bind(&temporary_url.user_id)
-        .execute(&mut **tx)
-        .await?;
         Ok(sqlx::query_as::<_, CreateUpdatedTemporaryUrlResponse>(
             r#"
             INSERT INTO temporary_urls (
@@ -283,8 +298,9 @@ async fn save_temporary_url(
                 shapes,
                 include_tile_overlays,
                 map_snapshot,
-                create_at
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                create_at,
+                label
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             RETURNING
                 id,
                 url,
@@ -302,6 +318,7 @@ async fn save_temporary_url(
         .bind(temporary_url.include_tile_overlays)
         .bind(map_snapshot)
         .bind(Utc::now().naive_utc())
+        .bind(label)
         .fetch_one(&mut **tx)
         .await?)
     }
@@ -388,21 +405,6 @@ async fn get_layer_hash_map(
     .fetch_all(connection)
     .await?;
     Ok(vec_to_hashmap(layers, |layer| layer.id.clone()))
-}
-
-async fn delete_temporary_url(pool: &SqlitePool, user_id: String) -> Result<(), AppError> {
-    let mut tx = super::answer_sqlite::begin_write(pool).await?;
-    sqlx::query(
-        r#"
-        DELETE FROM temporary_urls
-        WHERE user_id = $1
-        "#,
-    )
-    .bind(user_id)
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(())
 }
 
 // 閲覧開始後に延長されたURLを、古い期限切れ判定で削除しない。
@@ -691,12 +693,21 @@ fn build_map_state_query(
     )
 }
 
-// 一時URLの削除（ユーザーは一つの共有URLしか持っていないため、user_idだけで削除）
 pub async fn invalidate_url_handler(
     Extension(user_id): Extension<String>,
     Extension(pool): Extension<SqlitePool>,
+    Path(id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
-    delete_temporary_url(&pool, user_id).await?;
+    let mut tx = super::answer_sqlite::begin_write(&pool).await?;
+    let deleted = sqlx::query("DELETE FROM temporary_urls WHERE id = $1 AND user_id = $2")
+        .bind(id.to_string())
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    if deleted.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

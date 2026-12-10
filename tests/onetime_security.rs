@@ -5,6 +5,7 @@ mod common;
 use axum::{
     Extension, Json, Router,
     body::{Body, to_bytes},
+    extract::Path,
     http::{Request, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
@@ -34,9 +35,11 @@ fn future() -> NaiveDateTime {
     (chrono::Utc::now() + chrono::Duration::days(2)).naive_utc()
 }
 
-#[test]
-fn sqlite_expiry_precision_is_consistent_between_management_and_public_pages() {
-    use geocode_web_single::model::TemporaryUrlFromDB;
+#[tokio::test]
+async fn sqlite_expiry_precision_is_consistent_between_management_and_public_pages() {
+    let pool = common::test_pool().await;
+    let (owner, layer, _, _) = fixture(&pool, "expiry-precision").await;
+    let public = app(&pool, templates());
     for (at, expired) in [(past(), true), (future(), false)] {
         for format in [
             "%Y-%m-%d %H:%M:%S",
@@ -44,26 +47,53 @@ fn sqlite_expiry_precision_is_consistent_between_management_and_public_pages() {
             "%Y-%m-%d %H:%M:%S%.6f",
             "%Y-%m-%d %H:%M:%S%.9f",
         ] {
+            // 保存済み日時の秒精度・小数秒精度のどちらでも、公開ページと管理一覧の判定が一致する。
+            let share = create(&pool, owner, vec![layer], None, None).await;
             let expiration = at.format(format).to_string();
-            let stored: TemporaryUrlFromDB = serde_json::from_value(json!({
-                "id": Uuid::nil().to_string(), "user_id": Uuid::nil().to_string(),
-                "url": "/fixture", "expiration": expiration, "password_hash": null,
-                "layers": "{}", "markers": "{}", "shapes": "{}",
-                "include_tile_overlays": false, "map_snapshot": null,
-                "create_at": "2020-01-01 00:00:00"
-            }))
+            sqlx::query("UPDATE temporary_urls SET expiration = $1 WHERE id = $2")
+                .bind(&expiration)
+                .bind(&share.id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let row = sqlx::query_as::<_, geocode_web_single::model::TemporaryUrlFromDB>(
+                "SELECT * FROM temporary_urls WHERE id = $1",
+            )
+            .bind(&share.id)
+            .fetch_one(&pool)
+            .await
             .unwrap();
-            assert_eq!(stored.is_expired(), expired, "public: {expiration}");
-            assert_eq!(is_expired(&expiration), expired, "management: {expiration}");
+            assert_eq!(
+                row.is_expired(),
+                expired,
+                "公開ページの有効期限 {expiration}"
+            );
+            let Json(urls) =
+                list_urls_handler(Extension(owner.to_string()), Extension(pool.clone()))
+                    .await
+                    .unwrap();
+            assert_eq!(
+                urls.iter().all(|r| r.id != share.id),
+                expired,
+                "管理一覧の有効期限 {expiration}"
+            );
+            assert_eq!(
+                body(send(&public, &share.url, None, false).await)
+                    .await
+                    .starts_with("NOT_FOUND|"),
+                expired
+            );
         }
     }
 }
 
-fn payload(layers: Vec<Uuid>, password: Option<&str>, update: bool) -> GenarateUrlPayload {
+fn payload(layers: Vec<Uuid>, password: Option<&str>, target: Option<&str>) -> GenarateUrlPayload {
     GenarateUrlPayload {
         minutes: 120,
         layers: layers.into_iter().map(|id| id.to_string()).collect(),
-        update_url: update,
+        update_url: target.is_some(),
+        target_id: target.map(|id| id.parse().unwrap()),
+        label: Some("調査用".into()),
         share_password: password.map(str::to_owned),
         include_shapes: true,
         include_tile_overlays: false,
@@ -95,13 +125,13 @@ async fn create(
     user: Uuid,
     layers: Vec<Uuid>,
     password: Option<&str>,
-    update: bool,
+    target: Option<&str>,
 ) -> CreateUpdatedTemporaryUrlResponse {
     generate_url_handler(
         Extension(user.to_string()),
         Extension(pool.clone()),
         None,
-        Json(payload(layers, password, update)),
+        Json(payload(layers, password, target)),
     )
     .await
     .unwrap()
@@ -171,7 +201,7 @@ async fn body(response: Response) -> String {
     )
     .unwrap()
 }
-async fn snapshot(pool: &SqlitePool, user: Uuid) -> Value {
+async fn snapshot(pool: &SqlitePool, id: &str) -> Value {
     sqlx::query_scalar(
         r#"
         SELECT
@@ -194,16 +224,17 @@ async fn snapshot(pool: &SqlitePool, user: Uuid) -> Value {
                 password_hash,
                 'include_tile_overlays',
                 include_tile_overlays,
+                'label', label,
                 'map_snapshot',
                 json(map_snapshot),
                 'create_at',
                 create_at
             )
         FROM temporary_urls
-        WHERE user_id = $1
+        WHERE id = $1
         "#,
     )
-    .bind(user.to_string())
+    .bind(id)
     .fetch_one(pool)
     .await
     .unwrap()
@@ -278,12 +309,13 @@ async fn assert_error(response: Response, status: StatusCode) {
 }
 
 #[tokio::test]
-async fn shares_snapshot_only_owned_records_and_refresh_or_rotate_without_leaking_foreign_data() {
+async fn shares_snapshot_only_owned_records_and_refresh_independently_without_leaking_foreign_data()
+{
     let pool = common::test_pool().await;
     let (owner, layer, marker, shape) = fixture(&pool, "share-owner").await;
     let (other, foreign_layer, foreign_marker, foreign_shape) = fixture(&pool, "share-other").await;
-    let created = create(&pool, owner, vec![layer, foreign_layer, layer], None, false).await;
-    let initial = snapshot(&pool, owner).await;
+    let created = create(&pool, owner, vec![layer, foreign_layer, layer], None, None).await;
+    let initial = snapshot(&pool, &created.id).await;
     for (key, id, foreign) in [
         ("layers", layer, foreign_layer),
         ("markers", marker, foreign_marker),
@@ -306,21 +338,21 @@ async fn shares_snapshot_only_owned_records_and_refresh_or_rotate_without_leakin
     .await
     .unwrap();
     assert_eq!(
-        snapshot(&pool, owner).await,
+        snapshot(&pool, &created.id).await,
         initial,
         "a saved share remains a snapshot before explicit refresh"
     );
-    let refreshed = create(&pool, owner, vec![layer], None, true).await;
+    let refreshed = create(&pool, owner, vec![layer], None, Some(&created.id)).await;
     assert_eq!(
         (refreshed.id.clone(), refreshed.url.clone()),
         (created.id.clone(), created.url.clone())
     );
     assert_eq!(
-        snapshot(&pool, owner).await["markers"][marker.to_string()]["detail"],
+        snapshot(&pool, &created.id).await["markers"][marker.to_string()]["detail"],
         "updated snapshot"
     );
-    let foreign = create(&pool, other, vec![foreign_layer], None, false).await;
-    let mut request = payload(vec![layer], None, false);
+    let foreign = create(&pool, other, vec![foreign_layer], None, None).await;
+    let mut request = payload(vec![layer], None, None);
     request.include_shapes = false;
     let rotated = generate_url_handler(
         Extension(owner.to_string()),
@@ -332,27 +364,150 @@ async fn shares_snapshot_only_owned_records_and_refresh_or_rotate_without_leakin
     .unwrap()
     .0;
     assert_ne!(rotated.id, created.id);
-    assert_eq!(snapshot(&pool, owner).await["shapes"], json!({}));
-    assert_eq!(snapshot(&pool, other).await["id"], foreign.id.to_string());
+    assert_eq!(snapshot(&pool, &rotated.id).await["shapes"], json!({}));
+    assert_eq!(
+        snapshot(&pool, &created.id).await["shapes"],
+        initial["shapes"]
+    );
+    assert_eq!(
+        snapshot(&pool, &foreign.id).await["id"],
+        foreign.id.to_string()
+    );
     let public = app(&pool, templates());
     assert!(
-        body(send(&public, &format!("/onetime/{}", created.id), None, false).await)
+        !body(send(&public, &format!("/onetime/{}", created.id), None, false).await)
             .await
             .starts_with("NOT_FOUND|")
     );
+}
+
+// 新規発行時のラベルと更新対象の指定を検証し、既存の両行を照合する。
+#[tokio::test]
+async fn new_labels_and_explicit_update_targets_are_required() {
+    let pool = common::test_pool().await;
+    let (owner, layer, _, _) = fixture(&pool, "label-validation").await;
+    let first = create(&pool, owner, vec![layer], None, None).await;
+    let second = create(&pool, owner, vec![layer], None, None).await;
+    let first_before = snapshot(&pool, &first.id).await;
+    let second_before = snapshot(&pool, &second.id).await;
+    for label in [None, Some(""), Some("　 \t")] {
+        let mut request = payload(vec![layer], None, None);
+        request.label = label.map(str::to_owned);
+        assert_error(
+            generate_url_handler(
+                Extension(owner.to_string()),
+                Extension(pool.clone()),
+                None,
+                Json(request),
+            )
+            .await
+            .into_response(),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    for (update_url, target_id) in [(true, None), (false, Some(&first.id[..]))] {
+        let mut request = payload(vec![layer], None, target_id);
+        request.update_url = update_url;
+        assert_error(
+            generate_url_handler(
+                Extension(owner.to_string()),
+                Extension(pool.clone()),
+                None,
+                Json(request),
+            )
+            .await
+            .into_response(),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    let Json(rows) = list_urls_handler(Extension(owner.to_string()), Extension(pool.clone()))
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(snapshot(&pool, &first.id).await, first_before);
+    assert_eq!(snapshot(&pool, &second.id).await, second_before);
+}
+
+// 旧スキーマのパスワード付きURLを実際に移行し、再実行と別URLの発行後も閲覧できることを確かめる。
+#[tokio::test]
+async fn migrate_existing_protected_share_and_preserve_nullable_label() {
+    for sql_first in [false, true] {
+        let pool = common::test_pool().await;
+        let (owner, layer, _, _) = fixture(&pool, "migration-owner").await;
+        let id = Uuid::now_v7().to_string();
+        let expiration = future();
+        let url = format!("/onetime/{id}");
+        let password_hash = bcrypt::hash("legacy-pass", 4).unwrap();
+        sqlx::raw_sql("ALTER TABLE temporary_urls DROP COLUMN label; DELETE FROM schema_migrations WHERE version = 33;")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO temporary_urls (id,user_id,url,expiration,password_hash,layers,markers,shapes,include_tile_overlays,create_at) VALUES ($1,$2,$3,$4,$5,'{}','{}','{}',false,'2020-01-01 00:00:00')")
+            .bind(&id).bind(owner.to_string()).bind(&url).bind(expiration).bind(&password_hash)
+            .execute(&pool).await.unwrap();
+        if sql_first {
+            sqlx::raw_sql(include_str!(
+                "../migrations/20261210090000_add_temporary_url_label.sql"
+            ))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        geocode_web_single::db::run_migrations(&pool).await.unwrap();
+        geocode_web_single::db::run_migrations(&pool).await.unwrap();
+        let before = snapshot(&pool, &id).await;
+        assert_eq!(before["url"], url);
+        assert_eq!(before["password_hash"], password_hash);
+        assert_eq!(before["expiration"], expiration.to_string());
+        assert!(before["label"].is_null());
+        let second = create(&pool, owner, vec![layer], None, None).await;
+        let Json(rows) = list_urls_handler(Extension(owner.to_string()), Extension(pool.clone()))
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, second.id);
+        assert_eq!(rows[1].id, id);
+        assert!(rows[1].label.is_none() && rows[1].is_password_protected && !rows[1].is_snapshot);
+        let public = app(&pool, templates());
+        assert!(
+            body(send(&public, &url, None, false).await)
+                .await
+                .starts_with("PASSWORD|")
+        );
+        assert!(
+            body(send(&public, &url, Some("legacy-pass"), true).await)
+                .await
+                .starts_with("MAP_MOBILE|")
+        );
+        assert_eq!(snapshot(&pool, &id).await, before);
+        let second_before = snapshot(&pool, &second.id).await;
+        let mut update = payload(vec![layer], None, Some(&id));
+        update.label = None;
+        let Json(updated) = generate_url_handler(
+            Extension(owner.to_string()),
+            Extension(pool.clone()),
+            None,
+            Json(update),
+        )
+        .await
+        .unwrap();
+        assert_eq!(updated.url, url);
+        assert!(snapshot(&pool, &id).await["label"].is_null());
+        assert_eq!(snapshot(&pool, &second.id).await, second_before);
+    }
 }
 
 #[tokio::test]
 async fn invalid_passwords_and_empty_layers_preserve_existing_share_and_password_boundaries() {
     let pool = common::test_pool().await;
     let (owner, layer, _, _) = fixture(&pool, "share-validation").await;
-    create(&pool, owner, vec![layer], Some("  pass  "), false).await;
-    let before = snapshot(&pool, owner).await;
+    let created = create(&pool, owner, vec![layer], Some("  pass  "), None).await;
+    let before = snapshot(&pool, &created.id).await;
     assert!(bcrypt::verify("pass", before["password_hash"].as_str().unwrap()).unwrap());
     for request in [
-        payload(vec![], None, false),
-        payload(vec![layer], Some("abc"), false),
-        payload(vec![layer], Some(&"a".repeat(65)), true),
+        payload(vec![], None, None),
+        payload(vec![layer], Some("abc"), None),
+        payload(vec![layer], Some(&"a".repeat(65)), Some(&created.id)),
     ] {
         let response = generate_url_handler(
             Extension(owner.to_string()),
@@ -363,20 +518,27 @@ async fn invalid_passwords_and_empty_layers_preserve_existing_share_and_password
         .await
         .into_response();
         assert_error(response, StatusCode::BAD_REQUEST).await;
-        assert_eq!(snapshot(&pool, owner).await, before);
+        assert_eq!(snapshot(&pool, &created.id).await, before);
     }
-    create(&pool, owner, vec![layer], Some(&"a".repeat(64)), true).await;
+    create(
+        &pool,
+        owner,
+        vec![layer],
+        Some(&"a".repeat(64)),
+        Some(&created.id),
+    )
+    .await;
     assert!(
         bcrypt::verify(
             "a".repeat(64),
-            snapshot(&pool, owner).await["password_hash"]
+            snapshot(&pool, &created.id).await["password_hash"]
                 .as_str()
                 .unwrap()
         )
         .unwrap()
     );
-    create(&pool, owner, vec![layer], Some(" \t "), true).await;
-    assert!(snapshot(&pool, owner).await["password_hash"].is_null());
+    create(&pool, owner, vec![layer], Some(" \t "), Some(&created.id)).await;
+    assert!(snapshot(&pool, &created.id).await["password_hash"].is_null());
 }
 
 #[tokio::test]
@@ -396,7 +558,7 @@ async fn expired_shares_are_removed_without_waiting() {
             StatusCode::NOT_FOUND
         );
         for mode in ["current", "get", "post"] {
-            let created = create(&pool, owner, vec![layer], None, false).await;
+            let created = create(&pool, owner, vec![layer], None, None).await;
             set_expiration(&pool, created.id.clone(), future()).await;
             assert!(
                 current_url_handler(Extension(owner.to_string()), Extension(pool.clone()))
@@ -450,7 +612,7 @@ async fn expired_shares_are_removed_without_waiting() {
 async fn password_pages_never_expose_snapshot_and_preserve_normalized_map_state() {
     let pool = common::test_pool().await;
     let (owner, layer, _, _) = fixture(&pool, "password-pages").await;
-    let created = create(&pool, owner, vec![layer], Some("secure-pass"), false).await;
+    let created = create(&pool, owner, vec![layer], Some("secure-pass"), None).await;
     set_expiration(&pool, created.id.clone(), future()).await;
     let public = app(&pool, templates());
     let path = format!(
@@ -548,8 +710,8 @@ async fn management_requires_login_and_invalidation_is_scoped_to_the_authenticat
     let pool = common::test_pool().await;
     let (owner, layer, _, _) = fixture(&pool, "manage-owner").await;
     let (other, foreign_layer, _, _) = fixture(&pool, "manage-other").await;
-    let created = create(&pool, owner, vec![layer], None, false).await;
-    create(&pool, other, vec![foreign_layer], None, false).await;
+    let created = create(&pool, owner, vec![layer], None, None).await;
+    let foreign = create(&pool, other, vec![foreign_layer], None, None).await;
     let router = geocode_web_single::router::build_router(
         pool.clone(),
         geocode_web_single::build_tera_extension().unwrap(),
@@ -558,6 +720,7 @@ async fn management_requires_login_and_invalidation_is_scoped_to_the_authenticat
     for (method, path) in [
         ("POST", "/onetimeurl/generate".to_string()),
         ("GET", "/onetimeurl/current".to_string()),
+        ("GET", "/onetimeurl/list".to_string()),
         ("DELETE", format!("/onetimeurl/delete/{}", created.id)),
     ] {
         let response = router
@@ -572,6 +735,34 @@ async fn management_requires_login_and_invalidation_is_scoped_to_the_authenticat
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    let token =
+        geocode_web_single::auth::create_token(&owner.to_string(), 30, "access_token", 0).unwrap();
+    for path in ["/onetimeurl/list", "/onetimeurl/current"] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header("cookie", format!("access_token={token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        let result: Value = serde_json::from_str(&body(response).await).unwrap();
+        let row = if path == "/onetimeurl/list" {
+            assert_eq!(result.as_array().unwrap().len(), 1);
+            &result[0]
+        } else {
+            &result
+        };
+        assert_eq!(row["id"], created.id);
+        assert_eq!(row["label"], "調査用");
+        assert_eq!(row["is_snapshot"], false);
+        assert!(row.get("password_hash").is_none() && row.get("markers").is_none());
     }
     let response = router
         .oneshot(
@@ -596,24 +787,30 @@ async fn management_requires_login_and_invalidation_is_scoped_to_the_authenticat
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert_eq!(snapshot(&pool, owner).await["id"], created.id.to_string());
-    assert!(
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        snapshot(&pool, &created.id).await["id"],
+        created.id.to_string()
+    );
+    assert_eq!(
         current_url_handler(Extension(other.to_string()), Extension(pool.clone()))
             .await
-            .is_err()
+            .unwrap()
+            .0
+            .id,
+        foreign.id
     );
 }
 
 #[tokio::test]
-async fn authenticate_and_check_ownership_before_saving_snapshots_to_the_same_share_slot() {
+async fn authenticate_and_check_ownership_before_saving_snapshots_as_independent_shares() {
     let pool = common::test_pool().await;
     let (owner, layer, _, _) = fixture(&pool, "snapshot-manage-owner").await;
     let (other, foreign_layer, _, _) = fixture(&pool, "snapshot-manage-other").await;
-    let original = create(&pool, owner, vec![layer], None, false).await;
-    create(&pool, other, vec![foreign_layer], None, false).await;
-    let owner_before = snapshot(&pool, owner).await;
-    let other_before = snapshot(&pool, other).await;
+    let original = create(&pool, owner, vec![layer], None, None).await;
+    let foreign = create(&pool, other, vec![foreign_layer], None, None).await;
+    let owner_before = snapshot(&pool, &original.id).await;
+    let other_before = snapshot(&pool, &foreign.id).await;
     sqlx::query(
         r#"
         INSERT INTO tileserver_model (
@@ -644,7 +841,7 @@ async fn authenticate_and_check_ownership_before_saving_snapshots_to_the_same_sh
     .execute(&pool)
     .await
     .unwrap();
-    let mut request = payload(vec![layer], None, false);
+    let mut request = payload(vec![layer], None, None);
     request.snapshot = Some(json!({
         "version": 1,
         "state": {
@@ -696,17 +893,18 @@ async fn authenticate_and_check_ownership_before_saving_snapshots_to_the_same_sh
             .unwrap();
         assert_eq!(response.status(), expected);
         if expected != StatusCode::OK {
-            assert_eq!(snapshot(&pool, owner).await, owner_before);
+            assert_eq!(snapshot(&pool, &original.id).await, owner_before);
         } else {
             let issued: CreateUpdatedTemporaryUrlResponse =
                 serde_json::from_str(&body(response).await).unwrap();
             assert_ne!(issued.id, original.id);
-            let stored = snapshot(&pool, owner).await;
+            assert_eq!(snapshot(&pool, &original.id).await, owner_before);
+            let stored = snapshot(&pool, &issued.id).await;
             assert_eq!(stored["id"], issued.id);
             assert_eq!(stored["map_snapshot"]["version"], 1);
             assert_eq!(stored["map_snapshot"]["state"]["view"]["latitude"], 35.5);
         }
-        assert_eq!(snapshot(&pool, other).await, other_before);
+        assert_eq!(snapshot(&pool, &foreign.id).await, other_before);
     }
 }
 
@@ -734,7 +932,7 @@ async fn storage_failures_are_reported_and_failed_updates_keep_the_existing_snap
                 Extension(owner.to_string()),
                 Extension(pool.clone()),
                 None,
-                Json(payload(vec![layer], None, false)),
+                Json(payload(vec![layer], None, None)),
             )
             .await
             .into_response(),
@@ -769,7 +967,7 @@ async fn storage_failures_are_reported_and_failed_updates_keep_the_existing_snap
             Extension(owner.to_string()),
             Extension(pool.clone()),
             None,
-            Json(payload(vec![layer], None, false)),
+            Json(payload(vec![layer], None, None)),
         )
         .await
         .into_response(),
@@ -784,8 +982,8 @@ async fn storage_failures_are_reported_and_failed_updates_keep_the_existing_snap
     .execute(&pool)
     .await
     .unwrap();
-    let created = create(&pool, owner, vec![layer], None, false).await;
-    let before = snapshot(&pool, owner).await;
+    let created = create(&pool, owner, vec![layer], None, None).await;
+    let before = snapshot(&pool, &created.id).await;
     sqlx::query(
         r#"
         CREATE TRIGGER reject_share
@@ -803,14 +1001,14 @@ async fn storage_failures_are_reported_and_failed_updates_keep_the_existing_snap
             Extension(owner.to_string()),
             Extension(pool.clone()),
             None,
-            Json(payload(vec![layer], None, true)),
+            Json(payload(vec![layer], None, Some(&created.id))),
         )
         .await
         .into_response(),
         StatusCode::INTERNAL_SERVER_ERROR,
     )
     .await;
-    assert_eq!(snapshot(&pool, owner).await, before);
+    assert_eq!(snapshot(&pool, &created.id).await, before);
     sqlx::query(
         r#"
         DROP TRIGGER reject_share
@@ -833,9 +1031,13 @@ async fn storage_failures_are_reported_and_failed_updates_keep_the_existing_snap
     .await
     .unwrap();
     assert_error(
-        invalidate_url_handler(Extension(owner.to_string()), Extension(pool.clone()))
-            .await
-            .into_response(),
+        invalidate_url_handler(
+            Extension(owner.to_string()),
+            Extension(pool.clone()),
+            Path(created.id.parse().unwrap()),
+        )
+        .await
+        .into_response(),
         StatusCode::INTERNAL_SERVER_ERROR,
     )
     .await;
@@ -860,14 +1062,17 @@ async fn storage_failures_are_reported_and_failed_updates_keep_the_existing_snap
         )
         .await;
     }
-    assert_eq!(snapshot(&pool, owner).await["id"], created.id.to_string());
+    assert_eq!(
+        snapshot(&pool, &created.id).await["id"],
+        created.id.to_string()
+    );
 }
 
 #[tokio::test]
 async fn database_and_template_failures_do_not_render_private_snapshots() {
     let pool = common::test_pool().await;
     let (owner, layer, _, _) = fixture(&pool, "render-errors").await;
-    let created = create(&pool, owner, vec![layer], None, false).await;
+    let created = create(&pool, owner, vec![layer], None, None).await;
     set_expiration(&pool, created.id.clone(), future()).await;
     let path = format!("/onetime/{}", created.id);
     let broken = app(&pool, Arc::new(Mutex::new(Tera::default())));

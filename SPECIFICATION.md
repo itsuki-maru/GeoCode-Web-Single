@@ -318,11 +318,11 @@ JSON として不正な場合、または必須項目が欠落している場合
 - 重ね合わせタイルの共有可否（`include_tile_overlays`）
 - 任意の表示スナップショット（`map_snapshot TEXT`、通常共有は`NULL`）
 - 作成日時
-- 通常共有とPC全画面地図の共有は、1ユーザーにつき共通の1枠を使用する
+- 通常共有とPC全画面地図の共有は、同じ所有者がそれぞれ複数発行できる。共有IDごとにラベル（`label TEXT`、既存行は`NULL`）を持つ
 
 レイヤ・マーカー・図形は既存のJSON TEXT欄へ保存し、`map_snapshot`には`{version,state,tileServers,tileOverlays}`のJSON文字列を保存する。`version`は全背景がラスタなら`1`、保存する一覧にベクタを含む場合は`2`を使用し、背景ごとの`kind`・`style_url`を保持する。表示状態には中心・ズーム・背景地図ID、タイルのON／OFF、グループ・対象ID、色分け結果、検索文字列、マーカー／図形／図形名表示、クラスタ設定を含める。レコード本体を重複保存しない。
 
-起動時マイグレーション23でnullableな`map_snapshot TEXT`を自動追加する。SQLx用の`migrations/20261105120000_add_map_snapshot_to_temporary_urls.sql`も同じ列を定義する。既存共有の値は`NULL`のまま維持し、通常共有で更新した場合も`NULL`に戻す。実行時マイグレーションとSQLx用の移行定義を整合させ、通常利用DBをテスト準備先にしない。
+起動時マイグレーション23でnullableな`map_snapshot TEXT`を自動追加する。SQLx用の`migrations/20261105120000_add_map_snapshot_to_temporary_urls.sql`も同じ列を定義する。表示状態を持つURLは全画面地図、持たないURLは地図トップから更新する。起動時マイグレーション33でラベル列を追加し、既存URLと共有内容を保持する。実行時マイグレーションとSQLx用の移行定義を整合させ、通常利用DBをテスト準備先にしない。
 
 ### 6.6 `application_settings`
 
@@ -580,14 +580,14 @@ PC・モバイルでマーカーまたは図形の更新に失敗した場合は
 
 ### 9.6 一時共有 URL
 
-- 通常共有とPC全画面地図のスナップショット共有は、ユーザーごとに共通の1URL枠を使う
+- 通常共有とPC全画面地図のスナップショット共有は、同じユーザーがラベルを付けて複数発行できる
 - 通常共有は共有するレイヤを選択し、所属するマーカーと、共有を許可した図形をDBから取得して保存する
 - 有効期限は分単位で指定し、フロント実装では10分以上の整数を要求する
 - 任意のパスワードは前後空白除去後のUTF-8で4～64バイト。未入力は保護なし
-- 新規発行は旧URLを失効させ、URL更新は同じURLの内容・期限・パスワードを置き換える。既存URLがない場合の更新は新規作成となる
-- 現在有効な URL、有効期限、パスワード保護有無を取得できる
+- 新規発行はラベル必須。更新では選択した1件のURLを維持して、ラベル・内容・期限・パスワードを変更する。既存の空ラベルは「未設定」と表示する
+- 両画面の共有一覧で有効なURLのラベル、有効期限、パスワード保護有無を確認できる。作成元の画面が異なる行は更新ボタンを無効にする
 - 発行済み URL は削除して共有停止できる
-- 作成・更新・停止を`BEGIN IMMEDIATE`の書き込みトランザクションで処理し、並行操作時の1枠と保存失敗時の旧URL保持を守る
+- 作成・更新・停止を`BEGIN IMMEDIATE`の書き込みトランザクションで処理し、所有者と共有IDで対象を限定する
 - 共有ページは保存したJSONから描画し、元データの編集を自動反映しない
 - 期限切れ URL はアクセス時に削除され、Not Found 画面を返す
 - パスワード保護された共有ページは、パスワード入力画面を経由して表示する
@@ -596,7 +596,7 @@ PC・モバイルでマーカーまたは図形の更新に失敗した場合は
 
 - `/map-another`の「現在の地図を共有する」で、保持済みデータと表示状態を押下時に複製する。モバイルには作成導線を追加せず、共有先の閲覧はPC・モバイル両方に対応する
 - 対象は選択グループ・適用済み属性条件・名前／本文検索・マーカー／図形表示の共通部分。画面外・クラスター内・未描画の有効な図形も含み、除外対象の本文・ID・色の割当・非選択グループを送信・保存しない
-- 選択した空グループや0件の結果も空のまま保存する。設定モーダルでは件数・地図の概要を確認し、期限・パスワード・新規発行／URL更新を設定する。対象の選び直しは行わない
+- 選択した空グループや0件の結果も空のまま保存する。設定モーダルでは件数・地図の概要を確認し、ラベル・期限・パスワードを設定する。対象の選び直しは行わない
 - 選択グループの取得中／失敗中、検索や色分けの反映中は共有を開始しない。未適用の条件編集を使用しない
 - 中心・ズーム・背景地図の定義と選択、重ね合わせタイルの定義と個別表示、グループ、色分け結果、検索文字列、マーカー／図形／図形名表示、クラスタ設定を保存する。測定ラベルの表示・選択は保存対象外
 - 元データの追加取得や属性条件の再評価を行わず、閲覧端末のローカル設定やURLの初期位置指定で保存状態を置き換えない。検索解除でも除外対象は復活しない
@@ -888,6 +888,7 @@ PC・モバイル・別画面地図で自然言語検索・色分け・座標移
 - `POST /admin/user/unlock/{unlock_user_id}`
 - `POST /admin/user/create`
 - `POST /onetimeurl/generate`
+- `GET /onetimeurl/list`
 - `GET /onetimeurl/current`
 - `DELETE /onetimeurl/delete/{id_url}`
 - `POST /live-location/session`
@@ -956,9 +957,9 @@ PC・モバイル・別画面地図で自然言語検索・色分け・座標移
 
 ### 11.7 一時共有URL API
 
-`POST /onetimeurl/generate`は`minutes`、`layers`、`update_url`、任意の`share_password`・`include_shapes`・`include_tile_overlays`・`snapshot`を受け取る。`snapshot`未指定または`null`は従来の通常共有で、空の`layers`は拒否する。スナップショットは`{version,state,layers,markers,shapes,tileServers,tileOverlays}`とし、背景候補が汎用ラスタのみなら`1`、ベクタを含む場合は`2`、Googleを含む場合は`3`とする。レイヤ・マーカーはIDをキーとするオブジェクト、図形は配列とする。外側の`layers`も同じグループID集合にする。
+`POST /onetimeurl/generate`は`minutes`、`layers`、`update_url`、ラベル`label`、更新対象の`target_id`、任意の`share_password`・`include_shapes`・`include_tile_overlays`・`snapshot`を受け取る。`snapshot`未指定または`null`は従来の通常共有で、空の`layers`は拒否する。スナップショットは`{version,state,layers,markers,shapes,tileServers,tileOverlays}`とし、背景候補が汎用ラスタのみなら`1`、ベクタを含む場合は`2`、Googleを含む場合は`3`とする。レイヤ・マーカーはIDをキーとするオブジェクト、図形は配列とする。外側の`layers`も同じグループID集合にする。
 
-成功応答は`{id,url,expiration,background_replaced}`。スナップショット作成時に選択背景を共有用の代替背景に切り替えた場合は`background_replaced`を`true`にする。`GET /onetimeurl/current`の応答は`{id,url,expiration,is_password_protected}`。現在URLの取得では対象データや表示設定全体を返さない。`DELETE /onetimeurl/delete/{id_url}`は認証ユーザーの共有枠を停止し、パスのIDで他ユーザーの共有を操作しない。公開閲覧とパスワード認証は`GET/POST /onetime/{url_id}`を使用する。
+成功応答は`{id,url,expiration,background_replaced}`。スナップショット作成時に選択背景を共有用の代替背景に切り替えた場合は`background_replaced`を`true`にする。`GET /onetimeurl/list`は所有者の有効なURLを発行順の新しいものから返し、各行は`{id,url,label,expiration,is_password_protected,is_snapshot}`を持つ。`/current`は互換用に先頭の1件を返す。更新には所有者の有効な共有IDが必要で、対象がなければ404、方式が異なれば409を返す。`DELETE /onetimeurl/delete/{id_url}`は所有者の指定IDを停止する。公開閲覧とパスワード認証は`GET/POST /onetime/{url_id}`を使用する。
 
 保存型・表示状態のキー・認可・SQLiteの移行手順は[一時共有URL](docs/TEMPORARY_SHARING.md)を参照する。
 

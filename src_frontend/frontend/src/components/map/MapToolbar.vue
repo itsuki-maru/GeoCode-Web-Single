@@ -134,11 +134,7 @@ defineExpose({ mapObjectQueryFormData, onMapObjectSearch });
           alt="code_reader_line24.png"
         />
       </button>
-      <button
-        @click="emit('onetimeSetting')"
-        class="btn-head-image"
-        title="レイヤーの共有URLを作成"
-      >
+      <button @click="emit('onetimeSetting')" class="btn-head-image" title="共有マップ一覧">
         <img :src="`${assetsUrl}family_line24.png`" class="btn-img" alt="family_line24.png" />
       </button>
       <button @click="emit('fullScreenMap')" class="btn-head-image" title="フルスクリーンマップ">

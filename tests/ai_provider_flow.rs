@@ -18,6 +18,9 @@ use std::{
 use tower::ServiceExt;
 use uuid::Uuid;
 
+// 各テストでプロセス共通のAI同時実行枠を取り合わないようにする。
+static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[derive(Clone)]
 struct Captured {
     method: String,
@@ -222,6 +225,7 @@ async fn insert_marker(pool: &SqlitePool, user: &str, name: &str, secret: &str) 
 
 #[tokio::test]
 async fn mock_llm_chat_executes_owned_search_without_sending_object_contents() {
+    let _serial = TEST_LOCK.lock().await;
     let pool = common::test_pool().await;
     let mock = mock_server();
     let route = Uuid::new_v4().simple().to_string();
@@ -286,6 +290,7 @@ async fn mock_llm_chat_executes_owned_search_without_sending_object_contents() {
 
 #[tokio::test]
 async fn administration_encrypts_keys_and_never_reuses_them_at_changed_endpoints() {
+    let _serial = TEST_LOCK.lock().await;
     let pool = common::test_pool().await;
     let mock = mock_server();
     let route = Uuid::new_v4().simple().to_string();
@@ -402,6 +407,7 @@ fn luna_connection_payload(mock: &MockServer, route: &str) -> Value {
 
 #[tokio::test]
 async fn luna_connection_check_uses_completion_budget_and_validates_reset() {
+    let _serial = TEST_LOCK.lock().await;
     let pool = common::test_pool().await;
     let mock = mock_server();
     let route = Uuid::new_v4().simple().to_string();
@@ -432,6 +438,7 @@ async fn luna_connection_check_uses_completion_budget_and_validates_reset() {
 #[tokio::test]
 async fn connection_failures_explain_rejection_truncation_and_wrong_action_without_echoing_secrets()
 {
+    let _serial = TEST_LOCK.lock().await;
     let pool = common::test_pool().await;
     let mock = mock_server();
     let admin = common::create_test_admin(&pool, "ai-check-failure-admin").await;
@@ -497,6 +504,7 @@ async fn connection_failures_explain_rejection_truncation_and_wrong_action_witho
 
 #[tokio::test]
 async fn guide_answers_link_the_matched_public_section() {
+    let _serial = TEST_LOCK.lock().await;
     let pool = common::test_pool().await;
     let mock = mock_server();
     let route = Uuid::new_v4().simple().to_string();
@@ -530,6 +538,7 @@ async fn guide_answers_link_the_matched_public_section() {
 
 #[tokio::test]
 async fn chat_rejects_foreign_layers_and_changed_accounts_before_contacting_llm() {
+    let _serial = TEST_LOCK.lock().await;
     let pool = common::test_pool().await;
     let mock = mock_server();
     let route = Uuid::new_v4().simple().to_string();
@@ -606,6 +615,7 @@ async fn chat_rejects_foreign_layers_and_changed_accounts_before_contacting_llm(
 
 #[tokio::test]
 async fn successful_upstream_responses_cannot_distribute_configured_keys_to_chat_users() {
+    let _serial = TEST_LOCK.lock().await;
     let pool = common::test_pool().await;
     let mock = mock_server();
     let route = Uuid::new_v4().simple().to_string();
@@ -648,6 +658,7 @@ async fn successful_upstream_responses_cannot_distribute_configured_keys_to_chat
 
 #[tokio::test]
 async fn protocol_two_preserves_applied_definitions_through_confirmed_save_and_reapplication() {
+    let _serial = TEST_LOCK.lock().await;
     let pool = common::test_pool().await;
     let mock = mock_server();
     let route = Uuid::new_v4().simple().to_string();
@@ -761,6 +772,7 @@ async fn protocol_two_preserves_applied_definitions_through_confirmed_save_and_r
 
 #[tokio::test]
 async fn proposed_common_form_can_be_confirmed_and_used_for_filtering_and_coloring() {
+    let _serial = TEST_LOCK.lock().await;
     let pool = common::test_pool().await;
     let mock = mock_server();
     let route = Uuid::new_v4().simple().to_string();
@@ -920,6 +932,7 @@ async fn proposed_common_form_can_be_confirmed_and_used_for_filtering_and_colori
 
 #[tokio::test]
 async fn denial_and_old_protocol_never_execute_persistent_commands() {
+    let _serial = TEST_LOCK.lock().await;
     let pool = common::test_pool().await;
     let mock = mock_server();
     let route = Uuid::new_v4().simple().to_string();

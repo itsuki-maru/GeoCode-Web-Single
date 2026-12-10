@@ -36,7 +36,7 @@ export const markerIconUploadUrl = baseUrl + "/marker-icons/upload";
 export const markerIconDeleteUrl = baseUrl + "/marker-icons/";
 
 export const generateOnetimeMapUrl = baseUrl + "/onetimeurl/generate";
-export const getCurrentOnetimeMapUrl = baseUrl + "/onetimeurl/current";
+export const listOnetimeMapUrls = baseUrl + "/onetimeurl/list";
 export const invalidateOntimeMapUrl = baseUrl + "/onetimeurl/delete/";
 export const refreshTokenUrl = baseUrl + "/account/refresh";
 export const getUserInfoUrl = baseUrl + "/account/info";

@@ -12,7 +12,7 @@ use geocode_web_single::{
     handler::{
         admin::{MapDisplaySettings, update_map_display_settings},
         onetime_url::{
-            current_url_handler, generate_url_handler, invalidate_url_handler,
+            current_url_handler, generate_url_handler, invalidate_url_handler, list_urls_handler,
             temporary_map_get_handler,
         },
         tile_overlays::TileOverlay,
@@ -28,11 +28,13 @@ use tera::Tera;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-fn payload(layer: &str, snapshot: Option<Value>, update: bool) -> GenarateUrlPayload {
+fn payload(layer: &str, snapshot: Option<Value>, target: Option<&str>) -> GenarateUrlPayload {
     GenarateUrlPayload {
         minutes: 60,
         layers: vec![layer.to_owned()],
-        update_url: update,
+        update_url: target.is_some(),
+        target_id: target.map(|id| id.parse().unwrap()),
+        label: Some("調査用".into()),
         share_password: None,
         include_shapes: true,
         include_tile_overlays: true,
@@ -234,7 +236,7 @@ async fn legacy_snapshot_strips_raster_defaults_and_ignores_unselected_vector_ro
     // 新しいbootstrap由来の冗長な既定値でも、保存するv1形式は従来のままにする。
     assert_eq!(snapshot["tileServers"]["1"]["kind"], "raster");
     assert!(snapshot["tileServers"]["1"]["style_url"].is_null());
-    let id = create(&pool, &user, payload(&layer, Some(snapshot), false))
+    let id = create(&pool, &user, payload(&layer, Some(snapshot), None))
         .await
         .id;
     let data = saved(&pool, &user).await;
@@ -254,7 +256,7 @@ async fn vector_snapshot_preserves_style_and_rejects_definition_changes_without_
     snapshot["version"] = json!(2);
     snapshot["state"]["tileServerId"] = json!("2");
     snapshot["tileServers"]["2"] = tile;
-    let original = create(&pool, &user, payload(&layer, Some(snapshot.clone()), false)).await;
+    let original = create(&pool, &user, payload(&layer, Some(snapshot.clone()), None)).await;
     let before = saved(&pool, &user).await;
     let metadata = &before["map_snapshot"];
     assert_eq!(metadata["version"], 2);
@@ -285,7 +287,7 @@ async fn vector_snapshot_preserves_style_and_rejects_definition_changes_without_
                 Extension(user.clone()),
                 Extension(pool.clone()),
                 None,
-                Json(payload(&layer, Some(bad), true)),
+                Json(payload(&layer, Some(bad), Some(&original.id))),
             )
             .await
             .is_err()
@@ -301,7 +303,7 @@ async fn vector_snapshot_preserves_style_and_rejects_definition_changes_without_
             Extension(user.clone()),
             Extension(pool.clone()),
             None,
-            Json(payload(&layer, Some(snapshot), true)),
+            Json(payload(&layer, Some(snapshot), Some(&original.id))),
         )
         .await
         .is_err()
@@ -337,7 +339,7 @@ async fn temporary_background_policy_replaces_archived_and_new_snapshot_selectio
     snapshot["version"] = json!(2);
     snapshot["state"]["tileServerId"] = json!("2");
     snapshot["tileServers"]["2"] = selected;
-    let original = create(&pool, &user, payload(&layer, Some(snapshot.clone()), false)).await;
+    let original = create(&pool, &user, payload(&layer, Some(snapshot.clone()), None)).await;
     assert!(!original.background_replaced);
     let before = saved(&pool, &user).await;
 
@@ -412,7 +414,12 @@ async fn temporary_background_policy_replaces_archived_and_new_snapshot_selectio
     .execute(&pool)
     .await
     .unwrap();
-    let updated = create(&pool, &user, payload(&layer, Some(snapshot), true)).await;
+    let updated = create(
+        &pool,
+        &user,
+        payload(&layer, Some(snapshot), Some(&original.id)),
+    )
+    .await;
     assert_eq!(updated.id, original.id);
     assert!(updated.background_replaced);
     let after = saved(&pool, &user).await;
@@ -444,7 +451,7 @@ async fn google_v3_snapshot_checks_the_registered_provider_and_map_type() {
     snapshot["version"] = json!(3);
     snapshot["state"]["tileServerId"] = json!("2");
     snapshot["tileServers"]["2"] = serde_json::to_value(tile).unwrap();
-    let original = create(&pool, &user, payload(&layer, Some(snapshot.clone()), false)).await;
+    let original = create(&pool, &user, payload(&layer, Some(snapshot.clone()), None)).await;
     let page = rendered(&pool, &original.id, false).await;
     assert_eq!(page["snapshot"]["version"], 3);
     assert_eq!(page["tiles"]["2"]["provider"], "google");
@@ -457,7 +464,7 @@ async fn google_v3_snapshot_checks_the_registered_provider_and_map_type() {
         Extension(user.clone()),
         Extension(pool.clone()),
         None,
-        Json(payload(&layer, Some(snapshot), true)),
+        Json(payload(&layer, Some(snapshot), Some(&original.id))),
     )
     .await;
     assert!(result.is_err());
@@ -468,7 +475,7 @@ async fn google_v3_snapshot_checks_the_registered_provider_and_map_type() {
 async fn legacy_snapshot_cannot_authorize_vector_background_as_raster() {
     let pool = common::test_pool().await;
     let (user, layer, _, _, mut snapshot) = fixture(&pool).await;
-    create(&pool, &user, payload(&layer, Some(snapshot.clone()), false)).await;
+    let original = create(&pool, &user, payload(&layer, Some(snapshot.clone()), None)).await;
     let before = saved(&pool, &user).await;
     let mut tile = vector_tile(&pool, "https://tiles.example/style.json").await;
     // レンダラー属性を省略しても、DB上のvector定義とv1のraster定義は一致しない。
@@ -481,7 +488,7 @@ async fn legacy_snapshot_cannot_authorize_vector_background_as_raster() {
             Extension(user.clone()),
             Extension(pool.clone()),
             None,
-            Json(payload(&layer, Some(snapshot), true)),
+            Json(payload(&layer, Some(snapshot), Some(&original.id))),
         )
         .await
         .is_err()
@@ -531,7 +538,7 @@ async fn rendered(pool: &SqlitePool, id: &str, mobile: bool) -> Value {
 async fn save_fetched_maps_and_color_rules_without_exposing_excluded_data() {
     let pool = common::test_pool().await;
     let (user, layer, marker, excluded, snapshot) = fixture(&pool).await;
-    let id = create(&pool, &user, payload(&layer, Some(snapshot.clone()), false))
+    let id = create(&pool, &user, payload(&layer, Some(snapshot.clone()), None))
         .await
         .id;
     let data = saved(&pool, &user).await;
@@ -607,19 +614,27 @@ async fn save_fetched_maps_and_color_rules_without_exposing_excluded_data() {
         assert!(!output.to_string().contains("changed after share"));
         assert!(!output.to_string().contains(&excluded.to_string()));
     }
-    // 同じURLを通常共有へ更新した際、以前の表示設定を残さない。
-    let updated = create(&pool, &user, payload(&layer, None, true)).await;
-    assert_eq!(updated.id, id);
-    let normal = saved(&pool, &user).await;
-    assert!(normal["map_snapshot"].is_null());
-    assert_eq!(normal["markers"].as_object().unwrap().len(), 2);
+    // 地図トップからの更新要求は拒否され、保存済みの絞り込みと色分けを保持する。
+    let err = generate_url_handler(
+        Extension(user.clone()),
+        Extension(pool.clone()),
+        None,
+        Json(payload(&layer, None, Some(&id))),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        err.into_response().status(),
+        axum::http::StatusCode::CONFLICT
+    );
+    assert_eq!(saved(&pool, &user).await, data);
 }
 
 #[tokio::test]
 async fn reject_foreign_targets_exclusions_and_unmanaged_tiles_without_changing_existing_shares() {
     let pool = common::test_pool().await;
     let (user, layer, marker, excluded, snapshot) = fixture(&pool).await;
-    let original = create(&pool, &user, payload(&layer, Some(snapshot.clone()), false)).await;
+    let original = create(&pool, &user, payload(&layer, Some(snapshot.clone()), None)).await;
     let before = saved(&pool, &user).await;
     let other = common::create_test_user(&pool, "snapshot-other").await;
     let foreign_layer = common::master_layer_id(&pool, &other).await;
@@ -692,7 +707,7 @@ async fn reject_foreign_targets_exclusions_and_unmanaged_tiles_without_changing_
                 Extension(user.to_owned()),
                 Extension(pool.clone()),
                 None,
-                Json(payload(&layer, Some(bad), false))
+                Json(payload(&layer, Some(bad), None))
             )
             .await
             .is_err()
@@ -711,7 +726,7 @@ async fn share_empty_maps_and_preserve_existing_shares_when_new_issuance_fails()
     snapshot["state"]["layerIds"] = json!([]);
     snapshot["state"]["markerIds"] = json!([]);
     snapshot["state"]["coloring"] = Value::Null;
-    let mut p = payload(&layer, Some(snapshot.clone()), false);
+    let mut p = payload(&layer, Some(snapshot.clone()), None);
     p.layers.clear();
     let original = create(&pool, &user, p).await;
     let before = saved(&pool, &user).await;
@@ -729,7 +744,7 @@ async fn share_empty_maps_and_preserve_existing_shares_when_new_issuance_fails()
     .execute(&pool)
     .await
     .unwrap();
-    let mut p = payload(&layer, Some(snapshot.clone()), false);
+    let mut p = payload(&layer, Some(snapshot.clone()), None);
     p.layers.clear();
     assert!(
         generate_url_handler(
@@ -764,7 +779,7 @@ async fn share_empty_maps_and_preserve_existing_shares_when_new_issuance_fails()
     .execute(&pool)
     .await
     .unwrap();
-    let mut p = payload(&layer, Some(snapshot), true);
+    let mut p = payload(&layer, Some(snapshot), Some(&original.id));
     p.layers.clear();
     assert!(
         generate_url_handler(
@@ -779,8 +794,94 @@ async fn share_empty_maps_and_preserve_existing_shares_when_new_issuance_fails()
     assert_eq!(saved(&pool, &user).await, before);
 }
 
+// 両方向の方式変更を拒否し、更新・失効・期限切れの前後で兄弟URLの公開内容を照合する。
 #[tokio::test]
-async fn serialize_normal_shares_snapshot_shares_and_stops_into_one_slot_across_connections() {
+async fn updates_revocation_and_expiry_are_isolated_by_owner_id_and_mode() {
+    let pool = common::test_pool().await;
+    let (user, layer, _, _, snapshot) = fixture(&pool).await;
+    let normal = create(&pool, &user, payload(&layer, None, None)).await;
+    let captured = create(&pool, &user, payload(&layer, Some(snapshot.clone()), None)).await;
+    let captured_page = rendered(&pool, &captured.id, true).await;
+    let normal_page = rendered(&pool, &normal.id, false).await;
+    for (id, mode) in [(&normal.id, Some(snapshot.clone())), (&captured.id, None)] {
+        let mut update = payload(&layer, mode, Some(id));
+        update.share_password = Some("changed-password".into());
+        let error = generate_url_handler(
+            Extension(user.clone()),
+            Extension(pool.clone()),
+            None,
+            Json(update),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.into_response().status(),
+            axum::http::StatusCode::CONFLICT
+        );
+        assert_eq!(rendered(&pool, &captured.id, true).await, captured_page);
+        assert_eq!(rendered(&pool, &normal.id, false).await, normal_page);
+    }
+    let mut update = payload(&layer, None, Some(&normal.id));
+    update.label = Some("  現地調査  ".into());
+    assert_eq!(create(&pool, &user, update).await.url, normal.url);
+    let Json(rows) = list_urls_handler(Extension(user.clone()), Extension(pool.clone()))
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].id, captured.id);
+    assert!(rows[0].is_snapshot);
+    assert_eq!(rows[0].label.as_deref(), Some("調査用"));
+    assert_eq!(rows[1].label.as_deref(), Some("現地調査"));
+    assert!(!rows[1].is_snapshot);
+    let added = create(&pool, &user, payload(&layer, Some(snapshot), None)).await;
+    invalidate_url_handler(
+        Extension(user.clone()),
+        Extension(pool.clone()),
+        Path(normal.id.parse().unwrap()),
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE temporary_urls SET expiration = '2000-01-01 00:00:00' WHERE id = $1")
+        .bind(&added.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let foreign = common::create_test_user(&pool, "foreign-share-owner").await;
+    let foreign_layer = common::master_layer_id(&pool, &foreign).await;
+    let unknown = Uuid::new_v4().to_string();
+    for (owner, owned_layer, id) in [
+        (&user, &layer, &unknown),
+        (&user, &layer, &normal.id),
+        (&user, &layer, &added.id),
+        (&foreign, &foreign_layer, &captured.id),
+    ] {
+        let error = generate_url_handler(
+            Extension(owner.clone()),
+            Extension(pool.clone()),
+            None,
+            Json(payload(owned_layer, None, Some(id))),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            error.into_response().status(),
+            axum::http::StatusCode::NOT_FOUND
+        );
+    }
+    let Json(current) = current_url_handler(Extension(user.clone()), Extension(pool.clone()))
+        .await
+        .unwrap();
+    let Json(rows) = list_urls_handler(Extension(user), Extension(pool.clone()))
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, captured.id);
+    assert_eq!(current.id, captured.id);
+    assert_eq!(rendered(&pool, &captured.id, true).await, captured_page);
+}
+
+#[tokio::test]
+async fn concurrent_normal_and_snapshot_shares_preserve_independent_urls_across_connections() {
     let (pool, path) = common::file_test_pool().await;
     let (user, layer, _, _, snapshot) = fixture(&pool).await;
     let mut jobs = Vec::new();
@@ -790,11 +891,12 @@ async fn serialize_normal_shares_snapshot_shares_and_stops_into_one_slot_across_
         let layer = layer.clone();
         let snapshot = (i % 2 == 0).then(|| snapshot.clone());
         jobs.push(tokio::spawn(async move {
-            create(&pool, &user, payload(&layer, snapshot, i % 3 == 0)).await
+            create(&pool, &user, payload(&layer, snapshot, None)).await
         }));
     }
+    let mut ids = Vec::new();
     for job in jobs {
-        job.await.unwrap();
+        ids.push(job.await.unwrap().id);
     }
     let count: i64 = sqlx::query_scalar(
         r#"
@@ -808,14 +910,18 @@ async fn serialize_normal_shares_snapshot_shares_and_stops_into_one_slot_across_
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(count, 1);
+    assert_eq!(count, 8);
     let (stopped, created) = tokio::join!(
-        invalidate_url_handler(Extension(user.to_owned()), Extension(pool.clone())),
+        invalidate_url_handler(
+            Extension(user.to_owned()),
+            Extension(pool.clone()),
+            Path(ids[0].parse().unwrap())
+        ),
         generate_url_handler(
             Extension(user.to_owned()),
             Extension(pool.clone()),
             None,
-            Json(payload(&layer, Some(snapshot), false))
+            Json(payload(&layer, Some(snapshot), None))
         ),
     );
     stopped.unwrap();
@@ -832,7 +938,14 @@ async fn serialize_normal_shares_snapshot_shares_and_stops_into_one_slot_across_
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert!(count <= 1);
+    assert_eq!(count, 8);
+    let Json(rows) = list_urls_handler(Extension(user), Extension(pool.clone()))
+        .await
+        .unwrap();
+    assert!(!rows.iter().any(|r| r.id == ids[0]));
+    for id in &ids[1..] {
+        assert!(rows.iter().any(|r| &r.id == id));
+    }
     common::close_file_test_pool(pool, path).await;
 }
 
@@ -848,7 +961,7 @@ async fn preserve_japanese_text_decimal_map_state_booleans_and_timestamp_semanti
     snapshot["state"]["view"]["longitude"] = json!(139.987654321);
     snapshot["state"]["view"]["zoom"] = json!(12.5);
     snapshot["state"]["shapeNamesVisible"] = json!(false);
-    let created = create(&pool, &user, payload(&layer, Some(snapshot.clone()), false)).await;
+    let created = create(&pool, &user, payload(&layer, Some(snapshot.clone()), None)).await;
     let before = saved(&pool, &user).await;
     assert_eq!(before["markers"][&marker], snapshot["markers"][&marker]);
     assert_eq!(
@@ -1025,7 +1138,7 @@ async fn preserve_saved_definitions_and_visibility_after_source_shapes_and_overl
     .unwrap();
     snapshot["tileOverlays"] = json!([overlay]);
     snapshot["state"]["overlays"][overlay_id.to_string()] = json!(false);
-    let created = create(&pool, &user, payload(&layer, Some(snapshot.clone()), false)).await;
+    let created = create(&pool, &user, payload(&layer, Some(snapshot.clone()), None)).await;
     let before = saved(&pool, &user).await;
     assert_eq!(
         before["shapes"][shape.to_string()]["geojson"],
@@ -1042,7 +1155,7 @@ async fn preserve_saved_definitions_and_visibility_after_source_shapes_and_overl
             Extension(user.to_owned()),
             Extension(pool.clone()),
             None,
-            Json(payload(&layer, Some(tampered), true))
+            Json(payload(&layer, Some(tampered), Some(&created.id)))
         )
         .await
         .is_err()

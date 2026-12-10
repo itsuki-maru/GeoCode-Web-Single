@@ -22,6 +22,8 @@ pub enum AppError {
     ServiceUnavailable(String),
     #[error("conflict")]
     Conflict,
+    #[error("この共有マップを作成した画面から更新してください。")]
+    ShareModeConflict,
     #[error(
         "同じ取り込み要求IDに異なるJSONファイルが指定されています。新しい取り込みとして実行してください。"
     )]
@@ -59,6 +61,7 @@ impl AppError {
             AppError::BadGateway | AppError::AiUpstream(_) => StatusCode::BAD_GATEWAY,
             AppError::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             AppError::Conflict
+            | AppError::ShareModeConflict
             | AppError::IdempotencyConflict
             | AppError::ImportAccountConflict
             | AppError::AiAccountConflict => StatusCode::CONFLICT,
@@ -81,6 +84,7 @@ impl AppError {
             | AppError::ImportAccountConflict
             | AppError::AiAccountConflict
             | AppError::AiOperationNotAllowed
+            | AppError::ShareModeConflict
             | AppError::AiUpstream(_)
             | AppError::TooManyRequests(_) => self.to_string(),
 

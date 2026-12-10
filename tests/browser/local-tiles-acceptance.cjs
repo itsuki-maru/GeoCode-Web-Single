@@ -143,7 +143,7 @@ async function mapLoaded(page) {
       layers: { [layer]: layers[layer] }, markers: {}, shapes: [], tileServers: { "1": tileServer }, tileOverlays: [],
     };
     const shared = await context.request.post(origin + "/onetimeurl/generate", {
-      data: { minutes: 60, layers: [layer], update_url: false, share_password: null, include_shapes: true, include_tile_overlays: false, snapshot },
+      data: { minutes: 60, layers: [layer], update_url: false, label: "ローカルタイル確認", share_password: null, include_shapes: true, include_tile_overlays: false, snapshot },
     });
     assert.equal(shared.status(), 200, await shared.text());
     const { url: shareUrl } = await shared.json();

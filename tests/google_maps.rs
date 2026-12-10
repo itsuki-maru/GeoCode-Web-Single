@@ -301,8 +301,10 @@ async fn google_relay_verifies_current_background_and_view_access_before_contact
         Extension(pool.clone()),
         None,
         Json(
-            serde_json::from_value(json!({"minutes":60,"layers":[layer],"update_url":false}))
-                .unwrap(),
+            serde_json::from_value(
+                json!({"minutes":60,"layers":[layer],"update_url":false,"label":"調査用"}),
+            )
+            .unwrap(),
         ),
     )
     .await

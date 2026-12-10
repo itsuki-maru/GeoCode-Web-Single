@@ -51,6 +51,11 @@ import ImageUploadModal from "@/components/image/ImageUploadModal.vue";
 import ImageListModal from "@/components/image/ImageListModal.vue";
 import ImagePreviewModal from "@/components/image/ImagePreviewModal.vue";
 import QRCodeGeneratorModal from "@/components/qrcode/QRCodeGeneratorModal.vue";
+import {
+  canUpdateSharedUrl,
+  type SharedUrlSummary,
+} from "../../../template-scripts/src/map/common/share-url";
+import OnetimeListModal from "@/components/share/OnetimeListModal.vue";
 import OnetimeSettingModal from "@/components/share/OnetimeSettingModal.vue";
 import OnetimeUrlModal from "@/components/share/OnetimeUrlModal.vue";
 
@@ -925,8 +930,8 @@ const isDeleteLayerCheckModal = ref(false);
 const deleteLayerNameRef = ref("");
 const deleteActiveLayerId = ref("");
 const isQRCodeGenModal = ref(false);
-const isOnetimeSettingModal = ref(false);
-const isOnetimeUrlModal = ref(false);
+const shareStep = ref<"closed" | "list" | "settings" | "result">("closed");
+const shareTarget = ref<SharedUrlSummary | null>(null);
 const oneTimeUrl = ref("");
 const oneTimeUuid = ref("");
 const oneTimeExpiration = ref("");
@@ -1178,7 +1183,6 @@ function selectTextOrClipboardCopy(elementId: string) {
 
 // --- レイヤ管理 ---
 const layerListModalRef = ref<InstanceType<typeof LayerListModal> | null>(null);
-const onetimeSettingRef = ref<InstanceType<typeof OnetimeSettingModal> | null>(null);
 
 const openLayerListModal = (): void => {
   showLayerListModal.value = true;
@@ -1265,9 +1269,19 @@ const handleLayerDeleteCancel = (): void => {
 
 // --- ワンタイムURL ---
 const openOnetimeSetting = (): void => {
-  onetimeSettingRef.value?.copiedLayer();
-  onetimeSettingRef.value?.fetchCurrentSharedUrl();
-  isOnetimeSettingModal.value = true;
+  if (shareStep.value !== "closed") return;
+  shareStep.value = "list";
+};
+
+const editSharedUrl = (target: SharedUrlSummary | null): void => {
+  if (target && !canUpdateSharedUrl(target, false)) return;
+  shareTarget.value = target;
+  shareStep.value = "settings";
+};
+
+const closeShareList = (): void => {
+  shareStep.value = "closed";
+  shareTarget.value = null;
 };
 
 const handleOnetimeGenerated = (
@@ -1279,15 +1293,14 @@ const handleOnetimeGenerated = (
   oneTimeUrl.value = generatedUrl;
   oneTimeUuid.value = uuid;
   oneTimeExpiration.value = expiration;
-  isOnetimeUrlModal.value = true;
+  shareStep.value = "result";
 };
 
 const handleOnetimeInvalidated = (): void => {
-  isOnetimeUrlModal.value = false;
+  shareStep.value = "list";
   oneTimeUrl.value = "";
   oneTimeUuid.value = "";
   oneTimeExpiration.value = "";
-  onetimeSettingRef.value?.fetchCurrentSharedUrl();
 };
 
 // --- iFrameプレビュー ---
@@ -1381,11 +1394,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
             alt="code_reader_line24.png"
           />
         </button>
-        <button
-          @click="openOnetimeSetting()"
-          class="btn-function-image"
-          title="レイヤーの共有URLを作成"
-        >
+        <button @click="openOnetimeSetting()" class="btn-function-image" title="共有マップ一覧">
           <img
             :src="`${assetsUrl}family_line24.png`"
             class="function-img"
@@ -1643,23 +1652,32 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
   />
 
   <!-- ワンタイムURL設定モーダル -->
+  <OnetimeListModal
+    :isOpen="shareStep === 'list'"
+    @create="editSharedUrl(null)"
+    @edit="editSharedUrl"
+    @close="closeShareList"
+    @message="showMessage"
+  />
+
   <OnetimeSettingModal
-    ref="onetimeSettingRef"
-    :isOpen="isOnetimeSettingModal"
+    :isOpen="shareStep === 'settings'"
+    :target="shareTarget"
     :layerList="layerList"
-    @close="isOnetimeSettingModal = false"
+    @close="shareStep = 'list'"
     @generated="handleOnetimeGenerated"
     @message="showMessage"
   />
 
   <!-- ワンタイムURL表示モーダル -->
   <OnetimeUrlModal
-    :isOpen="isOnetimeUrlModal"
+    :isOpen="shareStep === 'result'"
+    :updated="Boolean(shareTarget)"
     :url="oneTimeUrl"
     :uuid="oneTimeUuid"
     :isHttps="isHttpsProtocol"
     :expiration="oneTimeExpiration"
-    @close="isOnetimeUrlModal = false"
+    @close="shareStep = 'list'"
     @invalidated="handleOnetimeInvalidated"
     @message="showMessage"
   />

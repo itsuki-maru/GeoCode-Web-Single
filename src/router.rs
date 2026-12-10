@@ -74,8 +74,8 @@ use crate::handler::markers::{
     update_marker_info_handler, update_marker_position_handler,
 };
 use crate::handler::onetime_url::{
-    current_url_handler, generate_url_handler, invalidate_url_handler, temporary_map_auth_handler,
-    temporary_map_get_handler,
+    current_url_handler, generate_url_handler, invalidate_url_handler, list_urls_handler,
+    temporary_map_auth_handler, temporary_map_get_handler,
 };
 use crate::handler::shapes::{
     create_shape_handler, delete_shape_handler, shapes_get_handler, update_shape_geometry_handler,
@@ -442,7 +442,15 @@ pub fn build_router_with_local_services(
             "/onetimeurl/generate",
             post(generate_url_handler).layer(DefaultBodyLimit::max(33 * 1024 * 1024)),
         )
-        .route("/onetimeurl/current", get(current_url_handler))
+        .merge(
+            Router::new()
+                .route("/onetimeurl/list", get(list_urls_handler))
+                .route("/onetimeurl/current", get(current_url_handler))
+                .layer(SetResponseHeaderLayer::overriding(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("no-store"),
+                )),
+        )
         .route(
             "/onetimeurl/delete/{id_url}",
             delete(invalidate_url_handler),
