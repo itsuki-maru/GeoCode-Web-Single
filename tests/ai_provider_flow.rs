@@ -496,6 +496,39 @@ async fn connection_failures_explain_rejection_truncation_and_wrong_action_witho
 }
 
 #[tokio::test]
+async fn guide_answers_link_the_matched_public_section() {
+    let pool = common::test_pool().await;
+    let mock = mock_server();
+    let route = Uuid::new_v4().simple().to_string();
+    mock.set_output(&route, json!({"outcome":"answer","message":"公開 URL をコピーします。","action":null,"guide_id":"guide-section-14-3"}));
+    let admin = common::create_test_admin(&pool, "guide-admin").await;
+    let user = common::create_test_user(&pool, "guide-user").await;
+    let app = app(&pool);
+    let (status, _) = request(&app, &admin, "PUT", "/admin/ai-settings",
+        json!({"revision":null,"enabled":true,"baseUrl":mock.base_url(&route),"model":"mock-model","apiKey":"guide-mock-credential"})).await;
+    assert_eq!(status, StatusCode::OK);
+    let url = "https://project.geocode-web.com/user-guide.html#guide-section-14-3";
+    for (protocol, structured) in [(2, true), (2, false), (1, false)] {
+        let mut input = json!({"protocol_version":protocol,"message":"フォームの公開 URL を共有するには？","context":{"layer_ids":null}});
+        if structured {
+            input["guide_links"] = json!(true);
+        }
+        let (status, reply) = request(&app, &user, "POST", "/ai/chat", input).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        assert!(reply["action"].is_null());
+        if structured {
+            assert_eq!(
+                reply["guide_link"],
+                json!({"title":"14.3 公開 URL を共有する","url":url})
+            );
+            assert_eq!(reply["message"], "公開 URL をコピーします。");
+        } else {
+            assert!(reply["message"].as_str().unwrap().ends_with(url));
+        }
+    }
+}
+
+#[tokio::test]
 async fn chat_rejects_foreign_layers_and_changed_accounts_before_contacting_llm() {
     let pool = common::test_pool().await;
     let mock = mock_server();

@@ -134,6 +134,13 @@
   background: #e8e8e8;
   border-color: #ccc;
 }
+.geocode-ai-chat .ai-guide-link {
+  display: block;
+  width: fit-content;
+  margin-top: 8px;
+  color: #1555a0;
+  text-decoration: underline;
+}
 .geocode-ai-chat .ai-message-label {
   display: block;
   color: #5f5f5f;

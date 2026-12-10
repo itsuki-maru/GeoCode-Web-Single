@@ -101,6 +101,37 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("操作案内の回答に公開マニュアルの該当節を開くリンクを表示する", async () => {
+  const title = "13.8 距離と面積を計測する";
+  const url = "https://project.geocode-web.com/user-guide.html#guide-section-13-8";
+  let guideUrl = url;
+  const transport = vi.fn(async (path: string) => {
+    if (path === "/ai/capabilities") return { ...capabilities, guide_links: true };
+    if (path === "/ai/chat") return {
+      outcome: "answer", action: null, revision: "r1", message: "図形を選びます。",
+      guide_link: { title, url: guideUrl },
+    };
+    return { suggestions: [], revision: "r1", as_of: "2026-01-01T00:00:00Z" };
+  });
+  const apply = mount(transport);
+  await flush();
+  submit("距離を測るには？");
+  await flush();
+  expect(transport).toHaveBeenCalledWith("/ai/chat", expect.objectContaining({ guide_links: true }), expect.anything());
+  const link = reply().querySelector("a")!;
+  expect(link.textContent).toContain(title);
+  expect(link.href).toBe(url);
+  expect(link.target).toBe("_blank");
+  expect(reply().textContent).toContain("図形を選びます。");
+  expect(apply).not.toHaveBeenCalled();
+
+  guideUrl = "https://example.com/#guide-section-13-8";
+  submit("もう一度教えて");
+  await flush();
+  expect(reply().querySelector("a")).toBeNull();
+  expect(reply().textContent).toContain("図形を選びます。");
+});
+
 it("follows the visible viewport when a keyboard opens or pans, and detaches on disposal", () => {
   const viewport = Object.assign(new EventTarget(), {
     width: 390,

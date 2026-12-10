@@ -14,6 +14,20 @@ export interface AiCapabilities {
   revision: string;
   protocol_version?: number;
   write_enabled?: boolean;
+  guide_links?: boolean;
+}
+
+export function isGuideLink(value: unknown): value is { title: string; url: string } {
+  if (!value || typeof value !== "object") return false;
+  const link = value as { title?: unknown; url?: unknown };
+  return (
+    typeof link.title === "string" &&
+    !!link.title.trim() &&
+    typeof link.url === "string" &&
+    /^https:\/\/project\.geocode-web\.com\/user-guide\.html#guide-(?:chapter-\d+|section-\d+(?:-\d+)+)$/.test(
+      link.url,
+    )
+  );
 }
 export interface AiSuggestion {
   text: string;
@@ -142,6 +156,7 @@ export function validateCapabilities(value: unknown): AiCapabilities {
     (data.protocol_version !== undefined &&
       (!Number.isSafeInteger(data.protocol_version) || data.protocol_version < 1)) ||
     (data.write_enabled !== undefined && typeof data.write_enabled !== "boolean") ||
+    (data.guide_links !== undefined && typeof data.guide_links !== "boolean") ||
     (typeof data.revision !== "string" && !(data.revision === null && !data.enabled))
   )
     throw Error("AIの利用設定を取得できませんでした。");
