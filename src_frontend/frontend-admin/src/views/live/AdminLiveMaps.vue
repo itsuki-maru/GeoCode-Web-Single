@@ -5,6 +5,7 @@ import { adminLiveLocationsUrl, adminLiveMapsUrl, adminLiveMapLayersUrl } from "
 import BaseModal from "@/components/common/BaseModal.vue";
 import ConfirmModal from "@/components/common/ConfirmModal.vue";
 import MessageModal from "@/components/common/MessageModal.vue";
+import LiveMapGroupsModal, { type LiveMapGroup } from "./LiveMapGroupsModal.vue";
 
 type LiveAccount = {
   user_id: string;
@@ -24,7 +25,13 @@ type LiveMap = {
   use_tile_overlays: boolean;
   layer_ids: string[];
   layers_configured_by_other: boolean;
-  members: Array<{ user_id: string; display_name: string; marker_color: string }>;
+  groups?: LiveMapGroup[];
+  members: Array<{
+    user_id: string;
+    display_name: string;
+    marker_color: string;
+    group_id?: string | null;
+  }>;
 };
 
 type ConfirmAction = "rotate" | "revoke" | null;
@@ -63,6 +70,27 @@ const currentMap = ref<LiveMap | null>(null);
 const selected = ref(new Set<string>());
 const displayNames = ref<Record<string, string>>({});
 const markerColors = ref<Record<string, string>>({});
+const groups = ref<LiveMapGroup[]>([]);
+const memberGroupIds = ref<Record<string, string | null>>({});
+const groupModalOpen = ref(false);
+const groupMemberCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const userId of selected.value) {
+    const id = memberGroupIds.value[userId];
+    if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return counts;
+});
+
+function applyGroups(editedGroups: LiveMapGroup[]) {
+  groups.value = editedGroups;
+  const groupIds = new Set(editedGroups.map((group) => group.id));
+  for (const [userId, id] of Object.entries(memberGroupIds.value)) {
+    if (id && !groupIds.has(id)) memberGroupIds.value[userId] = null;
+  }
+  groupModalOpen.value = false;
+}
+
 const mapName = ref("現在位置共有マップ");
 const expiresAt = ref("");
 const baseShareUrl = ref("");
@@ -142,9 +170,12 @@ async function load() {
     layerDraft.value = null;
     displayNames.value = {};
     markerColors.value = {};
+    groups.value = currentMap.value?.groups ?? [];
+    memberGroupIds.value = {};
     accounts.value.forEach((account, index) => {
       displayNames.value[account.user_id] = account.username;
       markerColors.value[account.user_id] = palette[index % palette.length]!;
+      memberGroupIds.value[account.user_id] = null;
     });
 
     if (currentMap.value) {
@@ -155,6 +186,7 @@ async function load() {
       currentMap.value.members.forEach((member) => {
         displayNames.value[member.user_id] = member.display_name;
         markerColors.value[member.user_id] = member.marker_color;
+        memberGroupIds.value[member.user_id] = member.group_id ?? null;
       });
       baseShareUrl.value = new URL(currentMap.value.share_url, window.location.origin).href;
       passwordProtected.value = currentMap.value.is_password_protected;
@@ -196,6 +228,7 @@ async function saveMap() {
       user_id: account.user_id,
       display_name: displayNames.value[account.user_id],
       marker_color: markerColors.value[account.user_id] ?? palette[index % palette.length]!,
+      group_id: memberGroupIds.value[account.user_id] ?? null,
     }));
 
   if (!mapName.value.trim() || !expiresAt.value || members.length === 0) {
@@ -226,6 +259,7 @@ async function saveMap() {
     use_tile_overlays: useTileOverlays.value,
     expires_at: new Date(expiresAt.value).toISOString(),
     members,
+    groups: groups.value,
     password_action: passwordAction,
     share_password: passwordAction === "set" ? sharePassword.value : null,
   };
@@ -315,7 +349,17 @@ onMounted(load);
           <h2 id="accounts-title">共有許可済みアカウント</h2>
           <p>公開対象と、地図上に表示する名称・色を設定します。</p>
         </div>
-        <span>{{ selectedCount }} / 最大{{ MAX_LIVE_MAP_MEMBERS }}件を選択</span>
+        <div class="account-actions">
+          <span>{{ selectedCount }} / 最大{{ MAX_LIVE_MAP_MEMBERS }}件を選択</span>
+          <button
+            type="button"
+            class="button-secondary"
+            :disabled="isLoading || isSaving"
+            @click="groupModalOpen = true"
+          >
+            グループを管理
+          </button>
+        </div>
       </div>
       <div class="table-scroll">
         <table>
@@ -325,6 +369,7 @@ onMounted(load);
               <th>アカウント</th>
               <th>公開表示名</th>
               <th>色</th>
+              <th v-if="groups.length">所属グループ</th>
               <th>状態</th>
               <th>最終受信</th>
             </tr>
@@ -360,6 +405,19 @@ onMounted(load);
                   />
                 </label>
               </td>
+              <td v-if="groups.length">
+                <select
+                  v-if="selected.has(account.user_id)"
+                  v-model="memberGroupIds[account.user_id]"
+                  :aria-label="`${account.username}の所属グループ`"
+                >
+                  <option :value="null">未所属</option>
+                  <option v-for="group in groups" :key="group.id" :value="group.id">
+                    {{ group.name }}
+                  </option>
+                </select>
+                <span v-else>—</span>
+              </td>
               <td>
                 <span class="status-badge" :class="accountStatusClass(account)">
                   {{ accountStatus(account) }}
@@ -372,7 +430,7 @@ onMounted(load);
               </td>
             </tr>
             <tr v-if="!isLoading && accounts.length === 0">
-              <td colspan="6" class="empty-state">
+              <td :colspan="groups.length ? 7 : 6" class="empty-state">
                 位置共有を許可されたアカウントはありません。ユーザー管理から許可を設定してください。
               </td>
             </tr>
@@ -552,6 +610,14 @@ onMounted(load);
         </button>
       </div>
     </BaseModal>
+    <LiveMapGroupsModal
+      v-if="groupModalOpen"
+      :groups="groups"
+      :member-counts="groupMemberCounts"
+      :save-label="hasCurrentMap ? '設定を更新' : '共有リンクを発行'"
+      @apply="applyGroups"
+      @close="groupModalOpen = false"
+    />
     <ConfirmModal
       :is-open="confirmAction !== null"
       :title="confirmTitle"
@@ -615,7 +681,13 @@ onMounted(load);
   color: var(--admin-text-muted);
   font-size: 0.86rem;
 }
-.card-heading > span {
+.account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.account-actions > span {
   flex: 0 0 auto;
   color: var(--admin-text-muted);
   font-size: 0.82rem;
@@ -649,6 +721,12 @@ tbody tr:last-child td {
 }
 .account-name {
   font-weight: 650;
+}
+td select {
+  min-width: 7em;
+  max-width: 14em;
+  min-height: 36px;
+  padding: 6px 9px;
 }
 td input:not([type="checkbox"]):not([type="color"]) {
   min-width: 190px;

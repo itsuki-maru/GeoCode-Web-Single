@@ -76,7 +76,7 @@ async fn assert_application_schema(pool: &SqlitePool) {
             .fetch_all(pool)
             .await
             .unwrap();
-    assert_eq!(versions, (1..=33).collect::<Vec<_>>());
+    assert_eq!(versions, (1..=34).collect::<Vec<_>>());
 }
 
 #[tokio::test]

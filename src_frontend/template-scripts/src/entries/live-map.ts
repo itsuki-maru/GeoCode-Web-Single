@@ -18,6 +18,7 @@ import {
 export {};
 type LivePosition = {
   id: string;
+  group_id?: string | null;
   display_name: string;
   marker_color: string;
   status: "live" | "stale" | "offline";
@@ -106,9 +107,13 @@ if (tileServerEntries.length) {
   map.addControl(tileServerControl);
 }
 
-const markers = new Map<string, any>();
-const cameraPopups = new Map<string, { info: HTMLElement; camera: CameraViewer | null }>();
-const memberLayers = new Map<string, { displayName: string; group: any }>();
+type LocationLayer = { name: string; layer: any };
+const groupLayers = new Map<string, LocationLayer>();
+const individualLayers = new Map<string, LocationLayer>();
+const markers = new Map<
+  string,
+  { marker: any; layer: any; info: HTMLElement; camera: CameraViewer | null }
+>();
 const isMobile = window.matchMedia("(max-width: 700px)").matches;
 const locationLayersControl = L.control
   .layers(null, null, {
@@ -138,9 +143,22 @@ const title = document.getElementById("map-title")!;
 const status = document.getElementById("connection-status")!;
 const errorBox = document.getElementById("error")!;
 const vehicleList = document.getElementById("vehicle-list")!;
+const listRows: { item: HTMLLIElement; groupLayer?: any }[] = [];
+
+function syncVehicleList(): void {
+  vehicleList.replaceChildren(
+    ...listRows
+      .filter(({ groupLayer }) => !groupLayer || map.hasLayer(groupLayer))
+      .map(({ item }) => item),
+  );
+}
+
+map.on("overlayadd overlayremove", ({ layer }) => {
+  if (listRows.some(({ groupLayer }) => groupLayer === layer)) syncVehicleList();
+});
 
 const nameVisibility = createNameVisibilityControl({
-  getMarkers: () => markers.values(),
+  getMarkers: () => Array.from(markers.values(), ({ marker }) => marker),
   leaflet: L,
   map,
   position: isMobile ? "topleft" : "topright",
@@ -179,22 +197,34 @@ function statusLabel(value: LivePosition["status"]): string {
   return value === "live" ? "アクティブ" : value === "stale" ? "更新遅延" : "オフライン";
 }
 
-function ensureMemberLayer(position: LivePosition): any {
-  const existing = memberLayers.get(position.id);
-  if (existing) {
-    if (existing.displayName !== position.display_name) {
-      locationLayersControl.removeLayer(existing.group);
-      locationLayersControl.addOverlay(existing.group, escapeHtml(position.display_name));
-      existing.displayName = position.display_name;
-      collapsibleLocationLayers?.sync();
+function syncLocationLayers(layers: Map<string, LocationLayer>, names: Map<string, string>): void {
+  let changed = false;
+  for (const [id, entry] of layers) {
+    if (!names.has(id)) {
+      locationLayersControl.removeLayer(entry.layer);
+      map.removeLayer(entry.layer);
+      layers.delete(id);
+      changed = true;
     }
-    return existing.group;
   }
-  const group = L.layerGroup().addTo(map);
-  memberLayers.set(position.id, { displayName: position.display_name, group });
-  locationLayersControl.addOverlay(group, escapeHtml(position.display_name));
-  collapsibleLocationLayers?.sync();
-  return group;
+  for (const [id, name] of names) {
+    const existing = layers.get(id);
+    if (existing?.name === name) continue;
+    const layer = existing?.layer ?? L.layerGroup().addTo(map);
+    if (existing) locationLayersControl.removeLayer(layer);
+    locationLayersControl.addOverlay(layer, escapeHtml(name));
+    layers.set(id, { layer, name });
+    changed = true;
+  }
+  if (changed) collapsibleLocationLayers?.sync();
+}
+
+function removeMarker(id: string): void {
+  const record = markers.get(id);
+  if (!record) return;
+  record.camera?.close();
+  record.layer.removeLayer(record.marker);
+  markers.delete(id);
 }
 
 function render(snapshot: any): void {
@@ -203,11 +233,23 @@ function render(snapshot: any): void {
   errorBox.style.display = "none";
   const memberIds = new Set<string>();
   const bounds: [number, number][] = [];
-  vehicleList.replaceChildren();
+  const positions: LivePosition[] = snapshot.positions;
+  syncLocationLayers(
+    groupLayers,
+    new Map((snapshot.groups ?? []).map(({ id, name }) => [id, name])),
+  );
+  const individualNames = new Map<string, string>();
+  for (const position of positions) {
+    if (!groupLayers.has(position.group_id))
+      individualNames.set(position.id, position.display_name);
+  }
+  syncLocationLayers(individualLayers, individualNames);
+  listRows.length = 0;
 
-  for (const position of snapshot.positions as LivePosition[]) {
+  for (const position of positions) {
     memberIds.add(position.id);
-    const memberLayer = ensureMemberLayer(position);
+    const groupLayer = groupLayers.get(position.group_id)?.layer;
+    const memberLayer = groupLayer ?? individualLayers.get(position.id)!.layer;
     const item = document.createElement("li");
     item.className = "vehicle";
     const focusButton = document.createElement("button");
@@ -232,21 +274,15 @@ function render(snapshot: any): void {
     focusButton.addEventListener("click", () => {
       focusSharedLocation({
         map,
-        marker: markers.get(position.id),
+        marker: markers.get(position.id)?.marker,
         memberLayer,
       });
     });
     item.appendChild(focusButton);
-    vehicleList.appendChild(item);
+    listRows.push({ item, groupLayer });
 
     if (!hasPosition) {
-      const existing = markers.get(position.id);
-      if (existing) {
-        cameraPopups.get(position.id)?.camera?.close();
-        cameraPopups.delete(position.id);
-        memberLayer.removeLayer(existing);
-        markers.delete(position.id);
-      }
+      removeMarker(position.id);
       continue;
     }
     if (map.hasLayer(memberLayer)) bounds.push([position.latitude, position.longitude]);
@@ -259,14 +295,19 @@ function render(snapshot: any): void {
     const popup = `<strong>${escapeHtml(position.display_name)}</strong><br>${statusLabel(position.status)}<br>最終情報: ${received}`;
     const existing = markers.get(position.id);
     if (existing) {
-      existing.setLatLng([position.latitude, position.longitude]);
-      existing.setIcon(icon);
-      const content = cameraPopups.get(position.id);
-      if (content) content.info.innerHTML = popup;
-      existing.setTooltipContent(
+      const marker = existing.marker;
+      if (existing.layer !== memberLayer) {
+        existing.layer.removeLayer(marker);
+        memberLayer.addLayer(marker);
+        existing.layer = memberLayer;
+      }
+      marker.setLatLng([position.latitude, position.longitude]);
+      marker.setIcon(icon);
+      existing.info.innerHTML = popup;
+      marker.setTooltipContent(
         `<div class="custom-tooltip">${escapeHtml(position.display_name)}</div>`,
       );
-      nameVisibility.syncMarker(existing);
+      nameVisibility.syncMarker(marker);
     } else {
       const root = document.createElement("div");
       const info = document.createElement("div");
@@ -277,7 +318,6 @@ function render(snapshot: any): void {
           : null;
       root.append(info);
       if (camera) root.append(camera.element);
-      cameraPopups.set(position.id, { info, camera });
       const marker = L.marker([position.latitude, position.longitude], { icon })
         .bindPopup(root, { className: "live-account-popup" })
         .bindTooltip(`<div class="custom-tooltip">${escapeHtml(position.display_name)}</div>`, {
@@ -286,7 +326,7 @@ function render(snapshot: any): void {
           offset: [0, -10],
         })
         .addTo(memberLayer);
-      markers.set(position.id, marker);
+      markers.set(position.id, { marker, layer: memberLayer, info, camera });
       // 幅が変わったら、マーカーに対する中央位置と画面内への収まりを再計算する。
       root.addEventListener("camera-layoutchange", () => {
         const popup = marker.getPopup();
@@ -305,21 +345,10 @@ function render(snapshot: any): void {
       nameVisibility.syncMarker(marker);
     }
   }
-  for (const [id, layer] of memberLayers) {
-    if (!memberIds.has(id)) {
-      cameraPopups.get(id)?.camera?.close();
-      cameraPopups.delete(id);
-      const marker = markers.get(id);
-      if (marker) {
-        layer.group.removeLayer(marker);
-        markers.delete(id);
-      }
-      map.removeLayer(layer.group);
-      locationLayersControl.removeLayer(layer.group);
-      memberLayers.delete(id);
-      collapsibleLocationLayers?.sync();
-    }
+  for (const id of markers.keys()) {
+    if (!memberIds.has(id)) removeMarker(id);
   }
+  syncVehicleList();
   if (!fittedOnce && bounds.length) {
     fittedOnce = true;
     bounds.length === 1 ? map.setView(bounds[0], 16) : map.fitBounds(bounds, { padding: [30, 30] });
@@ -373,7 +402,7 @@ async function load(): Promise<void> {
 window.addEventListener("pagehide", () => {
   basemapController?.dispose();
   basemapErrorDialog?.dispose();
-  for (const popup of cameraPopups.values()) popup.camera?.close();
+  for (const record of markers.values()) record.camera?.close();
   if (timer !== null) window.clearTimeout(timer);
   if (resizeFrame !== null) window.cancelAnimationFrame(resizeFrame);
 });

@@ -12,6 +12,123 @@ async fn memory_pool() -> SqlitePool {
         .expect("test sqlite pool should connect")
 }
 
+// 既存の共有URL・メンバー・カメラ視聴接続を残したまま、地図ごとの所属だけを追加する。
+#[tokio::test]
+async fn live_map_groups_upgrade_preserves_members_and_camera_viewers() {
+    for sqlx_first in [false, true] {
+        let pool = common::test_pool().await;
+        sqlx::raw_sql(
+            "DROP TRIGGER check_live_map_member_group_insert;
+             DROP TRIGGER check_live_map_member_group_update;
+             DROP TABLE live_map_member_group;
+             ALTER TABLE live_map_member DROP COLUMN group_id;
+             DELETE FROM schema_migrations WHERE version = 34;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let owner = common::create_test_user(&pool, "live-map-owner").await;
+        sqlx::query(
+            "INSERT INTO live_map (id, public_id, name, created_by, expires_at, revoked_at)
+             VALUES ('map', 'public', '共有中', ?, '2030-01-01', NULL),
+                    ('other', 'old-public', '終了', ?, '2030-01-01', CURRENT_TIMESTAMP)",
+        )
+        .bind(&owner)
+        .bind(&owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO live_map_member (id, map_id, user_id, display_name)
+             VALUES ('member', 'map', ?, '共有者')",
+        )
+        .bind(&owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO live_camera_session (id, user_id, location_session_id)
+             SELECT x'01', user_id, 'location' FROM live_map_member;
+             INSERT INTO live_camera_viewer (id, camera_id, member_id, access_version, key_hash)
+             VALUES (x'02', x'01', 'member', 0, 'key');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        if sqlx_first {
+            sqlx::raw_sql(include_str!(
+                "../migrations/20261211090000_add_live_map_member_groups.sql"
+            ))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        run_migrations(&pool).await.unwrap();
+        let membership = async || {
+            sqlx::query_as::<_, (String, String, Option<String>)>(
+                "SELECT m.public_id, v.member_id, mm.group_id FROM live_camera_viewer v
+                 JOIN live_map_member mm ON mm.id = v.member_id
+                 JOIN live_map m ON m.id = mm.map_id WHERE v.id = x'02'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        };
+        assert_eq!(membership().await, ("public".into(), "member".into(), None));
+
+        sqlx::query("INSERT INTO live_map_member_group VALUES ('other', 'crew', '旧班', 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let assign = async || {
+            sqlx::query("UPDATE live_map_member SET group_id = 'crew' WHERE id = 'member'")
+                .execute(&pool)
+                .await
+        };
+        assert!(
+            assign().await.is_err(),
+            "別の地図のグループには所属できない"
+        );
+        sqlx::query("INSERT INTO live_map_member_group VALUES ('map', 'crew', '巡回班', 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assign().await.unwrap();
+        run_migrations(&pool).await.unwrap();
+        assert_eq!(membership().await.2.as_deref(), Some("crew"));
+        sqlx::query("DELETE FROM live_map_member_group WHERE map_id='other' AND id='crew'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(membership().await.2.as_deref(), Some("crew"));
+        let foreign_member = sqlx::query(
+            "INSERT INTO live_map_member (id, map_id, user_id, display_name, group_id)
+             VALUES ('second-member', 'other', ?, '別の共有者', 'crew')",
+        )
+        .bind(&owner)
+        .execute(&pool)
+        .await;
+        assert!(
+            foreign_member.is_err(),
+            "別の地図のグループを指定して追加できない"
+        );
+        let move_group =
+            sqlx::query("UPDATE live_map_member_group SET map_id='other' WHERE map_id='map'")
+                .execute(&pool)
+                .await;
+        assert!(
+            move_group.is_err(),
+            "所属を維持したまま別の地図に移動できない"
+        );
+        sqlx::query("DELETE FROM live_map_member_group WHERE map_id='map' AND id='crew'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(membership().await, ("public".into(), "member".into(), None));
+    }
+}
+
 #[tokio::test]
 async fn file_pool_shutdown_waits_for_connection_returned_during_close() {
     let directory = tempfile::tempdir().unwrap();
@@ -98,7 +215,7 @@ async fn migrations_create_schema_and_record_versions() {
     .fetch_one(&pool)
     .await
     .expect("migration count should be returned");
-    assert_eq!(migration_count, 33);
+    assert_eq!(migration_count, 34);
 
     let live_location_table_count: i64 = sqlx::query_scalar(
         r#"
@@ -108,6 +225,7 @@ async fn migrations_create_schema_and_record_versions() {
             'live_location_session',
             'live_map',
             'live_map_member',
+            'live_map_member_group',
             'live_map_password_rate_limit'
         )
         "#,
@@ -115,7 +233,7 @@ async fn migrations_create_schema_and_record_versions() {
     .fetch_one(&pool)
     .await
     .expect("live location table count should be returned");
-    assert_eq!(live_location_table_count, 4);
+    assert_eq!(live_location_table_count, 5);
 
     let can_share_live_location: bool = sqlx::query_scalar(
         r#"
@@ -229,7 +347,7 @@ async fn migrations_are_idempotent() {
     .fetch_one(&pool)
     .await
     .expect("migration count should be returned");
-    assert_eq!(migration_count, 33);
+    assert_eq!(migration_count, 34);
 }
 
 #[tokio::test]
@@ -311,7 +429,7 @@ async fn migrations_record_versions_for_existing_schema() {
     .await
     .expect("migration rows should be returned");
 
-    assert_eq!(rows.len(), 33);
+    assert_eq!(rows.len(), 34);
     assert_eq!(rows[0].get::<i64, _>("version"), 1);
     assert_eq!(rows[0].get::<String, _>("name"), "create_initial_schema");
     assert_eq!(rows[1].get::<i64, _>("version"), 2);
@@ -907,7 +1025,7 @@ async fn common_form_upgrade_preserves_legacy_config_answers_and_markdown() {
         .fetch_one(&pool)
         .await
         .unwrap(),
-        33
+        34
     );
 }
 
@@ -1260,7 +1378,7 @@ async fn receipt_upgrade_from_version_twenty_preserves_data_and_is_repeatable() 
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(after.len(), 33);
+    assert_eq!(after.len(), 34);
     assert_eq!(&after[..20], before);
     let detail: String = sqlx::query_scalar(
         r#"
@@ -1403,7 +1521,7 @@ async fn receipt_upgrade_preserves_receipts_when_sql_was_applied_before_runtime_
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(total, 33);
+    assert_eq!(total, 34);
     let detail: String = sqlx::query_scalar(
         r#"
         SELECT
@@ -1993,7 +2111,7 @@ async fn saved_condition_upgrade_from_twenty_one_preserves_all_existing_data_and
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(migrations_after.len(), 33);
+    assert_eq!(migrations_after.len(), 34);
     assert_eq!(&migrations_after[..21], migrations_before);
     assert_eq!(migrations_after[21].0, 22);
     assert_eq!(existing_data_snapshot(&pool).await, before);
@@ -2069,7 +2187,7 @@ async fn saved_condition_upgrade_keeps_rows_when_sql_was_applied_before_runtime_
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(versions, (1..=33).collect::<Vec<_>>());
+    assert_eq!(versions, (1..=34).collect::<Vec<_>>());
 }
 
 #[tokio::test]
@@ -2353,7 +2471,7 @@ async fn preserve_legacy_background_and_tile_settings_across_sql_first_migration
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(versions, (1..=33).collect::<Vec<_>>());
+        assert_eq!(versions, (1..=34).collect::<Vec<_>>());
         let settings_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tile_server_settings")
             .fetch_one(&pool)
             .await
@@ -2543,7 +2661,7 @@ async fn application_migrations_never_create_tile_catalog_tables() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(versions, (1..=33).collect::<Vec<_>>());
+    assert_eq!(versions, (1..=34).collect::<Vec<_>>());
     let existing: (String, String) =
         sqlx::query_as("SELECT url,attribution FROM tileserver_model WHERE id=42")
             .fetch_one(&pool)
@@ -2875,7 +2993,7 @@ async fn ai_upgrade_from_twenty_five_preserves_existing_data_and_survives_reconn
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(migrations_after.len(), 33);
+        assert_eq!(migrations_after.len(), 34);
         assert_eq!(&migrations_after[..25], migrations_before);
         assert_eq!(
             (migrations_after[25].0, migrations_after[25].1.as_str()),
@@ -2987,7 +3105,7 @@ async fn concurrent_ai_upgrade_waits_before_reading_versions_and_preserves_exist
                 .unwrap();
         assert_eq!(
             versions,
-            (1..=33).collect::<Vec<_>>(),
+            (1..=34).collect::<Vec<_>>(),
             "各移行を一度だけ適用する"
         );
         assert_eq!(existing_data_snapshot(&pool).await, before);

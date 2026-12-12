@@ -71,7 +71,10 @@ const person = (overrides = {}) => ({
   received_at: "2026-01-01T00:00:00Z",
   ...overrides,
 });
-const snapshot = (positions = [person()], extra = {}) => ({
+const snapshot = (
+  positions: Array<ReturnType<typeof person> & { group_id?: string | null }> = [person()],
+  extra = {},
+) => ({
   map: { name: "共有地図" },
   server_time: "2026-01-01T00:00:00Z",
   positions,
@@ -148,8 +151,102 @@ const start = async (fetcher: any, options = {}) => {
 };
 const markerLayers = () =>
   Object.values((map as any)._layers).filter((layer: any) => layer instanceof L.Marker) as any[];
+const locationOptions = () =>
+  Array.from(document.querySelectorAll<HTMLLabelElement>(".leaflet-control-layers-overlays label"));
+const listNames = () =>
+  Array.from(document.querySelectorAll(".vehicle-name"), (item) => item.textContent);
 
 describe("live map polling and rendering", () => {
+  it("toggles grouped markers and rows together and keeps the group hidden across updates and renames", async () => {
+    const grouped = person({ id: "a", group_id: "crew", display_name: "車両A" });
+    const second = person({ id: "b", group_id: "crew", display_name: "車両B" });
+    const offline = person({
+      id: "c",
+      group_id: "crew",
+      display_name: "車両C",
+      latitude: null,
+      longitude: null,
+      status: "offline",
+    });
+    const individual = person({ id: "d", display_name: "車両D", group_id: null });
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        response(
+          snapshot([grouped, second, offline, individual], {
+            groups: [{ id: "crew", name: "巡回班" }],
+          }),
+        ),
+      )
+      .mockResolvedValue(
+        response(
+          snapshot([{ ...grouped, latitude: 36 }, second, offline, individual], {
+            groups: [{ id: "crew", name: "<現場班>" }],
+          }),
+        ),
+      );
+    await start(fetcher);
+    expect(locationOptions().map((label) => label.textContent?.trim())).toEqual([
+      "巡回班",
+      "車両D",
+    ]);
+    expect(listNames()).toEqual(["車両A", "車両B", "車両C", "車両D"]);
+    const [first, other, standalone] = markerLayers();
+    first.openPopup();
+    expect(dependencies.cameras[0].open).toHaveBeenCalled();
+    locationOptions()[0]!.querySelector("input")!.click();
+    expect(markerLayers()).toEqual([standalone]);
+    expect(dependencies.cameras[0].close).toHaveBeenCalled();
+    expect(listNames()).toEqual(["車両D"]);
+    await vi.advanceTimersByTimeAsync(1000);
+    const renamed = locationOptions().find((label) => label.textContent?.includes("<現場班>"))!;
+    expect(renamed.querySelector("input")!.checked).toBe(false);
+    expect(markerLayers()).toEqual([standalone]);
+    expect(listNames()).toEqual(["車両D"]);
+    renamed.querySelector("input")!.click();
+    expect(markerLayers()).toEqual([first, other, standalone]);
+    expect(first.getLatLng().lat).toBe(36);
+    expect(listNames()).toEqual(["車両A", "車両B", "車両C", "車両D"]);
+    const individualOption = locationOptions().find((label) =>
+      label.textContent?.includes("車両D"),
+    )!;
+    individualOption.querySelector("input")!.click();
+    expect(map.hasLayer(standalone)).toBe(false);
+    expect(listNames()).toContain("車両D");
+    const { focusSharedLocation } = await vi.importActual<
+      typeof import("../src/live-map/controls")
+    >("../src/live-map/controls");
+    dependencies.focus.mockImplementationOnce(focusSharedLocation);
+    document.querySelector<HTMLButtonElement>("button[aria-label='車両Dの位置へ移動']")!.click();
+    expect(map.hasLayer(standalone)).toBe(true);
+  });
+
+  it("moves members into a hidden group and restores individual controls after the last group is deleted", async () => {
+    const first = person({ id: "a", display_name: "車両A" });
+    const second = person({ id: "b", display_name: "車両B" });
+    const groups = [{ id: "crew", name: "待機班" }];
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(
+        response(snapshot([{ ...first, group_id: "crew" }, second], { groups })),
+      )
+      .mockResolvedValueOnce(
+        response(snapshot([first, { ...second, group_id: "crew" }], { groups })),
+      )
+      .mockResolvedValue(response(snapshot([first, second], { groups: [] })));
+    await start(fetcher);
+    const [firstMarker, secondMarker] = markerLayers();
+    locationOptions()[0]!.querySelector("input")!.click();
+    expect(markerLayers()).toEqual([secondMarker]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(markerLayers()).toEqual([firstMarker]);
+    expect(listNames()).toEqual(["車両A"]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(locationOptions().map((label) => label.textContent?.trim())).toEqual(["車両A", "車両B"]);
+    expect(markerLayers()).toEqual([firstMarker, secondMarker]);
+    expect(listNames()).toEqual(["車両A", "車両B"]);
+  });
+
   it("renders escaped names, moves and renames markers, then removes missing locations and members", async () => {
     const fetcher = vi
       .fn()
