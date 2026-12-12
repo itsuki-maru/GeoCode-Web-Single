@@ -439,6 +439,31 @@ sqlx database create
 sqlx migrate run
 ```
 
+### Windows での開発タスク（just）
+
+上記の開発用DBを準備したら、PowerShell 7 で `just` をインストールします。導入済みの場合はそのまま使えます。
+
+```powershell
+winget install --id Casey.Just --exact
+```
+
+新しいターミナルで `GeoCode-Web-Single` を開き、初回は手順3の `npm ci` を4構成分実行してください。以降は次のコマンドで開発用の単体実行ファイルを作成できます。
+
+| コマンド | 実行内容 |
+| --- | --- |
+| `just verify` | フロントエンド4構成を整形・テストし、型検査と埋め込み資材の生成後に Rust の整形・テストとリリースビルドを実行します。 |
+| `just dev` | `verify` の成功後に Tauri デスクトップアプリを通常起動します。初回はセットアップ画面が開きます。 |
+| `just ui frontend-admin` | 管理画面だけを整形・テストします。`frontend`、`frontend-mobile`、`template-scripts` も指定できます。 |
+| `just frontends` | フロントエンド4構成を整形・テストします。 |
+| `just assets` | フロントエンド4構成の型を検査し、埋め込み資材を `target/frontend-dist` に生成します。 |
+| `just backend` | 埋め込み資材を生成し、Rust を整形・テストします。 |
+| `just build` | 埋め込み資材を生成し、単体実行ファイルをビルドします。既定の出力先は `target/release/geocode_web_single.exe` です。 |
+| `just --list` | タスク一覧を表示します。 |
+
+整形はソースファイルを更新します。いずれかの工程が失敗すると後続のタスクは停止します。`just verify` では埋め込み資材を一度だけ生成し、Rust と Tauri で共有します。
+
+Windows の仮想メモリ不足を防ぐため、Cargo の並列ビルドは `-j 2` で最大2ジョブに制限しています。Rust のテストは [開発ガイド](CONTRIBUTING.md) に従い1スレッドで実行します。ディスク使用量を抑えるため、テスト用のデバッグ情報と増分ビルドは既定で無効です。`CARGO_PROFILE_TEST_DEBUG` と `CARGO_PROFILE_TEST_INCREMENTAL` で上書きできます。
+
 ### 3. フロントエンドのビルド
 
 ```powershell
