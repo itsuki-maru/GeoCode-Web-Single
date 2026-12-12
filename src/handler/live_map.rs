@@ -14,7 +14,7 @@ use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode}
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use std::{collections::HashSet, sync::Arc};
 use tera::{Context, Tera};
 use tokio::sync::Mutex;
@@ -26,8 +26,8 @@ use crate::{
     middleware::extract_cookie_value,
     model::{
         AdminLiveLocationRow, AdminLiveMapMember, AdminLiveMapSummary, CreateLiveMapPayload,
-        CreateLiveMapResponse, LiveMapPasswordAction, LiveMapPasswordForm, PublicLiveMapInfo,
-        PublicLiveMapMember, PublicLiveMapPosition, PublicLiveMapSnapshot,
+        CreateLiveMapResponse, LiveMapMemberGroup, LiveMapPasswordAction, LiveMapPasswordForm,
+        PublicLiveMapInfo, PublicLiveMapMember, PublicLiveMapPosition, PublicLiveMapSnapshot,
         UpdateLiveLocationPermissionPayload,
     },
     utils::vec_to_hashmap,
@@ -111,8 +111,28 @@ fn validate_map_payload(payload: &CreateLiveMapPayload) -> Result<(), AppError> 
             "Expiration must be within the next 30 days.".into(),
         ));
     }
+    let mut group_ids = HashSet::new();
+    let mut group_names = HashSet::new();
+    for group in payload.groups.as_deref().unwrap_or_default() {
+        let name = group.name.trim();
+        if name.is_empty() || name.chars().count() > 100 {
+            return Err(AppError::Validation(
+                "グループ名は1～100文字で入力してください。".into(),
+            ));
+        }
+        if !group_ids.insert(group.id) || !group_names.insert(name) {
+            return Err(AppError::Validation(
+                "グループのIDまたは名前が重複しています。".into(),
+            ));
+        }
+    }
     let mut user_ids = HashSet::new();
     for member in &payload.members {
+        if payload.groups.is_some() && member.group_id.is_some_and(|id| !group_ids.contains(&id)) {
+            return Err(AppError::Validation(
+                "地図に存在するグループを選択してください。".into(),
+            ));
+        }
         if !user_ids.insert(member.user_id.as_str())
             || member.display_name.trim().is_empty()
             || member.display_name.chars().count() > 100
@@ -208,6 +228,33 @@ async fn sync_members(
     map_id: &str,
     payload: &CreateLiveMapPayload,
 ) -> Result<(), AppError> {
+    if let Some(groups) = &payload.groups {
+        let ids: Vec<Uuid> = groups.iter().map(|group| group.id).collect();
+        sqlx::query(
+            "DELETE FROM live_map_member_group WHERE map_id = $1 AND id NOT IN (SELECT value FROM json_each($2))",
+        )
+        .bind(map_id)
+        .bind(sqlx::types::Json(ids))
+        .execute(&mut **transaction)
+        .await?;
+        for (index, group) in groups.iter().enumerate() {
+            sqlx::query(
+                r#"
+                INSERT INTO live_map_member_group (map_id, id, name, sort_order)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (map_id, id) DO UPDATE SET
+                    name = excluded.name,
+                    sort_order = excluded.sort_order
+                "#,
+            )
+            .bind(map_id)
+            .bind(group.id.hyphenated())
+            .bind(group.name.trim())
+            .bind(index as i64)
+            .execute(&mut **transaction)
+            .await?;
+        }
+    }
     let selected_ids: HashSet<&str> = payload
         .members
         .iter()
@@ -250,12 +297,14 @@ async fn sync_members(
                 user_id,
                 display_name,
                 marker_color,
-                sort_order
-            ) VALUES ($1, $2, $3, $4, $5, $6)
+                sort_order,
+                group_id
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
             ON CONFLICT (map_id, user_id) DO UPDATE SET
                 display_name = EXCLUDED.display_name,
                 marker_color = EXCLUDED.marker_color,
-                sort_order = EXCLUDED.sort_order
+                sort_order = EXCLUDED.sort_order,
+                group_id = CASE WHEN $8 THEN EXCLUDED.group_id ELSE live_map_member.group_id END
             "#,
         )
         .bind(Uuid::now_v7().to_string())
@@ -264,10 +313,30 @@ async fn sync_members(
         .bind(member.display_name.trim())
         .bind(member.marker_color.to_ascii_lowercase())
         .bind(index as i32)
+        .bind(
+            payload
+                .groups
+                .as_ref()
+                .and(member.group_id)
+                .map(|id| id.hyphenated()),
+        )
+        .bind(payload.groups.is_some())
         .execute(&mut **transaction)
         .await?;
     }
     Ok(())
+}
+
+async fn member_groups(
+    connection: &mut SqliteConnection,
+    map_id: &str,
+) -> Result<Vec<LiveMapMemberGroup>, AppError> {
+    Ok(sqlx::query_as(
+        "SELECT id, name FROM live_map_member_group WHERE map_id = $1 ORDER BY sort_order",
+    )
+    .bind(map_id)
+    .fetch_all(connection)
+    .await?)
 }
 
 pub async fn get_admin_live_locations_handler(
@@ -414,6 +483,7 @@ pub async fn list_live_maps_handler(
     Extension(pool): Extension<SqlitePool>,
 ) -> Result<Json<Vec<AdminLiveMapSummary>>, AppError> {
     require_superuser(&admin_id, &pool).await?;
+    let mut transaction = pool.begin().await?;
     let map = sqlx::query_as::<_, AdminLiveMapRow>(
         r#"
         SELECT
@@ -433,7 +503,7 @@ pub async fn list_live_maps_handler(
         GROUP BY m.id
         "#,
     )
-    .fetch_optional(&pool)
+    .fetch_optional(&mut *transaction)
     .await?;
     let Some(map) = map else {
         return Ok(Json(Vec::new()));
@@ -443,15 +513,18 @@ pub async fn list_live_maps_handler(
         SELECT
             user_id,
             display_name,
-            marker_color
+            marker_color,
+            group_id
         FROM live_map_member
         WHERE map_id = $1
         ORDER BY sort_order, display_name
         "#,
     )
     .bind(&map.id)
-    .fetch_all(&pool)
+    .fetch_all(&mut *transaction)
     .await?;
+    let groups = member_groups(&mut transaction, &map.id).await?;
+    transaction.commit().await?;
     let layer_ids = super::live_map_layers::own_selection(&pool, &map.id, &admin_id).await?;
     Ok(Json(vec![AdminLiveMapSummary {
         id: map.id,
@@ -470,6 +543,7 @@ pub async fn list_live_maps_handler(
             .as_ref()
             .is_some_and(|id| id != &admin_id),
         members,
+        groups,
     }]))
 }
 
@@ -982,12 +1056,14 @@ pub async fn get_public_live_map_positions_handler(
         return snapshot_response(snapshot);
     }
 
+    let mut transaction = pool.begin().await?;
     let members = sqlx::query_as::<_, PublicLiveMapMember>(
         r#"
         SELECT
             mm.id,
             mm.display_name,
             mm.marker_color,
+            mm.group_id,
             s.latitude,
             s.longitude,
             s.accuracy_m,
@@ -1003,8 +1079,10 @@ pub async fn get_public_live_map_positions_handler(
         "#,
     )
     .bind(&map.id)
-    .fetch_all(&pool)
+    .fetch_all(&mut *transaction)
     .await?;
+    let groups = member_groups(&mut transaction, &map.id).await?;
+    transaction.commit().await?;
 
     let now = Utc::now();
     let positions = members
@@ -1024,6 +1102,7 @@ pub async fn get_public_live_map_positions_handler(
                 id: member.id,
                 display_name: member.display_name,
                 marker_color: member.marker_color,
+                group_id: member.group_id,
                 status,
                 latitude: show_position.then_some(member.latitude).flatten(),
                 longitude: show_position.then_some(member.longitude).flatten(),
@@ -1043,6 +1122,7 @@ pub async fn get_public_live_map_positions_handler(
         server_time: now,
         refresh_after_ms: CONFIG.live_location_upload_interval_seconds * 1000,
         positions,
+        groups,
     };
     if CONFIG.live_map_snapshot_cache_seconds > 0 {
         set_cached_snapshot(cache.as_ref(), &cache_key, &snapshot).await;
@@ -1112,8 +1192,10 @@ mod tests {
                     user_id: Uuid::new_v4().to_string(),
                     display_name: format!("共有対象{}", index + 1),
                     marker_color: "#1a73e8".into(),
+                    group_id: None,
                 })
                 .collect(),
+            groups: None,
             use_tile_overlays: true,
             layer_ids: None,
             password_action: LiveMapPasswordAction::Remove,
@@ -1142,5 +1224,32 @@ mod tests {
         assert!(validate_map_payload(&map_payload(100)).is_ok());
         assert!(validate_map_payload(&map_payload(0)).is_err());
         assert!(validate_map_payload(&map_payload(101)).is_err());
+    }
+
+    // 全員が同一グループの100人マップを許可し、未定義の所属・重複・不正な名前を拒否する。
+    #[test]
+    fn validates_live_map_groups_and_memberships() {
+        let mut payload = map_payload(100);
+        let id = Uuid::new_v4();
+        let group = |id, name: &str| LiveMapMemberGroup {
+            id,
+            name: name.into(),
+        };
+        for member in &mut payload.members {
+            member.group_id = Some(id);
+        }
+        payload.groups = Some(vec![]);
+        assert!(validate_map_payload(&payload).is_err());
+        payload.groups = Some(vec![group(id, "巡回班")]);
+        assert!(validate_map_payload(&payload).is_ok());
+        for invalid in [
+            group(id, "待機班"),
+            group(Uuid::new_v4(), " 巡回班 "),
+            group(Uuid::new_v4(), "　"),
+            group(Uuid::new_v4(), &"字".repeat(101)),
+        ] {
+            payload.groups = Some(vec![group(id, "巡回班"), invalid]);
+            assert!(validate_map_payload(&payload).is_err());
+        }
     }
 }

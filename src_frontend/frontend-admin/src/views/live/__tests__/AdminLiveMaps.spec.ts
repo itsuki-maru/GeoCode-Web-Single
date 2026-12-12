@@ -234,6 +234,139 @@ it("タイル使用設定を復元・保存し、初期表示の操作は保存�
   restored.unmount();
 });
 
+describe("ライブマップの所属グループ", () => {
+  const second = { ...account, user_id: "user-2", username: "待機者" };
+  const savedGroup = { id: "10000000-0000-4000-8000-000000000001", name: "巡回班" };
+  const saved = {
+    id: "map-1",
+    name: "共有",
+    expires_at: "2099-01-01T00:00:00Z",
+    share_url: "/live/public",
+    groups: [savedGroup],
+    members: [
+      {
+        user_id: account.user_id,
+        display_name: "担当者",
+        marker_color: "#123456",
+        group_id: savedGroup.id,
+      },
+    ],
+  };
+  async function openGroups(wrapper: ReturnType<typeof mount>) {
+    await wrapper
+      .findAll("button")
+      .find((button) => button.text() === "グループを管理")!
+      .trigger("click");
+    return wrapper.get('[aria-labelledby="live-groups-title"]');
+  }
+
+  it("グループがなければ従来の列を表示し、追加を適用して共有対象に割り当てる", async () => {
+    mockLoad([], [account, second]);
+    const wrapper = mount(AdminLiveMaps);
+    await flushPromises();
+    expect(wrapper.get(".accounts-card thead").text()).not.toContain("所属グループ");
+    const dialog = await openGroups(wrapper);
+    await dialog
+      .findAll("button")
+      .find((button) => button.text() === "グループを追加")!
+      .trigger("click");
+    await dialog.get("input").setValue(" 巡回班 ");
+    await dialog.get("form").trigger("submit");
+    expect(api.post).not.toHaveBeenCalled();
+    const selects = wrapper.findAll<HTMLSelectElement>(".accounts-card select");
+    expect(selects).toHaveLength(2);
+    expect(selects[0]!.element.selectedOptions[0]!.text).toBe("未所属");
+    const id = selects[0]!.element.options[1]!.value;
+    expect(id).toMatch(/^[0-9a-f-]{14}4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    await selects[0]!.setValue(id);
+    await wrapper.get(".save-button").trigger("click");
+    await flushPromises();
+    expect(api.post).toHaveBeenCalledWith(
+      "/api/admin/live-maps",
+      expect.objectContaining({
+        groups: [{ id, name: "巡回班" }],
+        members: [
+          expect.objectContaining({ user_id: account.user_id, group_id: id }),
+          expect.objectContaining({ user_id: second.user_id, group_id: null }),
+        ],
+      }),
+    );
+    wrapper.unmount();
+  });
+
+  it("改名・削除・キャンセルを下書きに反映し、削除しても同じ共有マップのメンバーに残す", async () => {
+    mockLoad([saved], [account, second]);
+    const wrapper = mount(AdminLiveMaps);
+    await flushPromises();
+    const url = wrapper.get<HTMLInputElement>('input[aria-label="現在の共有URL"]').element.value;
+    expect(wrapper.findAll(".accounts-card select")).toHaveLength(1);
+    expect(wrapper.get<HTMLSelectElement>(".accounts-card select").element.value).toBe(
+      savedGroup.id,
+    );
+    let dialog = await openGroups(wrapper);
+    await dialog.get("input").setValue("営業班");
+    await dialog.get("form").trigger("submit");
+    expect(
+      wrapper.get<HTMLSelectElement>(".accounts-card select").element.selectedOptions[0]!.text,
+    ).toBe("営業班");
+    dialog = await openGroups(wrapper);
+    await dialog.get('[aria-label="営業班を削除"]').trigger("click");
+    expect(dialog.get('[role="status"]').text()).toContain("所属する1件は未所属");
+    await dialog
+      .findAll("button")
+      .find((button) => button.text() === "キャンセル")!
+      .trigger("click");
+    expect(wrapper.get<HTMLSelectElement>(".accounts-card select").element.value).toBe(
+      savedGroup.id,
+    );
+    dialog = await openGroups(wrapper);
+    await dialog.get('[aria-label="営業班を削除"]').trigger("click");
+    await dialog.get("form").trigger("submit");
+    expect(wrapper.get(".accounts-card thead").text()).not.toContain("所属グループ");
+    expect(api.put).not.toHaveBeenCalled();
+    await wrapper.get(".save-button").trigger("click");
+    await flushPromises();
+    expect(api.put).toHaveBeenCalledWith(
+      "/api/admin/live-maps/map-1",
+      expect.objectContaining({
+        groups: [],
+        members: [expect.objectContaining({ user_id: account.user_id, group_id: null })],
+      }),
+    );
+    expect(api.post).not.toHaveBeenCalled();
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="現在の共有URL"]').element.value).toBe(
+      url,
+    );
+    wrapper.unmount();
+  });
+
+  it("空の名前、前後の空白を除いた重複名、101文字以上を適用できない", async () => {
+    mockLoad([saved]);
+    const wrapper = mount(AdminLiveMaps);
+    await flushPromises();
+    const dialog = await openGroups(wrapper);
+    await dialog
+      .findAll("button")
+      .find((button) => button.text() === "グループを追加")!
+      .trigger("click");
+    const nameInput = dialog.findAll("input")[1]!;
+    for (const [name, message] of [
+      [" ", "1〜100文字"],
+      [" 巡回班 ", "同じグループ名"],
+      ["🐱".repeat(101), "1〜100文字"],
+    ]) {
+      await nameInput.setValue(name);
+      await dialog.get("form").trigger("submit");
+      expect(dialog.get('[role="alert"]').text()).toContain(message);
+    }
+    await nameInput.setValue("🐱".repeat(100));
+    await dialog.get("form").trigger("submit");
+    expect(wrapper.find('[aria-labelledby="live-groups-title"]').exists()).toBe(false);
+    expect(wrapper.get(".accounts-card select").text()).toContain("🐱".repeat(100));
+    wrapper.unmount();
+  });
+});
+
 describe("ライブマップの公開レイヤ選択", () => {
   function setup(other = false) {
     const saved = {

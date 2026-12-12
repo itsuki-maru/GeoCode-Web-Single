@@ -613,6 +613,13 @@ const MIGRATIONS: &[Migration] = &[
             "../../migrations/20261210090000_add_temporary_url_label.sql"
         )],
     },
+    Migration {
+        version: 34,
+        name: "add_live_map_member_groups",
+        statements: &[include_str!(
+            "../../migrations/20261211090000_add_live_map_member_groups.sql"
+        )],
+    },
 ];
 
 /// 設定済みの本体DBを開き、既知の旧版のみ通常のマイグレーションで更新する。
@@ -867,6 +874,7 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), Error> {
                 29 => Some("remember_background_map_id"),
                 30 => Some("google_routes_settings"),
                 31 => Some("osrm_settings"),
+                34 => Some("unassign_deleted_live_map_group"),
                 _ => None,
             };
             if let Some(name) = completion_marker {

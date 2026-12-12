@@ -47,7 +47,9 @@ fn map_payload(user_id: &str, name: &str) -> CreateLiveMapPayload {
             user_id: user_id.to_string(),
             display_name: "共有者A".into(),
             marker_color: "#1a73e8".into(),
+            group_id: None,
         }],
+        groups: None,
         use_tile_overlays: true,
         layer_ids: None,
         password_action: LiveMapPasswordAction::Remove,
@@ -61,6 +63,119 @@ fn public_id(share_url: &str) -> String {
         .next()
         .expect("share URL should contain a public ID")
         .to_string()
+}
+
+/// 既存地図にグループを設定し、旧形式の更新・所属変更・全解除を同じURLで閲覧できる。
+#[tokio::test]
+async fn live_map_group_edits_preserve_legacy_members_and_the_public_link() {
+    use serde_json::{Value, json};
+    use uuid::Uuid;
+
+    let pool = common::test_pool().await;
+    let admin = common::create_test_admin(&pool, "group-admin").await;
+    let user = common::create_test_user(&pool, "group-user").await;
+    sqlx::query("UPDATE user_model SET can_share_live_location = true WHERE id IN (?, ?)")
+        .bind(&admin)
+        .bind(&user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let legacy = json!({
+        "name": "巡回地図",
+        "expires_at": Utc::now() + Duration::hours(1),
+        "members": [
+            {"user_id": admin, "display_name": "先頭", "marker_color": "#112233"},
+            {"user_id": user, "display_name": "後続", "marker_color": "#445566"}
+        ]
+    });
+    let Json(created) = create_live_map_handler(
+        Extension(admin.clone()),
+        Extension(pool.clone()),
+        Extension(None),
+        Json(serde_json::from_value(legacy.clone()).unwrap()),
+    )
+    .await
+    .unwrap();
+    let public = public_id(&created.share_url);
+    let update = async |payload: Value| {
+        update_live_map_handler(
+            Extension(admin.clone()),
+            Extension(pool.clone()),
+            Extension(None),
+            Path(created.id.clone()),
+            Json(serde_json::from_value(payload).unwrap()),
+        )
+        .await
+    };
+    let snapshot = async || {
+        let response = get_public_live_map_positions_handler(
+            Extension(pool.clone()),
+            Extension(None),
+            Path(public.clone()),
+            HeaderMap::new(),
+        )
+        .await
+        .unwrap();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        serde_json::from_slice::<Value>(&body).unwrap()
+    };
+
+    let before = snapshot().await;
+    assert_eq!(before["groups"], json!([]));
+    assert_eq!(before["positions"][0].get("group_id"), Some(&Value::Null));
+    let patrol = Uuid::new_v4();
+    let standby = Uuid::new_v4();
+    let mut grouped = legacy.clone();
+    grouped["groups"] =
+        json!([{"id": patrol, "name": " 巡回班 "}, {"id": standby, "name": "待機班"}]);
+    grouped["members"][0]["group_id"] = json!(patrol);
+    update(grouped.clone()).await.unwrap();
+    update(legacy.clone()).await.unwrap();
+
+    let current = snapshot().await;
+    assert_eq!(
+        current["groups"],
+        json!([{"id": patrol, "name": "巡回班"}, {"id": standby, "name": "待機班"}])
+    );
+    assert_eq!(current["positions"][0]["id"], before["positions"][0]["id"]);
+    assert_eq!(current["positions"][0]["group_id"], json!(patrol));
+    assert_eq!(current["positions"][1].get("group_id"), Some(&Value::Null));
+    let Json(maps) = list_live_maps_handler(Extension(admin.clone()), Extension(pool.clone()))
+        .await
+        .unwrap();
+    assert_eq!(maps.len(), 1);
+    assert_eq!(maps[0].share_url, created.share_url);
+    let saved = serde_json::to_value(&maps[0]).unwrap();
+    assert_eq!(saved["groups"], current["groups"]);
+    assert_eq!(saved["members"][0]["group_id"], json!(patrol));
+
+    // グループの保存後に公開レイヤの検証に失敗しても、地図と所属をまとめて元に戻す。
+    let mut invalid = legacy.clone();
+    invalid["groups"] = json!([]);
+    invalid["layer_ids"] = json!([Uuid::new_v4()]);
+    assert_eq!(
+        update(invalid).await.unwrap_err().into_response().status(),
+        StatusCode::BAD_REQUEST
+    );
+    let retained = snapshot().await;
+    assert_eq!(retained["groups"], current["groups"]);
+    assert_eq!(retained["positions"], current["positions"]);
+
+    grouped["groups"] = json!([{"id": standby, "name": "予備班"}]);
+    grouped["members"][0]["group_id"] = Value::Null;
+    grouped["members"][1]["group_id"] = json!(standby);
+    update(grouped.clone()).await.unwrap();
+    let moved = snapshot().await;
+    assert_eq!(moved["groups"], grouped["groups"]);
+    assert_eq!(moved["positions"][0].get("group_id"), Some(&Value::Null));
+    assert_eq!(moved["positions"][1]["group_id"], json!(standby));
+
+    let mut cleared = legacy;
+    cleared["groups"] = json!([]);
+    update(cleared).await.unwrap();
+    let after = snapshot().await;
+    assert_eq!(after["groups"], json!([]));
+    assert_eq!(after["positions"], before["positions"]);
 }
 
 #[tokio::test]
