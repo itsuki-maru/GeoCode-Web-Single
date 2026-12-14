@@ -4,6 +4,7 @@
     "env.d.ts",
     "src/**/*",
     "src/**/*.vue",
+    "../template-scripts/src/auth/*",
     "../template-scripts/src/map/common/advanced-map-search.ts"
   ],
   "exclude": [
@@ -18,6 +19,9 @@
       ],
       "htmlparser2": [
         "./node_modules/htmlparser2"
+      ],
+      "vue": [
+        "./node_modules/vue"
       ]
     }
   }

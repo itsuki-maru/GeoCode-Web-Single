@@ -35,7 +35,7 @@ pub struct LoginPayload {
 }
 
 // トークン構造体
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Token {
     pub token_type: String,
     pub exp: usize,
@@ -63,6 +63,9 @@ pub struct AuthenticatedUser {
 pub struct AccountPrivacyInfo {
     pub is_private: bool,
     pub is_totp_enabled: bool,
+    pub password_login_allowed: bool,
+    pub password_login_revision: i64,
+    pub has_verified_passkey: bool,
 
     // 旧フロントエンドとの互換用。実際のTOTP secretは決して格納しない。
     #[serde(rename = "totp_secret")]

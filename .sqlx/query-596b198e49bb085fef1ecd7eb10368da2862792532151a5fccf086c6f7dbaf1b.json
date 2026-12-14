@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        UPDATE user_model\n        SET\n            password = $1,\n            totp_temp_secret = '',\n            totp_challenge_id = NULL,\n            totp_challenge_expires_at = NULL,\n            totp_challenge_attempts = 0,\n            auth_version = auth_version + 1\n        WHERE id = $2\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "596b198e49bb085fef1ecd7eb10368da2862792532151a5fccf086c6f7dbaf1b"
+}

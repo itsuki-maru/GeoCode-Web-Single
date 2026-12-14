@@ -25,6 +25,7 @@ pub mod local_routing;
 pub mod local_tiles;
 pub mod middleware;
 pub mod model;
+pub mod passkey;
 pub mod router;
 pub mod routing;
 pub mod shape_validation;
@@ -59,6 +60,8 @@ pub async fn get_app_init_handler(_: Request<Body>) -> Json<AppInit> {
         allow_user_account_create: CONFIG.allow_user_create_account,
         allow_user_update_password: CONFIG.allow_user_update_password,
         allow_origins: CONFIG.allow_origins.clone(),
+        passkey_enabled: passkey::rp_id().is_some(),
+        passkey_origin: passkey::origin().map(str::to_owned),
     })
 }
 

@@ -10,6 +10,7 @@ import { useMapObjectStore } from "@/stores/mapobjects";
 import type { RecordOwnership } from "@/stores/map-record-cache";
 import { useShapeStore } from "@/stores/shapes";
 import { useAuthStore } from "@/stores/auth";
+import { isTokenRotationError } from "../../../template-scripts/src/auth/authErrors";
 import { mapPersistence, verifiedMapSession } from "@/stores/map-persistence";
 import {
   MapScopeSnapshot,
@@ -182,7 +183,11 @@ const getMasterLayerId = async (): Promise<void> => {
   } catch (error) {
     if (!startupCurrent()) return;
     console.error(error);
-    if (apiClient.isAxiosError(error) && error.response?.status === 401) {
+    if (
+      apiClient.isAxiosError(error) &&
+      error.response?.status === 401 &&
+      !isTokenRotationError(error)
+    ) {
       await loginRedirect();
     } else {
       showMessage("地図の初期情報を取得できませんでした。再読み込みしてください。");
@@ -517,9 +522,15 @@ const reloadMap = async (
   } catch (error) {
     if (!isCurrent()) return false;
     isMapFrameLoading.value = false;
-    if (apiClient.isAxiosError(error) && (error as AxiosError).response?.status === 401)
+    if (
+      apiClient.isAxiosError(error) &&
+      error.response?.status === 401 &&
+      !isTokenRotationError(error)
+    ) {
       authStore.logout();
-    else await restoreDisplay();
+    } else {
+      await restoreDisplay();
+    }
     throw error;
   } finally {
     releaseMarkers();
@@ -1139,7 +1150,11 @@ const handleImageDeleteConfirm = async (): Promise<void> => {
             showMessage(`${axiosError.response.data}`);
             break;
           case 401:
-            loginRedirect();
+            if (isTokenRotationError(error)) {
+              showMessage("画像を削除できませんでした。再試行してください。");
+            } else {
+              loginRedirect();
+            }
             break;
           default:
             console.error(`An error occurred: ${status}`, axiosError.response.data);
@@ -1317,29 +1332,17 @@ const handlePreviewImageFromIframe = (imageSrc: string): void => {
 // --- ユーザー設定 ---
 const userSettingModalRef = ref<{
   openCloseUserSettingModal: () => void;
-  isUserPrivate: boolean;
-  isInitialized: boolean;
+  isUserPrivate: boolean | undefined;
 } | null>(null);
 
 const userPrivacySettingFunction = () => {
   userSettingModalRef.value?.openCloseUserSettingModal();
 };
 
-watch(
-  () => userSettingModalRef.value?.isUserPrivate,
-  (newValue) => {
-    if (!userSettingModalRef.value?.isInitialized) return;
-    if (newValue) {
-      showMessage(
-        "プライバシーモードが ON になりました。他のユーザーはあなたのデータにアクセスできません。",
-      );
-    } else {
-      showMessage(
-        "プライバシーモードが OFF になりました。 他のユーザーにあなたの画像などをシェアすることができます。",
-      );
-    }
-  },
-);
+const userSettingsIcon = computed(() => {
+  const isPrivate = userSettingModalRef.value?.isUserPrivate;
+  return isPrivate === undefined ? "tool_24.png" : isPrivate ? "lock_24.png" : "lock_open_24.png";
+});
 async function syncTileOverlays(tiles: unknown[]): Promise<void> {
   const updated = await mapIframeRef.value?.updateTileOverlays(tiles);
   if (!updated) mapIframeRef.value?.reloadMapFrame();
@@ -1454,24 +1457,12 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
                 <img :src="`${assetsUrl}exit_24.png`" class="function-img" alt="exit_24.png" />
               </button>
               <button
-                v-if="userSettingModalRef?.isUserPrivate"
                 @click="userPrivacySettingFunction()"
                 class="btn-search-image"
                 title="ユーザー設定"
+                aria-label="ユーザー設定"
               >
-                <img :src="`${assetsUrl}lock_24.png`" class="function-img" alt="lock_24.png" />
-              </button>
-              <button
-                v-if="!userSettingModalRef?.isUserPrivate"
-                @click="userPrivacySettingFunction()"
-                class="btn-search-image"
-                title="ユーザー設定"
-              >
-                <img
-                  :src="`${assetsUrl}lock_open_24.png`"
-                  class="function-img"
-                  alt="lock_open_24.png"
-                />
+                <img :src="assetsUrl + userSettingsIcon" class="function-img" alt="" />
               </button>
             </div>
           </div>
@@ -1683,7 +1674,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
   />
 
   <!-- ユーザー設定変更モーダル -->
-  <UserPrivacySetting ref="userSettingModalRef" />
+  <UserPrivacySetting ref="userSettingModalRef" @message="showMessage" />
 
   <!-- メッセージモーダル -->
   <MessageModal :isOpen="isMessageModal" :message="messageText" @close="closeMessage" />

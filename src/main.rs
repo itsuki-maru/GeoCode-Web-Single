@@ -7,7 +7,7 @@ use geocode_web_single::{
     db::{check_and_insert_initial_data, pool::setup_database_pool_with_settings},
     init::{SetupForm, get_application_user_setup_path, read_env_json},
     model::ApplicationInitSetup,
-    router,
+    passkey, router,
     routing::LocalRoutingListener,
     tile_settings::TileSettings,
     utils,
@@ -212,11 +212,17 @@ unsafe fn apply_env_vars(env: &ApplicationInitSetup, server_addr: &str) {
     }
 }
 
+// 詳細ログを有効にしても認証器の応答や検証中の状態を出力しない。
+fn application_log(metadata: &tracing::Metadata<'_>) -> bool {
+    !metadata.target().starts_with("webauthn_rs")
+}
+
 // ログの初期化（複数回呼ばれても安全）
 static LOG_INIT: std::sync::Once = std::sync::Once::new();
 fn init_tracing() {
     LOG_INIT.call_once(|| {
         tracing_subscriber::registry()
+            .with(tracing_subscriber::filter::filter_fn(application_log))
             .with(
                 tracing_subscriber::EnvFilter::try_from_default_env()
                     .unwrap_or_else(|_| "Middleware Debug".into()),
@@ -230,6 +236,7 @@ fn init_tracing() {
 /// CLIの診断は標準エラーへ出し、標準出力のJSONと分離する。
 fn init_cli_tracing() {
     tracing_subscriber::registry()
+        .with(tracing_subscriber::filter::filter_fn(application_log))
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()),
         )
@@ -265,6 +272,7 @@ async fn complete_setup(
     )
     .await?;
     let env = read_env_json(&setup_dir).map_err(|error| error.to_string())?;
+    passkey::check_config(&env)?;
 
     // 環境変数を設定（Rust 2024: unsafeが必要）
     unsafe {
@@ -367,6 +375,10 @@ fn run_server_mode(bind_addr: String) {
             },
         };
 
+        if let Err(reason) = passkey::check_config(&env) {
+            eprintln!("パスキー設定エラー: {reason}");
+            std::process::exit(1);
+        }
         unsafe {
             apply_env_vars(&env, &bind_addr);
         }
@@ -422,6 +434,15 @@ fn main() {
             run_server_mode(address);
             return;
         },
+        Ok(geocode_web_single::launch::LaunchMode::PasskeyMaintenance(origin)) => {
+            #[cfg(windows)]
+            let _ = utils::ensure_cli_console();
+            if let Err(reason) = run_passkey_cli(origin) {
+                eprintln!("{reason}");
+                exit_cli(1);
+            }
+            exit_cli(0);
+        },
         Ok(geocode_web_single::launch::LaunchMode::LocalTiles(arguments)) => {
             exit_cli(run_local_tiles_cli(&arguments));
         },
@@ -440,7 +461,7 @@ fn main() {
             #[cfg(windows)]
             let _ = utils::ensure_cli_console();
             println!(
-                "GeoCode-Web-Single\n引数なし: デスクトップ\n-s [IP:PORT]: サーバー\nlocal-tiles gui [--config ABSOLUTE_JSON_PATH]: ローカル地図の管理画面（サーバー非起動）\nlocal-tiles --help: ローカル地図の管理CLI"
+                "GeoCode-Web-Single\n引数なし: デスクトップ\n-s [IP:PORT]: サーバー\n--check-passkey-config: パスキー設定の確認\n--expire-passkey-challenges ORIGIN: 指定したOriginで保留中のパスキー認証を失効\nlocal-tiles gui [--config ABSOLUTE_JSON_PATH]: ローカル地図の管理画面（サーバー非起動）\nlocal-tiles --help: ローカル地図の管理CLI"
             );
             exit_cli(0);
         },
@@ -488,6 +509,9 @@ fn main() {
                 let env = read_env_json(&setup_dir)
                     .map_err(|e| tauri::Error::Anyhow(anyhow::anyhow!(e.to_string())))?;
 
+                passkey::check_config(&env).map_err(|reason| {
+                    tauri::Error::Anyhow(anyhow::anyhow!("パスキー設定エラー: {reason}"))
+                })?;
                 // 環境変数設定
                 unsafe {
                     apply_env_vars(&env, SERVER_ADDR);
@@ -629,6 +653,30 @@ fn exit_cli(code: i32) -> ! {
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     std::process::exit(code)
+}
+
+// 設定の事前確認ではDBを開かず、失効時も新規作成やマイグレーションを行わない。
+fn run_passkey_cli(origin: Option<String>) -> Result<(), String> {
+    let path = dirs::home_dir()
+        .ok_or("ホームディレクトリを取得できません")?
+        .join(".geocode-web-single/geocode-web-single.env.json");
+    let settings = geocode_web_single::init::read_env_json_readonly(&path)
+        .map_err(|_| "設定JSONを読み込めませんでした")?;
+    let enabled = passkey::check_config(&settings)?;
+    let Some(origin) = origin else {
+        println!("パスキー設定を確認しました（enabled={enabled}）");
+        return Ok(());
+    };
+    let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+    runtime.block_on(async {
+        let pool = geocode_web_single::db::pool::open_maintenance_database(&settings)
+            .await
+            .map_err(|_| "設定JSONの本体DBと接続URL、通常起動による更新状況を確認してください")?;
+        let result = passkey::expire_challenges(&pool, &origin).await;
+        pool.close().await;
+        println!("失効したパスキーチャレンジは{}件です", result?);
+        Ok(())
+    })
 }
 
 fn run_local_tiles_cli(arguments: &[String]) -> i32 {
@@ -836,6 +884,7 @@ async fn prepare_http_server(
             }
         }
     });
+    passkey::start_cleanup(pool.clone());
     let mut app_router = router::build_router_with_local_services(
         pool,
         tera,

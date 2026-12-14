@@ -51,11 +51,27 @@ describe("認証・アプリケーション初期化ストア", () => {
     expect(store.isAuthenticated).toBe(true);
     store.beginReauthentication();
     expect(store.isReauthenticationPending).toBe(true);
+    store.beginTokenRotation();
+    expect(store.isTokenRotationPending).toBe(true);
+    store.endTokenRotation();
+    expect(store.isTokenRotationPending).toBe(false);
+    store.beginTokenRotation();
     store.logout();
     expect(store.isAuthenticated).toBe(false);
     expect(store.isReauthenticationPending).toBe(false);
+    expect(store.isTokenRotationPending).toBe(false);
     store.login();
     expect(store.isAuthenticated).toBe(true);
+  });
+
+  it("Cookie更新中の状態は同一アカウントでだけ維持する", () => {
+    const store = useAuthStore();
+    store.setAccount("account-a");
+    store.beginTokenRotation();
+    store.setAccount("account-a");
+    expect(store.isTokenRotationPending).toBe(true);
+    store.setAccount("account-b");
+    expect(store.isTokenRotationPending).toBe(false);
   });
 
   it("アプリケーション初期化状態をクリアする", () => {
@@ -65,6 +81,8 @@ describe("認証・アプリケーション初期化ストア", () => {
       allowUserAccountCreate: true,
       allowUserUpdatePassword: true,
       allowOrigins: "*",
+      passkeyEnabled: true,
+      passkeyOrigin: "https://example.com",
     };
     store.clear();
     expect(store.appInitData).toEqual({
@@ -72,6 +90,8 @@ describe("認証・アプリケーション初期化ストア", () => {
       allowUserAccountCreate: false,
       allowUserUpdatePassword: false,
       allowOrigins: "",
+      passkeyEnabled: false,
+      passkeyOrigin: null,
     });
   });
 
@@ -82,6 +102,8 @@ describe("認証・アプリケーション初期化ストア", () => {
         allow_user_account_create: true,
         allow_user_update_password: false,
         allow_origins: "https://example.com",
+        passkey_enabled: true,
+        passkey_origin: "https://example.com",
       },
     });
     const store = useApplicationInitStore();
@@ -91,6 +113,8 @@ describe("認証・アプリケーション初期化ストア", () => {
       allowUserAccountCreate: true,
       allowUserUpdatePassword: false,
       allowOrigins: "https://example.com",
+      passkeyEnabled: true,
+      passkeyOrigin: "https://example.com",
     });
   });
 });

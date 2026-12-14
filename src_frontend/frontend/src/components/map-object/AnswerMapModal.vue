@@ -31,7 +31,8 @@ import {
   triggerRef,
   watch,
 } from "vue";
-import apiClient from "@/axiosClient";
+import apiClient, { refreshForMap } from "@/axiosClient";
+import { replyToMapRefresh } from "../../../../template-scripts/src/map/common/map-refresh";
 import { submitAuthenticatedForm } from "@/utils/authenticated-form";
 import { requestCurrentMapView } from "@/utils/map-view";
 import { PRINT_REQUEST_TIMEOUT_MS } from "../../../../template-scripts/src/map/common/map-timeouts";
@@ -1194,6 +1195,17 @@ const onMessage = (event: MessageEvent) => {
     return;
   const data = event.data;
   if (!data || typeof data !== "object" || data.requestId !== requestId.value) return;
+  if (data.type === "mapSessionRefresh" && event.ports[0] && requestId.value) {
+    void replyToMapRefresh(
+      event.ports[0],
+      refreshForMap,
+      () =>
+        props.isOpen &&
+        data.requestId === requestId.value &&
+        frame.value?.contentWindow === event.source,
+    );
+    return;
+  }
   if (data.type === "answer-map-preset-scope-changed") {
     invalidatePresetData(false);
     return;

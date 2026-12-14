@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch, toRaw } from "vue";
+import { refreshForMap } from "@/axiosClient";
+import { replyToMapRefresh } from "../../../../template-scripts/src/map/common/map-refresh";
 import type { AnswerColoring } from "../../../../template-scripts/src/map/answer-coloring";
 import type { AiMapView } from "../../../../template-scripts/src/ai/types";
 import type { MapObjectUpdatePayload, MapObjectData, ShapeData } from "@/interface";
@@ -400,6 +402,26 @@ const handleMessage = (event: MessageEvent): void => {
         Number.isFinite(view.zoom)
         ? view
         : null,
+    );
+    return;
+  }
+  if (event.data.type === "mapSessionRefresh") {
+    const port = event.ports[0];
+    if (
+      !port ||
+      !usesParentData() ||
+      !runtimeId ||
+      runtimeProbeId ||
+      event.data.runtimeId !== runtimeId ||
+      event.origin !== new URL(props.srcUrl, window.location.origin).origin
+    )
+      return;
+    const receivedRuntime = runtimeId;
+    void replyToMapRefresh(
+      port,
+      refreshForMap,
+      () =>
+        !disposed && !runtimeProbeId && runtimeId === receivedRuntime && getMapIframe() === iframe,
     );
     return;
   }

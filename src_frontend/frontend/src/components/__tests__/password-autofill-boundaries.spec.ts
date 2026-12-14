@@ -12,6 +12,7 @@ import UserPrivacySetting from "@/components/UserPrivacySetting.vue";
 import MapToolbar from "@/components/map/MapToolbar.vue";
 import { useApplicationInitStore } from "@/stores/appInits";
 import { useAuthStore } from "@/stores/auth";
+import { userPasswordUpdateUrl } from "@/router/urls";
 
 vi.mock("@/axiosClient", () => ({
   default: {
@@ -33,7 +34,7 @@ describe("ユーザー設定の認証境界", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
     testState.apiGet.mockReset().mockResolvedValue({
-      data: { is_private: false, is_totp_enabled: false },
+      data: { is_private: false, is_totp_enabled: false, password_login_allowed: true },
     });
     testState.apiPost.mockReset().mockResolvedValue({ data: {} });
     testState.routerReplace.mockReset().mockResolvedValue(undefined);
@@ -50,7 +51,7 @@ describe("ユーザー設定の認証境界", () => {
       })
       .mockReturnValueOnce(pendingVerification);
     const authStore = useAuthStore();
-    const wrapper = mount(UserPrivacySetting);
+    const wrapper = mount(UserPrivacySetting, { attachTo: document.body });
     await flushPromises();
 
     await wrapper
@@ -67,11 +68,12 @@ describe("ユーザー設定の認証境界", () => {
     expect(authStore.isTokenRotationPending).toBe(false);
     expect(wrapper.text()).toContain("二段階認証が有効になりました。");
     expect(wrapper.text()).toContain("2段階認証：ON");
+    wrapper.unmount();
   });
 
   it("2段階認証の無効化中だけトークン再発行状態にする", async () => {
     testState.apiGet.mockResolvedValueOnce({
-      data: { is_private: false, is_totp_enabled: true },
+      data: { is_private: false, is_totp_enabled: true, password_login_allowed: true },
     });
     let completeDisable!: (value: { data: Record<string, never> }) => void;
     const pendingDisable = new Promise<{ data: Record<string, never> }>((resolve) => {
@@ -97,11 +99,10 @@ describe("ユーザー設定の認証境界", () => {
     expect(wrapper.text()).toContain("2段階認証：OFF");
   });
 
-  it("パスワード変更成功を案内して確認後にログイン画面へ置き換える", async () => {
-    const appInitStore = useApplicationInitStore();
-    appInitStore.appInitData.allowUserUpdatePassword = true;
-    const authStore = useAuthStore();
+  async function submitPasswordChange() {
+    useApplicationInitStore().appInitData.allowUserUpdatePassword = true;
     const wrapper = mount(UserPrivacySetting);
+    await flushPromises();
 
     await wrapper.get(".setting-btn").trigger("click");
     await wrapper.get("#current-password").setValue("current-password");
@@ -109,35 +110,73 @@ describe("ユーザー設定の認証境界", () => {
     await wrapper.get("#check-password").setValue("new-password");
     await wrapper.get("#content-update-password").trigger("submit");
     await flushPromises();
+    return wrapper;
+  }
 
-    expect(authStore.isReauthenticationPending).toBe(true);
+  it.each([
+    {
+      result: "成功",
+      error: undefined,
+      messages: [
+        "パスワードを変更しました。セキュリティ保護のため、もう一度ログインしてください。",
+      ],
+    },
+    {
+      result: "タイムアウト",
+      error: { code: "ECONNABORTED" },
+      messages: ["パスワードの更新結果を確認できませんでした", "新しいパスワード"],
+    },
+    {
+      result: "セッション期限切れ",
+      error: { response: { status: 401, data: { error: "token_expired" } } },
+      messages: ["セッションの有効期限が切れました"],
+    },
+  ])(
+    "パスワード変更の$resultを案内し、確認後にログイン画面へ移動する",
+    async ({ error, messages }) => {
+      if (error) testState.apiPost.mockRejectedValueOnce(error);
+      const wrapper = await submitPasswordChange();
+      const authStore = useAuthStore();
+      expect(authStore.isReauthenticationPending).toBe(true);
+      expect(testState.routerReplace).not.toHaveBeenCalled();
+      expect(wrapper.find("#content-update-password").exists()).toBe(false);
+      expect(wrapper.find('input[type="password"]').exists()).toBe(false);
+      const dialog = wrapper.get(".reauthentication-content");
+      for (const message of messages) expect(dialog.text()).toContain(message);
+      expect(dialog.get("button").text()).toBe("ログイン画面へ");
+
+      await dialog.get("button").trigger("click");
+      expect(authStore.isAuthenticated).toBe(false);
+      expect(authStore.isReauthenticationPending).toBe(false);
+      expect(testState.routerReplace).toHaveBeenCalledWith("/account/login");
+      expect(testState.apiPost).toHaveBeenCalledExactlyOnceWith(
+        userPasswordUpdateUrl,
+        { current_password: "current-password", new_password: "new-password" },
+        expect.objectContaining({ timeout: 30_000 }),
+      );
+    },
+  );
+
+  it("パスワード変更の回数制限は待機を案内し、再ログインも再送も行わない", async () => {
+    testState.apiPost.mockRejectedValueOnce({
+      response: { status: 429, headers: { "retry-after": "180" } },
+    });
+    const wrapper = await submitPasswordChange();
+    expect(wrapper.text()).toContain("あと3分ほど待ってから");
+    expect(wrapper.get<HTMLInputElement>("#current-password").element.value).toBe("");
+    expect(wrapper.find(".reauthentication-content").exists()).toBe(false);
+    expect(useAuthStore().isReauthenticationPending).toBe(false);
+    expect(testState.apiPost).toHaveBeenCalledOnce();
     expect(testState.routerReplace).not.toHaveBeenCalled();
-    const dialog = wrapper.get(".reauthentication-content");
-    expect(dialog.text()).toContain(
-      "パスワードを変更しました。セキュリティ保護のため、もう一度ログインしてください。",
-    );
-
-    await dialog.get("button").trigger("click");
-    expect(authStore.isAuthenticated).toBe(false);
-    expect(authStore.isReauthenticationPending).toBe(false);
-    expect(testState.routerReplace).toHaveBeenCalledWith("/account/login");
   });
 
-  it("パスワード変更失敗時は再ログイン待ち状態を解除する", async () => {
-    testState.apiPost.mockRejectedValueOnce(new Error("update failed"));
-    const appInitStore = useApplicationInitStore();
-    appInitStore.appInitData.allowUserUpdatePassword = true;
-    const authStore = useAuthStore();
-    const wrapper = mount(UserPrivacySetting);
+  it("現在のパスワードが誤っているときは再ログイン待ち状態を解除する", async () => {
+    testState.apiPost.mockRejectedValueOnce({
+      response: { status: 401, data: { error: "unauthorized error: Invalid credentials" } },
+    });
+    const wrapper = await submitPasswordChange();
 
-    await wrapper.get(".setting-btn").trigger("click");
-    await wrapper.get("#current-password").setValue("current-password");
-    await wrapper.get("#new-password").setValue("new-password");
-    await wrapper.get("#check-password").setValue("new-password");
-    await wrapper.get("#content-update-password").trigger("submit");
-    await flushPromises();
-
-    expect(authStore.isReauthenticationPending).toBe(false);
+    expect(useAuthStore().isReauthenticationPending).toBe(false);
     expect(wrapper.find(".reauthentication-content").exists()).toBe(false);
     expect(wrapper.text()).toContain("パスワードの更新に失敗しました。");
   });
@@ -146,6 +185,7 @@ describe("ユーザー設定の認証境界", () => {
     const appInitStore = useApplicationInitStore();
     appInitStore.appInitData.allowUserUpdatePassword = true;
     const wrapper = mount(UserPrivacySetting);
+    await flushPromises();
 
     expect(wrapper.findAll('input[type="password"]')).toHaveLength(0);
 

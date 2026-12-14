@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { mapAnatherLayerUrl } from "@/router/urls";
+import { refreshForMap } from "@/axiosClient";
+import { replyToMapRefresh } from "../../../../template-scripts/src/map/common/map-refresh";
 import type { MapObjectData, ShapeData } from "@/interface";
 import {
   isShareMapSnapshot,
@@ -107,6 +109,15 @@ const handleMessage = (event: MessageEvent): void => {
   if (!props.isOpen || !iframe?.contentWindow || event.source !== iframe.contentWindow) return;
   if (event.origin !== new URL(iframe.src, window.location.href).origin) return;
   const data = event.data;
+  if (data?.type === "mapSessionRefresh" && event.ports[0] && props.loadLayer) {
+    const session = sessionId;
+    void replyToMapRefresh(
+      event.ports[0],
+      refreshForMap,
+      () => props.isOpen && mapIframe.value === iframe && sessionId === session,
+    );
+    return;
+  }
   if (data?.type === "readOnlyLoadLayer" && props.loadLayer) {
     const port = event.ports[0];
     if (port && typeof data.layerId === "string" && typeof data.accountId === "string")

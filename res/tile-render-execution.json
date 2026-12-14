@@ -37,7 +37,7 @@
     "protobuf",
     "flate2"
   ],
-  "dependency_fingerprint": "16bf2db4fbd38a2f1ec8c7474417cfe6259260d0a329c778ae3298038587d393",
+  "dependency_fingerprint": "57bcfb0766aa88ed0949a27a3edb7e8b80d1a19132ef376e2adaabf52b9a7b5c",
   "validation_reference": "tests/fixtures/render-golden/manifest.json",
   "standard": {
     "format": 1,
@@ -80,7 +80,7 @@
       "quick-xml",
       "crc32fast"
     ],
-    "dependency_fingerprint": "25aee49415e65c6138f92d6f4bbd7a22cabb78dcdbf2c737ffd6ab9716039a7b",
+    "dependency_fingerprint": "e90ff801c1a12122668994b476efaaf7f5c60f0728f49783145da7943e62715a",
     "validation_reference": "tests/fixtures/standard-render-golden/manifest.json"
   },
   "osm": {
@@ -127,7 +127,7 @@
       "skrifa",
       "unicode-segmentation"
     ],
-    "dependency_fingerprint": "fdf90ae30e8419244f78a245df266233ad81fc13d543f0efa83f5b66c9f57013",
+    "dependency_fingerprint": "0883aed56965b0c0ea8e2cca5acc760cd66b7bb13f8120d9f53d68d3aa404c5c",
     "validation_reference": "tests/fixtures/carto-render-golden/manifest.json",
     "font_sha256": "68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5"
   }

@@ -18,9 +18,16 @@ import { useShapeStore } from "@/stores/shapes";
 import { useImageStore } from "@/stores/images";
 import { imageDeleteUrl } from "@/router/urls";
 import { useAuthStore } from "@/stores/auth";
+import { markTokenRotationError } from "../../../../template-scripts/src/auth/authErrors";
 import { mapPersistence } from "@/stores/map-persistence";
 import { LAST_ACTIVE_LAYER_STORAGE_KEY } from "@/composables/useLastActiveLayer";
 import { getLayersUrl, getMasterLayerIdUrl, getMapObjectsUrl, shapesUrl } from "@/router/urls";
+
+function tokenRotationError() {
+  const error = { response: { status: 401, data: { error: "token_expired" } } };
+  markTokenRotationError(error);
+  return error;
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -486,6 +493,39 @@ it.each([false, true])(
 );
 
 describe("selected layer startup", () => {
+  it("Cookie更新中の401で初期情報を取得できなくてもログアウトしない", async () => {
+    const get = api.get.getMockImplementation()!;
+    api.isAxiosError.mockReturnValue(true);
+    api.get.mockImplementation((url: string) =>
+      url === getMasterLayerIdUrl ? Promise.reject(tokenRotationError()) : get(url),
+    );
+    mountView();
+    await flushPromises();
+    expect(useAuthStore().isAuthenticated).toBe(true);
+    expect(api.post).not.toHaveBeenCalled();
+    expect(operationMessage()).toContain("初期情報");
+    expect(spinner()).toBe(false);
+  });
+
+  it("Cookie更新中の401を更新後に処理しても地図とログイン状態を維持する", async () => {
+    await operationsReady();
+    const auth = useAuthStore();
+    const url = frameComponent().props("srcUrl");
+    auth.beginTokenRotation();
+    const error = tokenRotationError();
+    auth.endTokenRotation();
+    api.isAxiosError.mockReturnValue(true);
+    api.get.mockRejectedValueOnce(error);
+    await wrapper!.get('button[title="リロード"]').trigger("click");
+    await flushPromises();
+    expect(auth.isAuthenticated).toBe(true);
+    expect(auth.accountId).toBe("user");
+    expect(api.post).not.toHaveBeenCalled();
+    expect(frameComponent().props("srcUrl")).toBe(url);
+    expect([...useMapObjectStore().mapObjectList.keys()]).toEqual(["a"]);
+    expect(operationMessage()).toContain("再取得できませんでした");
+  });
+
   it("waits for layer metadata before fetching any marker/shape data, then requests only the saved layer", async () => {
     const pending = deferred<{ data: typeof layers }>();
     layerResponse = pending.promise;
@@ -1708,6 +1748,7 @@ describe("地図画面のレイヤ・編集・共有操作", () => {
   it.each([
     ["LayerRenameModal", "名前を更新しました。"],
     ["OnetimeListModal", "URLをコピーしました。"],
+    ["UserPrivacySetting", "パスキーを追加しました。"],
   ])("%sのメッセージを表示し、閉じると内容を消す", async (source, message) => {
     await operationsReady();
     operationComponent(source).vm.$emit("message", message);
@@ -1775,6 +1816,21 @@ describe("モバイル地図の画像削除", () => {
       imageId: "",
       isOpen: false,
     });
+  });
+
+  it("Cookie更新中の401ではログアウトせずに画像削除の失敗を通知する", async () => {
+    await operationsReady();
+    seed();
+    api.isAxiosError.mockReturnValue(true);
+    api.delete.mockRejectedValueOnce(tokenRotationError());
+    await request();
+    confirm().vm.$emit("confirm");
+    await flushPromises();
+    expect(useAuthStore().isAuthenticated).toBe(true);
+    expect(api.post).not.toHaveBeenCalled();
+    expect(useImageStore().imageList.has("image-id")).toBe(true);
+    expect(operationMessage()).toContain("画像を削除できませんでした");
+    expect(confirm().props("isOpen")).toBe(false);
   });
 
   it.each([400, 401, 500, null])(
@@ -2134,36 +2190,30 @@ describe("通知の検証とアップロード状態の連携", () => {
 });
 
 describe("アカウント設定・位置情報・登録更新の連携", () => {
-  it("初期化後のプライバシー設定変更だけを利用者へ通知する", async () => {
-    const privateMode = ref(false),
-      initialized = ref(false),
-      openSettings = vi.fn(() => {
-        initialized.value = true;
-      });
+  it("設定を開き、再取得や利用者切替に伴う表示の変更を通知しない", async () => {
+    const privateMode = ref<boolean>();
+    const openSettings = vi.fn();
     await operationsReady({
       UserPrivacySetting: defineComponent({
         name: "UserPrivacySetting",
         setup(_, { expose }) {
-          expose({
-            isUserPrivate: privateMode,
-            isInitialized: initialized,
-            openCloseUserSettingModal: openSettings,
-          });
+          expose({ isUserPrivate: privateMode, openCloseUserSettingModal: openSettings });
           return () => null;
         },
       }),
     });
+    const settings = wrapper!.get('button[title="ユーザー設定"]');
+    expect(settings.get("img").attributes("src")).toContain("tool_24.png");
+    await settings.trigger("click");
+    expect(openSettings).toHaveBeenCalledTimes(1);
     privateMode.value = true;
     await flushPromises();
+    expect(settings.get("img").attributes("src")).toContain("lock_24.png");
     expect(operationMessage()).not.toContain("ON になりました");
-    await wrapper!.get('button[title="ユーザー設定"]').trigger("click");
-    expect(openSettings).toHaveBeenCalledTimes(1);
     privateMode.value = false;
     await flushPromises();
-    expect(operationMessage()).toContain("OFF になりました");
-    privateMode.value = true;
-    await flushPromises();
-    expect(operationMessage()).toContain("ON になりました");
+    expect(settings.get("img").attributes("src")).toContain("lock_open_24.png");
+    expect(operationMessage()).not.toContain("OFF になりました");
   });
   it("地図の現在位置と取得失敗を共有コンポーネントへ渡す", async () => {
     const receive = vi.fn(),

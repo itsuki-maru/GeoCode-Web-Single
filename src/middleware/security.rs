@@ -76,6 +76,7 @@ pub async fn security_headers_and_origin(req: Request, next: Next) -> Response<B
             if !origin_is_allowed(origin, host) {
                 return Response::builder()
                     .status(StatusCode::FORBIDDEN)
+                    .header(header::CACHE_CONTROL, "no-store")
                     .body(Body::from("Forbidden origin"))
                     .expect("valid forbidden response");
             }

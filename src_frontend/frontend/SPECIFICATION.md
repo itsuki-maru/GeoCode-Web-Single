@@ -39,7 +39,7 @@ frontend/
 | ----------------- | --------------------- | ---------------------------------------------- |
 | `/`               | `AppTop.vue`          | トップ用ルート                                 |
 | `/mapview`        | `MapView.vue`         | 認証確認後、マーカー・レイヤ・画像の取得を開始 |
-| `/account/login`  | `auth/LoginView.vue`  | ログイン・TOTP認証                             |
+| `/account/login`  | `auth/LoginView.vue`  | パスワード・TOTP認証、パスキーログイン         |
 | `/account/signup` | `auth/SignupView.vue` | アカウント登録                                 |
 
 地図ルートは `/account/auth` の失敗時にloginへ遷移する。ルートガード内の各 `initList()` は呼び出し後に待機せず遷移を進めるため、一覧取得完了を保証するガードではない。図形の取得は地図画面側でも行う。
@@ -63,7 +63,7 @@ Service Workerはload時に登録する。`public/service-worker.js` に特別�
 | `components/location/`              | 現在位置共有セッションの制御                                   |
 | `components/json/`                  | JSONインポート用UI                                             |
 | `components/site/`                  | 外部サイトURL設定                                              |
-| `components/UserPrivacySetting.vue` | プライバシー、パスワード、TOTP等のアカウント設定               |
+| `components/UserPrivacySetting.vue` | プライバシー、パスワード、TOTP、パスキー、ログイン方法の設定 |
 | `components/common/`                | 確認・通知・進捗・モーダル枠                                   |
 
 地図の図形描画・計測・検索はiframe側で実装する。一覧からの選択や編集結果はiframeへ通知する。通常地図の印刷は `/map-another?print=1` を印刷iframeとして使用し、現在の地図状態と対象レイヤを引き渡す。
@@ -134,18 +134,26 @@ Piniaの内容はAPIデータをUIで扱うためのメモリ上の状態であ�
 
 - `geocode-web:last-active-layer-id`: 最後の選択レイヤ。現在利用できる一覧に存在しなければmasterへ戻す。
 - `geocode-web:map-object-table-open`: 一覧の開閉。未設定時は開く。
-- `loginuser` / `loginUser`: ログイン画面が保持するユーザー関連値。大文字小文字の異なるキーが存在する。
+- 前回のユーザー名を `loginuser` から復元する。旧キー `loginUser` も読み取り、ログイン成功時に `loginuser` に統一する。
 - 地図の中心・表示設定・タイルの状態は [地図スクリプト仕様](../template-scripts/SPECIFICATION.md) を参照。
 
 選択レイヤ・一覧開閉キーにアカウントIDは含まれない。ログイン状態の最終判断はAPIで行う。
 
 ## 6. API・認証・iframe連携
 
+パスキーは[モバイルと共通の認証部品](../template-scripts/src/auth/)を使う。対応ブラウザで `/app-init` の `passkey_enabled` が有効かつ `passkey_origin` と現在のオリジンが一致すると、ユーザー名だけで「パスキーでログイン」を選べる。本人確認が成功すると追加のTOTP入力は不要。キャンセル時にはパスワードを送信しない。
+
+ユーザー設定の「パスキーとログイン方法」で登録・削除とパスワードログインの許可変更を行う。許可変更には本人のパスキーを使い、禁止中は最後の鍵を削除できない。変更操作の認証応答は自動再送しない。詳細は[アカウントと認証](../../docs/ACCOUNT_AUTHENTICATION.md)を参照。
+
+「パスワード変更」は自己変更とパスワードログインの両方が許可されている場合に表示する。[共通の変更フォーム](../template-scripts/src/auth/PasswordUpdateForm.vue)は対応ブラウザで登録鍵があるとパスキーを初期選択し、「現在のパスワード」に切り替えたときだけ現在のパスワード欄を表示する。未登録・非対応時は現在のパスワードで確認する。変更完了後は再ログインを案内する。
+
 [router/urls.ts](src/router/urls.ts) が主なAPI URLを定義する。一部コンポーネントはURLを直接組み立てるため、定数一覧だけをAPI利用一覧としない。
 
 [axiosClient.ts](src/axiosClient.ts) は `withCredentials: true` を設定する。FormDataの場合はContent-Typeを削除してブラウザにboundary設定を任せ、その他はJSONとする。
 
 401の `token_expired` は `/account/refresh` を呼び、並行リクエストで更新Promiseを共有して元の要求を再試行する。更新失敗・`refresh_token_expired` はログアウト状態にしてログインへ遷移する。再認証・トークン切り替え中は先行遷移を抑止する。すべての401を同じエラーとして扱うわけではない。
+
+認証Cookieの切り替え中にAxiosで受けた通常通信の401は、[共通のエラー処理](../template-scripts/src/auth/authErrors.ts)で識別する。先に開始した認証更新がこの間に401を返した場合も、待機していた通信を自動再送せず、地図画面などからの自動ログアウトを抑止する。本人確認のエラーは設定画面で扱う。手動ログアウトは維持する。
 
 [MapIframe.vue](src/components/map/MapIframe.vue) はfocus、絞り込み、更新、削除、タイル変更を送信し、画像表示・再読み込み・ログイン遷移・位置情報・印刷開始を受信する。送信先originはiframe URLから算出する。受信は許可originに加えiframeのcontentWindowとの一致を検証する。
 

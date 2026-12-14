@@ -18,7 +18,9 @@ vi.mock("vue-router", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 beforeEach(() => {
   setActivePinia(createPinia());
   useApplicationInitStore().appInitData.allowUserUpdatePassword = true;
-  api.get.mockResolvedValue({ data: { is_private: false, is_totp_enabled: false } });
+  api.get.mockResolvedValue({
+    data: { is_private: false, is_totp_enabled: false, password_login_allowed: true },
+  });
   api.post.mockResolvedValue({ data: { otpauth_url: "otpauth://test" } });
   api.put.mockResolvedValue({});
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -130,22 +132,67 @@ describe("アカウント設定の失敗系", () => {
     expect(api.post).not.toHaveBeenCalled();
     w.unmount();
   });
-  it("ユーザー情報取得失敗から回復し、プライバシー変更を両方向へ送信する", async () => {
+  const privacySwitch = '[title="アカウントのプライバシー設定を切り替えます。"] .switch';
+  it("初回取得に失敗したら状態を断定せず、再確認でプライバシーとパスワード変更可否を反映する", async () => {
     api.get.mockRejectedValueOnce(new Error("offline"));
     const w = mount(UserPrivacySetting);
+    w.vm.openCloseUserSettingModal();
+    expect(w.text()).toContain("プライバシーモード：確認中");
     await flushPromises();
-    const target = '[title="アカウントのプライバシー設定を切り替えます。"] .switch';
-    await w.get(target).trigger("click");
+    expect(w.text()).toContain("プライバシーモード：未確認");
+    expect(w.find(privacySwitch).exists()).toBe(false);
+    expect(w.text()).not.toContain("パスワード変更");
+    api.get.mockResolvedValueOnce({
+      data: { is_private: true, is_totp_enabled: true, password_login_allowed: false },
+    });
+    await w.get(".recheck-account").trigger("click");
     await flushPromises();
-    expect(api.put).toHaveBeenLastCalledWith(expect.any(String), { is_private: true });
-    api.put.mockRejectedValueOnce(new Error("offline"));
-    await w.get(target).trigger("click");
-    await flushPromises();
-    expect(api.put).toHaveBeenLastCalledWith(expect.any(String), { is_private: false });
+    expect(w.text()).toContain("プライバシーモード：ON");
+    expect(w.text()).not.toContain("パスワード変更");
+    expect(w.find(".recheck-account").exists()).toBe(false);
+    expect(api.put).not.toHaveBeenCalled();
+    expect(w.emitted("message")).toBeUndefined();
+    w.unmount();
+  });
+  it("アカウント切替時に入力中のパスワードを破棄し、再確認まで前の利用者の非公開表示を残さない", async () => {
+    api.get.mockResolvedValueOnce({
+      data: { is_private: true, is_totp_enabled: false, password_login_allowed: true },
+    });
+    const w = mount(UserPrivacySetting);
     w.vm.openCloseUserSettingModal();
     await flushPromises();
-    await w.get("#content-update-user .btn-close button").trigger("click");
-    expect(w.vm.isInitialized).toBe(true);
+    await w.get(".setting-btn").trigger("click");
+    await w.get("#current-password").setValue("password");
+    api.get.mockRejectedValueOnce(new Error("offline"));
+    useAuthStore().accountId = "next";
+    await flushPromises();
+    expect(w.find("#current-password").exists()).toBe(false);
+    expect(w.text()).toContain("プライバシーモード：未確認");
+    expect(w.text()).not.toContain("パスワード変更");
+    await w.get(".recheck-account").trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("プライバシーモード：OFF");
+    expect(w.text()).toContain("パスワード変更");
+    expect(w.find("#current-password").exists()).toBe(false);
+    expect(w.emitted("message")).toBeUndefined();
+    w.unmount();
+  });
+  it("応答不明時は再取得し、通知は保存が確定した場合だけ行う", async () => {
+    const w = mount(UserPrivacySetting);
+    await flushPromises();
+    api.put.mockRejectedValueOnce(new Error("offline"));
+    api.get.mockResolvedValueOnce({ data: { is_private: true, password_login_allowed: false } });
+    await w.get(privacySwitch).trigger("click");
+    await flushPromises();
+    expect(api.put).toHaveBeenCalledTimes(1);
+    expect(w.text()).toContain("プライバシーモード：ON");
+    expect(w.text()).not.toContain("パスワード変更");
+    expect(w.emitted("message")?.flat().join("") ?? "").not.toContain("ON になりました");
+    await w.get(privacySwitch).trigger("click");
+    await flushPromises();
+    expect(api.put).toHaveBeenCalledTimes(2);
+    expect(api.put.mock.calls[1][1]).toEqual({ is_private: false });
+    expect(w.emitted("message")?.at(-1)).toEqual([expect.stringContaining("OFF になりました")]);
     w.unmount();
   });
 });

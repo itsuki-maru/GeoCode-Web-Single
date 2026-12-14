@@ -38,6 +38,7 @@ PostgreSQL から SQLite を使用することによる差分吸収は **全て�
 - テンプレート: Tera
 - 認証: JWT(access/refresh) + HttpOnly Cookie
 - 二段階認証: TOTP
+- パスキー認証: WebAuthn（任意）
 - 静的ファイル配布: `rust-embed`
 
 ### 2.2 フロントエンド
@@ -255,7 +256,10 @@ JSON として不正な場合、または必須項目が欠落している場合
 - プライバシーモード
 - TOTP 一時認証状態
 - TOTP 本番シークレット / 仮シークレット
+- パスワードログインの許可状態・変更の版番号・最後に受理したTOTPの時間ステップ
 - 現在位置共有許可フラグ `can_share_live_location`（既定値は `false`）
+
+起動時マイグレーション35とSQLxは同じ `20261214090000_add_passkey_auth.sql` を使用する。既存ユーザーはパスワードログイン許可で移行する。`account_passkey` には利用者ごとの公開鍵情報、`passkey_challenge` には操作別の一時状態、`passkey_rate_limit` と `auth_attempt_reservation` には試行回数と照合中の予約を保存する。利用者IDは従来のTEXTを保持し、資格情報IDはBLOB、WebAuthnの状態はJSON文字列、期限はUnix秒で扱う。
 
 ### 6.2 `layer_model` / `marker_info_model`
 
@@ -408,8 +412,17 @@ JSON として不正な場合、または必須項目が欠落している場合
 ### 7.4 TOTP
 
 - パスワード認証成功後、TOTP 有効ユーザーは追加トークン入力を求められる
-- 一次認証済み状態 `is_basic_authed` は 3 分以内のみ有効
+- パスワード照合後の `challenge_id` は3分間有効で、再発行時や認証世代の更新時に失効する
 - TOTP 有効化は QR コード提示 -> 6 桁コード検証 -> 本番シークレット昇格の流れ
+- 同一の時間ステップのコードを複数回受理しない。ログイン用TOTPと設定変更の再認証は、利用者ごとに別々に10分間で5回まで失敗を記録する。上限時はHTTP 429と `Retry-After` を返す
+
+#### パスキーとログイン方法
+
+- 通常起動とサーバー単体モードで設定JSONを読み、パスキーの4項目について起動プロセスの同名大文字の環境変数を優先する。`passkey_enabled` が未指定または文字列 `"false"` なら無効。有効時は `passkey_rp_id` と `passkey_origin` を必須とし、HTTPSでは `secure_cookie` を有効にする。HTTPはlocalhostのみ許可する。`passkey_trusted_proxy` は接続元IPが一致する場合に限り `X-Real-IP` を利用するための任意設定
+- `--check-passkey-config` は本体DBへの接続なしで設定を検査する。`--expire-passkey-challenges ORIGIN` は指定したオリジンの有効なチャレンジだけを失効する。通常起動では他のプロセスが発行した有効なチャレンジを維持する
+- `/app-init` の `passkey_enabled` と `passkey_origin` を参照し、ユーザー名を指定してログインする。端末の本人確認が必須で、成功時は追加のTOTP入力を省略する。登録は利用者・RPごとに5件まで。チャレンジは3分間有効で、Cookie、オリジン、操作内容、認証世代と照合して一度だけ使用する
+- 本人はパスキーで再認証し、管理者は本人以外の対象者について再認証してパスワードログイン設定を変更する。禁止には使用確認済みのパスキーが必要。全紛失時は管理者が先にパスワードログインを許可し、改めて全パスキーを失効させる。機能停止中もこの管理者復旧は可能。管理者のパスワード再設定だけでは禁止状態は変わらない
+- 署名やパスワードを照合する間は書き込み権を解放する。確定処理は `BEGIN IMMEDIATE` で直列化し、認証世代や対象の版を再確認する。詳細は[アカウント認証](docs/ACCOUNT_AUTHENTICATION.md)と[管理者機能](docs/ADMINISTRATION.md)を参照する
 
 ### 7.5 ファイル配信制御
 
@@ -850,6 +863,7 @@ PC・モバイル・別画面地図で自然言語検索・色分け・座標移
 - `GET /assets/{uri}`
 - `POST /account/token`
 - `POST /account/totp/token`
+- `POST /account/passkeys/login/start`、`POST /account/passkeys/login/finish`
 - `GET /onetime/{url_id}`
 - `POST /onetime/{url_id}` (共有パスワード検証)
 - `GET /images/html/{image_name}`
@@ -887,6 +901,8 @@ PC・モバイル・別画面地図で自然言語検索・色分け・座標移
 - `POST /file/import`
 - `GET /admin`
 - `GET /admin/users`
+- `PUT /admin/users/{user_id}/password-login`
+- `POST /admin/users/{user_id}/passkeys/revoke-all`
 - `POST /admin/user/password-reset/{update_user_id}`
 - `POST /admin/user/unlock/{unlock_user_id}`
 - `POST /admin/user/create`
@@ -907,12 +923,17 @@ PC・モバイル・別画面地図で自然言語検索・色分け・座標移
 - `DELETE /admin/live-maps/{map_id}`
 - `POST /admin/live-maps/{map_id}/rotate-url`
 - `GET /account/info`
+- `GET /account/passkeys`
+- `POST /account/passkeys/register/start`、`POST /account/passkeys/register/finish`
+- `POST /account/passkeys/remove`、`POST /account/passkeys/reauth/start`
+- `PUT /account/password-login`
+- `POST /account/passkeys/password-update`（`ALLOW_USER_UPDATE_PASSWORD=true` の場合のみ）
 - `POST /account/password-update`
   - `ALLOW_USER_UPDATE_PASSWORD=true` の場合のみルート登録
 - `PUT /account/privacy`
-- `GET /account/totp/setup`
+- `POST /account/totp/setup`
 - `POST /account/totp/verify`
-- `GET /account/totp/disable`
+- `POST /account/totp/disable`
 - `GET /account/token/disable`
 
 ### 11.3 リフレッシュトークン必須

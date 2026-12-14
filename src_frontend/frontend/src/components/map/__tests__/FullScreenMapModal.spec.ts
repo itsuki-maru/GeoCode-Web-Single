@@ -2,9 +2,11 @@ import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import FullScreenMapModal from "../FullScreenMapModal.vue";
+import { refreshForMap } from "@/axiosClient";
 import { shareSnapshotFixture } from "../../share/__tests__/share-snapshot-fixture";
 
 vi.mock("@/router/urls", () => ({ mapAnatherLayerUrl: "http://localhost:3000/map-another" }));
+vi.mock("@/axiosClient", () => ({ refreshForMap: vi.fn() }));
 const mapOrigin = "http://localhost:3000";
 let wrapper: ReturnType<typeof mount> | undefined;
 afterEach(() => {
@@ -16,6 +18,29 @@ const sendMessage = (source: Window | null, origin: string, data: unknown) =>
   window.dispatchEvent(new MessageEvent("message", { source, origin, data }));
 const send = (source: Window | null, origin: string, snapshot: unknown) =>
   sendMessage(source, origin, { type: "shareMapSnapshot", snapshot });
+
+it("表示中の全画面地図の認証更新だけを親で処理する", async () => {
+  wrapper = mount(FullScreenMapModal, {
+    props: { isOpen: true, loadLayer: vi.fn() },
+    attachTo: document.body,
+  });
+  const frame = wrapper.get("iframe").element as HTMLIFrameElement;
+  const port = { postMessage: vi.fn(), close: vi.fn() };
+  const request = (origin: string) =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: frame.contentWindow,
+        origin,
+        data: { type: "mapSessionRefresh" },
+        ports: [port as unknown as MessagePort],
+      }),
+    );
+  request("https://another.test");
+  expect(refreshForMap).not.toHaveBeenCalled();
+  request(mapOrigin);
+  await vi.waitFor(() => expect(port.postMessage).toHaveBeenCalledExactlyOnceWith("ok"));
+  expect(refreshForMap).toHaveBeenCalledOnce();
+});
 
 it("表示中の地図からのレイヤ要求だけを処理し、閉じた後に原本を返さない", async () => {
   const records = { markers: {}, shapes: [] };

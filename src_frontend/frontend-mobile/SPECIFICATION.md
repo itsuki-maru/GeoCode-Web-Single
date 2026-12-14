@@ -37,7 +37,7 @@ frontend-mobile/
 | --- | --- | --- |
 | `/` | `AppTopMobile.vue` | トップ用ルート |
 | `/mapview` | `MapViewMobile.vue` | `/account/auth` 成功後に一覧取得を開始 |
-| `/account/login` | `auth/LoginViewMobile.vue` | 通常ログイン・TOTP認証 |
+| `/account/login` | `auth/LoginViewMobile.vue` | パスワード・TOTP認証、パスキーログイン |
 | `/account/signup` | `auth/SignupViewMobile.vue` | アカウント登録 |
 
 地図ルートの認証失敗はloginへ遷移する。ルート内のマーカー・レイヤ・画像初期取得は開始後に待機せず画面遷移する。図形取得は地図画面側でも実施する。バックエンドへの直接アクセスとVue内遷移の違いは [全体仕様](../SPECIFICATION.md) を参照。
@@ -56,7 +56,7 @@ Service Workerを登録するが、fetchの特別なキャッシュ処理はな�
 | `components/image/` | アップロード、一覧、プレビュー |
 | `components/share/`・`qrcode/` | 一時共有URL設定・表示、QRコード |
 | `components/location/` | 現在位置の共有開始・停止など |
-| `components/UserPrivacySetting.vue` | アカウント設定 |
+| `components/UserPrivacySetting.vue` | アカウント設定、パスキーの管理、パスワードログインの許可変更 |
 | `components/common/` | モーダル枠、通知、確認、進捗 |
 
 PC版の印刷モーダル、JSONインポート専用モーダル、外部サイト設定コンポーネントはこのプロジェクトにはない。PC固有機能を追加・変更する際は、モバイルにも実装があると仮定しない。
@@ -66,6 +66,12 @@ PC版の印刷モーダル、JSONインポート専用モーダル、外部サ�
 現在の地図をスナップショットとして共有する作成導線はPCの全画面地図だけに設ける。モバイルの `FullScreenMapModal` は画像プレビュー用であり、地図の共有作成画面ではない。PCで発行したURLはモバイル用の `temporary-map-mobile.html` でも保存済みデータ・中心・ズーム・背景・色分け・グループ・タイル表示を復元する。地図トップの共有一覧ではラベル・方式・期限・パスワード保護を確認でき、通常共有の新規発行と更新を行える。全画面地図の行では「更新」を無効にし、PCの全画面地図を案内する。コピーと失効はどの行でも行える。詳細は [PC UI仕様](../frontend/SPECIFICATION.md#全画面地図のスナップショット共有) と [地図スクリプト仕様](../template-scripts/SPECIFICATION.md#全画面地図の共有スナップショット) を参照する。
 
 ## 5. 状態・API
+
+[PCと共通の認証部品](../template-scripts/src/auth/)を使う。サーバーがパスキーを有効化し、指定オリジンを対応ブラウザで開くと、入力または復元したユーザー名で「パスキーでログイン」を選べる。端末での本人確認が成功すると追加のTOTP入力は不要。キャンセル時にはパスワードを送信しない。
+
+メニューのユーザー設定から「パスキーとログイン方法」を開く。パスワードログインの許可変更は本人のパスキーで確認する。禁止中は最後の鍵を削除できない。変更操作の認証応答は自動再送しない。詳細は[アカウントと認証](../../docs/ACCOUNT_AUTHENTICATION.md)を参照。
+
+「パスワード変更」は自己変更とパスワードログインの両方が許可されている場合に表示する。[PCと共通の変更フォーム](../template-scripts/src/auth/PasswordUpdateForm.vue)で登録済みパスキー（対応時の初期選択）または現在のパスワードで本人確認する。パスキー未登録・非対応時は現在のパスワードで確認する。変更完了後は再ログインを案内する。
 
 | ストア | 内容 |
 | --- | --- |
@@ -80,6 +86,8 @@ PC版の印刷モーダル、JSONインポート専用モーダル、外部サ�
 主なAPI URLは [router/urls.ts](src/router/urls.ts)、データ型は [interface.ts](src/interface.ts)。ストアはPCと別ファイルなので、フィールドや更新方法の変更は両方確認する。
 
 [axiosClient.ts](src/axiosClient.ts) はCookie付き通信を行い、FormDataのContent-Typeはブラウザに任せる。401 `token_expired` は共有Promiseで `/account/refresh` を実行し再試行する。更新失敗・refresh期限切れはログインへ戻す。再認証・トークン切り替え中は先行遷移を抑止する。
+
+認証Cookieの切り替え中にAxiosで受けた通常通信の401は、[共通のエラー処理](../template-scripts/src/auth/authErrors.ts)で識別する。先に開始した認証更新がこの間に401を返した場合も、待機していた通信を自動再送せず、地図画面などからの自動ログアウトを抑止する。本人確認のエラーは設定画面で扱う。手動ログアウトは維持する。
 
 `useLastActiveLayer` はlocalStorageの `geocode-web:last-active-layer-id` を使い、利用可能なレイヤに存在しなければmasterへ戻す。キーはPCと同名でアカウントIDを含まない。ログイン画面には `loginuser` / `loginUser` キーも存在する。地図側の保存値は [地図仕様](../template-scripts/SPECIFICATION.md) を参照する。
 

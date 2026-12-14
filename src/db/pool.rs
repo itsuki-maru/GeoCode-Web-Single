@@ -620,20 +620,43 @@ const MIGRATIONS: &[Migration] = &[
             "../../migrations/20261211090000_add_live_map_member_groups.sql"
         )],
     },
+    Migration {
+        version: 35,
+        name: "add_passkey_auth",
+        statements: &[include_str!(
+            "../../migrations/20261214090000_add_passkey_auth.sql"
+        )],
+    },
 ];
 
 /// 設定済みの本体DBを開き、既知の旧版のみ通常のマイグレーションで更新する。
 pub async fn setup_database_pool() -> Result<SqlitePool, Error> {
-    open_application_database(Path::new(&CONFIG.database_path), &CONFIG.database_url).await
+    open_application_database(Path::new(&CONFIG.database_path), &CONFIG.database_url, true).await
 }
 
 pub async fn setup_database_pool_with_settings(
     settings: &crate::model::ApplicationInitSetup,
 ) -> Result<SqlitePool, Error> {
-    open_application_database(&settings.sqlite_database_path, &settings.database_url).await
+    open_application_database(&settings.sqlite_database_path, &settings.database_url, true).await
 }
 
-async fn open_application_database(path: &Path, url: &str) -> Result<SqlitePool, Error> {
+/// 保守コマンドでは通常起動と同じファイルを照合し、更新済みのDBだけを開く。
+pub async fn open_maintenance_database(
+    settings: &crate::model::ApplicationInitSetup,
+) -> Result<SqlitePool, Error> {
+    open_application_database(
+        &settings.sqlite_database_path,
+        &settings.database_url,
+        false,
+    )
+    .await
+}
+
+async fn open_application_database(
+    path: &Path,
+    url: &str,
+    allow_upgrade: bool,
+) -> Result<SqlitePool, Error> {
     if !path.is_file() {
         return Err(Error::Protocol(format!(
             "本体DBが見つかりません。ドライブを接続するか「データの保存先」で選び直してください。 {}",
@@ -647,15 +670,17 @@ async fn open_application_database(path: &Path, url: &str) -> Result<SqlitePool,
         return Err(Error::Protocol("設定JSONの本体DBと接続URLが別のファイルを指しています。「データの保存先」で選び直してください。".into()));
     }
     let pool = SqlitePool::connect_with(options).await?;
-    if let Err(error) = validate_schema_versions(&pool, true).await {
+    if let Err(error) = validate_schema_versions(&pool, allow_upgrade).await {
         pool.close().await;
         return Err(Error::Protocol(format!(
             "このバージョンのGeoCode-Webで利用できる本体DBを指定してください。 {}　{error}",
             path.display()
         )));
     }
-    run_migrations(&pool).await?;
-    info!("The SQLite database migration...Ok");
+    if allow_upgrade {
+        run_migrations(&pool).await?;
+        info!("The SQLite database migration...Ok");
+    }
     Ok(pool)
 }
 
@@ -875,6 +900,7 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), Error> {
                 30 => Some("google_routes_settings"),
                 31 => Some("osrm_settings"),
                 34 => Some("unassign_deleted_live_map_group"),
+                35 => Some("auth_attempt_expiry"),
                 _ => None,
             };
             if let Some(name) = completion_marker {

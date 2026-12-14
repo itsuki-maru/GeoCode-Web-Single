@@ -1,4 +1,5 @@
 import analysisCss from "./advanced-map-analysis.css?inline";
+import { refreshReadOnlySession } from "./map-refresh";
 import { createProgressDialog, awaitWithAbort } from "./progress-spinner";
 import { createColoringEditor, action, node } from "./coloring-editor";
 import { createMapPresetDialogs } from "./map-preset-dialog";
@@ -130,16 +131,8 @@ export const attributeTransport: AttributeTransport = async (
     init.body = JSON.stringify(body);
   }
   let response = await fetch(path, init);
-  if (response.status === 401) {
-    const renewed = await fetch("/account/refresh", {
-      method: "POST",
-      credentials: "same-origin",
-      signal,
-      headers: { "Content-Type": "application/json" },
-      body: "{}",
-    });
-    if (renewed.ok) response = await fetch(path, init);
-  }
+  if (response.status === 401 && (await refreshReadOnlySession(signal)))
+    response = await fetch(path, init);
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     if (data?.code === "ai_account_changed" || data?.error === "ai_account_changed")

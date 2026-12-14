@@ -688,6 +688,16 @@ async fn account_handlers_cover_signup_login_profile_and_tokens() {
     let info: serde_json::Value =
         serde_json::from_slice(&bytes).expect("account info should be json");
     assert_eq!(info["is_private"], false);
+    assert_eq!(info["password_login_allowed"], true);
+    assert_eq!(info["password_login_revision"], 0);
+    assert_eq!(info["has_verified_passkey"], false);
+    let claims =
+        verify_access_token(&auth_cookie_value(login_response.headers(), "access_token")).unwrap();
+    let previous_refresh = verify_refresh_token(&auth_cookie_value(
+        login_response.headers(),
+        "refresh_token",
+    ))
+    .unwrap();
 
     let initial_auth_version: i64 = sqlx::query_scalar(
         r#"
@@ -704,7 +714,7 @@ async fn account_handlers_cover_signup_login_profile_and_tokens() {
 
     assert!(
         account_password_update_handler(
-            Extension(user_id.clone()),
+            Extension(claims.clone()),
             Extension(pool.clone()),
             Json(UpdateAccountPasswordPayload {
                 current_password: "wrong-password".to_string(),
@@ -716,7 +726,7 @@ async fn account_handlers_cover_signup_login_profile_and_tokens() {
         "incorrect current password must be rejected"
     );
     let password_response = account_password_update_handler(
-        Extension(user_id.clone()),
+        Extension(claims),
         Extension(pool.clone()),
         Json(UpdateAccountPasswordPayload {
             current_password: "password123".to_string(),
@@ -758,8 +768,18 @@ async fn account_handlers_cover_signup_login_profile_and_tokens() {
     .expect("password auth version should be returned");
     assert_eq!(password_auth_version, initial_auth_version + 1);
 
+    assert!(
+        refresh_token_handler(Extension(previous_refresh), Extension(pool.clone()))
+            .await
+            .is_err(),
+        "パスワード更新前のリフレッシュトークンから新しい認証情報を発行しない"
+    );
+    let refreshed_claims = verify_refresh_token(
+        &create_token(&user_id, 30, "refresh_token", password_auth_version).unwrap(),
+    )
+    .unwrap();
     let refresh_response =
-        refresh_token_handler(Extension(user_id.clone()), Extension(pool.clone()))
+        refresh_token_handler(Extension(refreshed_claims), Extension(pool.clone()))
             .await
             .expect("refresh token response should be built")
             .into_response();
@@ -801,7 +821,62 @@ async fn admin_handlers_cover_user_management() {
         .await
         .expect("admin should list users");
     assert!(users.contains_key(&target_id));
+    let users_json = serde_json::to_value(&users).expect("管理者向け一覧をJSONに変換できる");
+    assert!(users[&target_id].password_login_allowed);
+    assert_eq!(users[&target_id].password_login_revision, 0);
+    assert!(!users[&target_id].has_verified_passkey);
+    for user in users_json.as_object().unwrap().values() {
+        assert_eq!(user["passkey_count"], 0);
+        assert!(
+            user["passkey_revision"]
+                .as_str()
+                .is_some_and(|v| !v.is_empty())
+        );
+        for field in [
+            "password",
+            "password_hash",
+            "auth_version",
+            "totp_secret",
+            "totp_last_used_step",
+            "credential_id",
+            "passkey",
+            "passkey_ids",
+            "label",
+        ] {
+            assert!(
+                user.get(field).is_none(),
+                "管理者向け一覧に{field}を含めない"
+            );
+        }
+    }
 
+    // パスワード再設定やロック解除だけで登録済みの鍵を失効させない。
+    sqlx::query(
+        "INSERT INTO account_passkey (id,user_id,rp_id,credential_id,passkey,label)
+         VALUES ($1,$2,'old.example.org',$3,'{}','old device')",
+    )
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(&target_id)
+    .bind(vec![4_u8, 2])
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"
+        UPDATE user_model
+        SET password_login_allowed = false, password_login_revision = 1,
+            totp_secret = 'TEST-ONLY-TOTP-SECRET', totp_last_used_step = 100,
+            totp_challenge_id = $2, totp_challenge_attempts = 2,
+            totp_challenge_expires_at = $3
+        WHERE id = $1
+        "#,
+    )
+    .bind(&target_id)
+    .bind(uuid::Uuid::new_v4().to_string())
+    .bind(Utc::now().naive_utc() + chrono::Duration::minutes(3))
+    .execute(&pool)
+    .await
+    .unwrap();
     let _ = update_users_handler(
         Extension(admin_id.clone()),
         Extension(pool.clone()),
@@ -812,6 +887,20 @@ async fn admin_handlers_cover_user_management() {
     )
     .await
     .expect("admin should reset password");
+    let (pending, step): (bool, Option<i64>) = sqlx::query_as(
+        "SELECT totp_challenge_id IS NOT NULL OR totp_challenge_expires_at IS NOT NULL
+            OR totp_challenge_attempts <> 0, totp_last_used_step FROM user_model WHERE id = $1",
+    )
+    .bind(&target_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!pending);
+    assert_eq!(
+        step,
+        Some(100),
+        "パスワードの再設定でTOTPの使用履歴を消さない"
+    );
 
     sqlx::query(
         r#"
@@ -833,6 +922,14 @@ async fn admin_handlers_cover_user_management() {
     )
     .await
     .expect("admin should unlock account");
+    let Json(users) = get_users_handler(Extension(admin_id.clone()), Extension(pool.clone()))
+        .await
+        .unwrap();
+    assert!(!users[&target_id].is_locked);
+    assert!(!users[&target_id].password_login_allowed);
+    assert_eq!(users[&target_id].password_login_revision, 1);
+    assert_eq!(users[&target_id].passkey_count, 1);
+    assert!(!users[&target_id].has_verified_passkey);
 
     let created_response = create_users_handler(
         Extension(admin_id),
@@ -1460,10 +1557,12 @@ async fn totp_handlers_cover_setup_verify_login_and_disable() {
     let initial_access_token = create_token(&user_id, 30, "access_token", initial_auth_version)
         .expect("initial access token should be created");
 
-    let setup_response = totp_setup_handler(Extension(user_id.clone()), Extension(pool.clone()))
-        .await
-        .expect("totp setup should succeed")
-        .into_response();
+    let initial_claims = verify_access_token(&initial_access_token).unwrap();
+    let setup_response =
+        totp_setup_handler(Extension(initial_claims.clone()), Extension(pool.clone()))
+            .await
+            .expect("totp setup should succeed")
+            .into_response();
     assert_eq!(setup_response.status(), StatusCode::OK);
     let setup_auth_version: i64 = sqlx::query_scalar(
         r#"
@@ -1506,9 +1605,11 @@ async fn totp_handlers_cover_setup_verify_login_and_disable() {
         .expect("current token should generate");
 
     let enable_response = totp_verify_handler(
-        Extension(user_id.clone()),
+        Extension(initial_claims),
         Extension(pool.clone()),
-        Json(TotpVerifyRequest { token }),
+        Json(TotpVerifyRequest {
+            token: token.clone(),
+        }),
     )
     .await
     .expect("totp verification should enable totp")
@@ -1565,13 +1666,27 @@ async fn totp_handlers_cover_setup_verify_login_and_disable() {
         .expect("challenge_id should be present")
         .to_string();
 
+    // 有効化に使用したコードは、有効なログインチャレンジでも受け付けない。
+    let replay = token_totp_handler(
+        Extension(pool.clone()),
+        Json(TotpLoginPayload {
+            totp_token: token,
+            challenge_id: challenge_id.clone(),
+        }),
+    )
+    .await
+    .into_response();
+    assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
+    assert!(!replay.headers().contains_key(header::SET_COOKIE));
+    common::age_totp_step(&pool, &user_id).await;
+
     let login_token = totp
         .generate_current()
         .expect("login token should generate");
     let login_response = token_totp_handler(
         Extension(pool.clone()),
         Json(TotpLoginPayload {
-            totp_token: login_token,
+            totp_token: login_token.clone(),
             challenge_id: challenge_id.clone(),
         }),
     )
@@ -1594,18 +1709,17 @@ async fn totp_handlers_cover_setup_verify_login_and_disable() {
         "consumed challenge must not be reusable"
     );
 
-    assert!(
-        totp_disable_handler(
-            Extension(user_id.clone()),
+    for token in ["not-a-totp-code".to_string(), login_token] {
+        let rejected = totp_disable_handler(
+            Extension(enabled_access_claims.clone()),
             Extension(pool.clone()),
-            Json(TotpVerifyRequest {
-                token: "not-a-totp-code".to_string(),
-            }),
+            Json(TotpVerifyRequest { token }),
         )
         .await
-        .is_err(),
-        "invalid TOTP token must not disable two-factor authentication"
-    );
+        .into_response();
+        assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+        assert!(!rejected.headers().contains_key(header::SET_COOKIE));
+    }
     let auth_version_after_invalid_disable: i64 = sqlx::query_scalar(
         r#"
         SELECT
@@ -1622,8 +1736,9 @@ async fn totp_handlers_cover_setup_verify_login_and_disable() {
         auth_version_after_invalid_disable,
         enabled_access_claims.auth_version
     );
+    common::age_totp_step(&pool, &user_id).await;
     let disable_response = totp_disable_handler(
-        Extension(user_id.clone()),
+        Extension(enabled_access_claims.clone()),
         Extension(pool.clone()),
         Json(TotpVerifyRequest {
             token: totp
@@ -1660,6 +1775,50 @@ async fn totp_handlers_cover_setup_verify_login_and_disable() {
     let disabled_message: serde_json::Value =
         serde_json::from_slice(&disable_body).expect("disable response should be JSON");
     assert_eq!(disabled_message["message"], "Success TOTP 2FA disabled.");
+    let step: Option<i64> =
+        sqlx::query_scalar("SELECT totp_last_used_step FROM user_model WHERE id=$1")
+            .bind(&user_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(step, None);
+
+    // 無効化後に別の秘密鍵を登録でき、同じ30秒間でも古い鍵の履歴を引き継がない。
+    let setup = totp_setup_handler(
+        Extension(disabled_access_claims.clone()),
+        Extension(pool.clone()),
+    )
+    .await
+    .unwrap()
+    .into_response();
+    assert_eq!(setup.status(), StatusCode::OK);
+    let new_secret: String =
+        sqlx::query_scalar("SELECT totp_temp_secret FROM user_model WHERE id=$1")
+            .bind(&user_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_ne!(new_secret, temp_secret);
+    let new_totp = TOTP::new(
+        Algorithm::SHA1,
+        6,
+        1,
+        30,
+        new_secret.into_bytes(),
+        None,
+        String::new(),
+    )
+    .unwrap();
+    let enabled = totp_verify_handler(
+        Extension(disabled_access_claims),
+        Extension(pool.clone()),
+        Json(TotpVerifyRequest {
+            token: new_totp.generate_current().unwrap(),
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(enabled.status(), StatusCode::OK);
 }
 
 // 親供給モードだけオブジェクト埋め込みを省き、直接アクセスとPC/モバイルを維持する。

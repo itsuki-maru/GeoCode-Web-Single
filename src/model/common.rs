@@ -73,6 +73,10 @@ pub struct ApplicationInitSetup {
     pub cache_control: String,
     pub secure_cookie: String,
     pub service_name: String,
+    pub passkey_enabled: Option<String>,
+    pub passkey_rp_id: Option<String>,
+    pub passkey_origin: Option<String>,
+    pub passkey_trusted_proxy: Option<String>,
     pub rust_log: String,
     pub allow_user_create_account: String,
     pub allow_user_update_password: String,
@@ -146,6 +150,8 @@ pub struct AppInit {
     pub allow_user_account_create: bool,
     pub allow_user_update_password: bool,
     pub allow_origins: String,
+    pub passkey_enabled: bool,
+    pub passkey_origin: Option<String>,
 }
 
 // DB返り値格納構造体（UUID）

@@ -712,35 +712,37 @@ async function fetchWithAuth(url, options = {}) {
     credentials: "include", // `httpOnly` クッキーを送信
   });
   if (response.status === 401) {
-    try {
-      await refreshToken(); // リフレッシュトークンを取得
-      response = await fetch(url, {
-        ...options,
-        credentials: "include", // 新しいアクセストークンを送信
-      });
-    } catch (error) {
-      callParentLogin();
+    if (!(await refreshToken(options.signal))) {
+      // 親で更新した場合は、セッション失効時の遷移も親で判定する。
+      if (!usesParentSession()) callParentLogin();
       throw new Error("Session expired, please log in again");
     }
+    response = await fetch(url, { ...options, credentials: "include" });
   }
   return response;
 }
 
 // リフレッシュトークンでアクセストークンを更新する
-async function refreshToken() {
+function usesParentSession() {
+  return window.__GEOCODE_MAP_BOOTSTRAP__?.dataSource === "parent" && window.parent !== window;
+}
+
+async function refreshToken(signal) {
+  if (usesParentSession())
+    return refreshWithParent(editorParentOrigin, { runtimeId: editorRuntimeId }, signal);
   try {
     const response = await fetch("/account/refresh", {
       method: "POST",
+      signal,
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     });
 
-    if (!response.ok) {
-      throw new Error("Refresh token expired");
-    }
-  } catch (error) {
-    throw new Error("Token refresh failed");
+    return response.ok;
+  } catch {
+    signal?.throwIfAborted();
+    return false;
   }
 }
 

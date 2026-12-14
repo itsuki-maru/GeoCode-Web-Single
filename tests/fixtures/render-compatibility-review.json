@@ -1,5 +1,5 @@
 {
-  "dependency_fingerprint": "16bf2db4fbd38a2f1ec8c7474417cfe6259260d0a329c778ae3298038587d393",
+  "dependency_fingerprint": "57bcfb0766aa88ed0949a27a3edb7e8b80d1a19132ef376e2adaabf52b9a7b5c",
   "dependency_roots": [
     "tiny-skia",
     "libm",
@@ -16,7 +16,7 @@
     "res/fonts/NotoSansCJKjp-Regular.otf": "68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5",
     "res/fonts/OFL.txt": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
     "res/fonts/manifest.json": "d2f1dcff464004637f0f30c2eb5edcd09c7f8b26e236a1b0e8a53ecfb1ee431d",
-    "res/tile-render-execution.json": "2200f9939f090bb59d2656bf1ac0c25da3a41b6653e119d39d29226b4ab44e2a",
+    "res/tile-render-execution.json": "ff3a804d7cb9a50f01327442371e04aa8a6e4248ee1b7dad87b63e2259b59ccc",
     "src/local_tiles/profile.rs": "52f06441e231380f03ad6c8d7807e3de6068a99981b72933199412ef6b1b3adb",
     "src/tilegen/cancel.rs": "049f510b0399ee9d6fb95d6c05e71ce8462e17108dcb1f9ec1513516d66c2c9a",
     "src/tilegen/dataset.rs": "207262c7920abf5615f6be7d766192f49e890e03f7247a6af20caa3b046b0100",
@@ -55,7 +55,7 @@
   "format": 1,
   "golden_fingerprint": "7de5401cf3ca7082dbbcbbe3bf99987665dcdbf59dad90eae61cc7aa6336d35f",
   "normalization": "syn-rust-tokens-without-doc-v1",
-  "osm_dependency_fingerprint": "fdf90ae30e8419244f78a245df266233ad81fc13d543f0efa83f5b66c9f57013",
+  "osm_dependency_fingerprint": "0883aed56965b0c0ea8e2cca5acc760cd66b7bb13f8120d9f53d68d3aa404c5c",
   "osm_dependency_roots": [
     "tiny-skia",
     "libm",
@@ -73,11 +73,11 @@
   ],
   "review": {
     "baseline_ref": "9c30ae1",
-    "reason": "経路専用のPBF走査を追加し、既存のタイル取り込みでの地物順とタグ選別を維持した。PBF・陸域・標高の進捗計測、完成DBを上書きせずに公開する処理、ファイルIDを取得できないWindows媒体での照合を変更した。取り込み・SDK・世代管理の回帰試験が通過し、debug・releaseともに道路35枚、標準地図7枚、名称付き地図2枚の全RGBA画素が既存の基準画像と一致したため、描画契約の版を維持する。",
+    "reason": "パスキー認証の追加により共通依存のgetrandomとsubtleで有効な機能が増えた。取り込み・SDK・世代管理の回帰試験が通り、道路・標準・名称付きの固定画像と全画素が一致した。描画と保存の仕様に変更がないため描画世代を維持する。",
     "required_validation": "render_golden、standard_tile_render、carto_tile_render、取り込み・SDK・世代管理の回帰試験"
   },
   "source_scope": "src/tilegen/**/*.rs + render-profile-policy + execution-certification + fixed-golden-inputs + font-assets",
-  "standard_dependency_fingerprint": "25aee49415e65c6138f92d6f4bbd7a22cabb78dcdbf2c737ffd6ab9716039a7b",
+  "standard_dependency_fingerprint": "e90ff801c1a12122668994b476efaaf7f5c60f0728f49783145da7943e62715a",
   "standard_dependency_roots": [
     "tiny-skia",
     "libm",

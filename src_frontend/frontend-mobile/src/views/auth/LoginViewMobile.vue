@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { ref, inject } from "vue";
+import { ref, inject, onBeforeUnmount } from "vue";
+import PasskeyLoginButton from "../../../../template-scripts/src/auth/PasskeyLoginButton.vue";
 import type { Ref } from "vue";
-import { AxiosError } from "axios";
+import {
+  passwordLoginError,
+  totpLoginError,
+} from "../../../../template-scripts/src/auth/authErrors";
 import { getTokenUrl, licensesGetUrl, getTokenFromTotpUrl } from "@/router/urls";
 import { useRouter } from "vue-router";
 import apiClient from "@/axiosClient";
@@ -17,11 +21,7 @@ const isShowMemoIcon = inject("isShowMemoIcon") as Ref<boolean>;
 // サインアップ・ログイン画面では非表示にする
 isShowMemoIcon.value = false;
 
-// 地図画面へ遷移するためのルーター。
 const router = useRouter();
-const homeRedirect = (): void => {
-  router.push("/mapview");
-};
 
 // 処理結果のメッセージ表示モーダル
 const isMessageModal = ref(false);
@@ -38,11 +38,33 @@ const messageModalOpenClose = (message: string): void => {
 
 const isTotpPostModal = ref(false);
 const challengeId = ref("");
+const submitting = ref(false);
+const passkeyPending = ref(false);
+let disposed = false;
+onBeforeUnmount(() => {
+  disposed = true;
+});
+
+const finishLogin = async (username: string) => {
+  if (disposed || !username) return;
+  submitting.value = true;
+  try {
+    loginInfo.value.password = "";
+    token.value = "";
+    localStorage.setItem("loginuser", username);
+    localStorage.removeItem("loginUser");
+    authStore.login();
+    isShowMemoIcon.value = true;
+    await router.push("/mapview");
+  } finally {
+    submitting.value = false;
+  }
+};
 const loginPost = async (): Promise<void> => {
   const username = loginInfo.value.username;
   const password = loginInfo.value.password;
 
-  if (username == "" || password == "") {
+  if (submitting.value || passkeyPending.value || isTotpPostModal.value || !username || !password) {
     return;
   }
 
@@ -51,56 +73,32 @@ const loginPost = async (): Promise<void> => {
     password: password,
   };
 
+  submitting.value = true;
   try {
     // Cookie の保存設定。
     const response = await apiClient.post(getTokenUrl, payload);
 
     const isTotp = response.data["totp_required"];
     if (isTotp) {
+      loginInfo.value.password = "";
+      token.value = "";
       isTotpPostModal.value = true;
       challengeId.value = response.data["challenge_id"];
       return;
     }
 
-    // ログインユーザー名をローカルストレージに保存
-    localStorage.setItem("loginuser", username);
-    authStore.login();
-
-    // ログインに成功したらメモ機能アイコンを表示状態に変更
-    isShowMemoIcon.value = true;
-
-    homeRedirect();
+    if (response.data.success !== false) await finishLogin(response.data.user);
   } catch (error) {
-    if (apiClient.isAxiosError(error)) {
-      // エラーオブジェクトがAxiosError型であることが保証
-      const axiosError = error as AxiosError<any>;
-      if (axiosError.response) {
-        const errorStatus = axiosError.response.data["error"];
-        if (errorStatus === "unauthorized error: Unauthorized") {
-          messageModalOpenClose("パスワードかユーザー名が間違っています。");
-        } else if (errorStatus === "unauthorized error: LockedAccount") {
-          messageModalOpenClose("アカウントがロックされています。");
-        } else if (errorStatus === "unauthorized error: PleaseWait") {
-          messageModalOpenClose("複数回の間違いにより、時間制限が設定されています。");
-        } else if (errorStatus === "unauthorized error: UnauthorizedPleaseWait") {
-          messageModalOpenClose(
-            "複数回の間違いがあったため、時間をおいてから再度ログインしてください。",
-          );
-        } else if (errorStatus === "unauthorized error: Locked") {
-          messageModalOpenClose(
-            "複数回の失敗により、アカウントがロックされました。管理者に連絡してください。",
-          );
-        } else {
-          messageModalOpenClose("パスワードかユーザー名が間違っています。");
-        }
-      }
-    }
+    loginInfo.value.password = "";
+    messageModalOpenClose(passwordLoginError(error));
+  } finally {
+    submitting.value = false;
   }
 };
 
 const token = ref("");
 const tokenPost = async (): Promise<void> => {
-  if (token.value === "") {
+  if (submitting.value || passkeyPending.value || !challengeId.value || !token.value) {
     return;
   }
 
@@ -109,38 +107,21 @@ const tokenPost = async (): Promise<void> => {
     challenge_id: challengeId.value,
   };
 
+  submitting.value = true;
   try {
     const response = await apiClient.post(getTokenFromTotpUrl, data);
 
-    // ログインユーザー名とデバイスIDをローカルストレージに保存
-    localStorage.setItem("loginUser", response.data["user"]);
-    authStore.login();
-    // ログインに成功したらメモ機能アイコンを表示状態に変更
-    isShowMemoIcon.value = true;
-
-    homeRedirect();
+    if (response.data.success !== false) await finishLogin(response.data.user);
   } catch (error) {
-    if (apiClient.isAxiosError(error)) {
-      // エラーオブジェクトがAxiosError型であることが保証
-      const axiosError = error as AxiosError<any>;
-      if (axiosError.response) {
-        const errorStatus = axiosError.response.data["error"];
-        console.log(errorStatus);
-
-        if (errorStatus === "unauthorized error: NoAuth") {
-          messageModalOpenClose("トークンが不正です。");
-        } else if (errorStatus === "unauthorized error: Time Over.") {
-          messageModalOpenClose("時間切れとなりました。再度ログインしてください。");
-          isTotpPostModal.value = false;
-        } else if (errorStatus === "unauthorized error: NoBasicAuth") {
-          messageModalOpenClose("不正な操作です。");
-        } else {
-          messageModalOpenClose("パスワードかユーザー名が間違っています。");
-        }
-      }
+    token.value = "";
+    const { message, discardChallenge } = totpLoginError(error);
+    if (discardChallenge) {
+      challengeId.value = "";
+      isTotpPostModal.value = false;
     }
-    loginInfo.value.password = "";
-    localStorage.setItem("loginUser", "");
+    messageModalOpenClose(message);
+  } finally {
+    submitting.value = false;
   }
 };
 
@@ -149,7 +130,7 @@ interface typeLogin {
   password: string;
 }
 
-let lastLoginUser = localStorage.getItem("loginuser");
+const lastLoginUser = localStorage.getItem("loginuser") || localStorage.getItem("loginUser");
 const loginInfoInit: typeLogin = {
   username: "",
   password: "",
@@ -177,6 +158,7 @@ const loginInfo = ref(loginInfoInit);
           placeholder="Username"
           autocomplete="username"
           required
+          :readonly="submitting || isTotpPostModal"
           v-model="loginInfo.username"
         /><br />
         <input
@@ -189,9 +171,23 @@ const loginInfo = ref(loginInfoInit);
           placeholder="Password"
           autocomplete="current-password"
           required
+          :disabled="submitting || passkeyPending || isTotpPostModal"
           v-model="loginInfo.password"
         /><br />
-        <button type="submit" class="btn btn-primary btn-block btn-large">ログイン</button>
+        <button
+          type="submit"
+          class="btn btn-primary btn-block btn-large"
+          :disabled="submitting || passkeyPending || isTotpPostModal"
+        >
+          ログイン
+        </button>
+        <PasskeyLoginButton
+          :username="loginInfo.username"
+          :disabled="submitting || isTotpPostModal"
+          @pending="passkeyPending = $event"
+          @login="finishLogin"
+          @error="messageModalOpenClose"
+        />
         <p>
           <RouterLink to="/account/signup" v-if="isAllowUserCreateAccount"
             >アカウントを作成しますか？</RouterLink
@@ -208,7 +204,13 @@ const loginInfo = ref(loginInfoInit);
           <!-- v-on:submit.prevent="メソッド"でリロード回避 -->
           <form method="post" v-on:submit.prevent="tokenPost">
             <input v-model="token" maxlength="6" required />
-            <button type="submit" class="btn btn-primary btn-block btn-large">送信</button>
+            <button
+              type="submit"
+              class="btn btn-primary btn-block btn-large"
+              :disabled="submitting"
+            >
+              送信
+            </button>
           </form>
         </div>
       </div>
@@ -421,9 +423,10 @@ body {
   position: absolute;
   top: 45%;
   left: 50%;
-  margin: -150px 0 0 -150px;
-  width: 300px;
-  height: 300px;
+  transform: translate(-50%, -50%);
+  width: min(300px, calc(100vw - 32px));
+  max-height: 85dvh;
+  overflow-y: auto;
 }
 
 .login h2 {

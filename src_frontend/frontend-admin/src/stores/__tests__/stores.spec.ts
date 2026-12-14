@@ -17,6 +17,11 @@ const user = (id: string) => ({
   create_at: "2026-01-01T00:00:00.000Z",
   is_superuser: id === "2",
   is_locked: id === "1",
+  password_login_allowed: id === "2",
+  password_login_revision: 1,
+  has_verified_passkey: id === "1",
+  passkey_count: 2,
+  passkey_revision: "revision-" + id,
 });
 
 beforeEach(() => {
@@ -37,12 +42,16 @@ describe("認証・アプリケーション初期化ストア", () => {
     const store = useApplicationInitStore();
     store.appInitData = {
       appTitle: "temporary",
+      passkeyEnabled: true,
+      passkeyOrigin: "https://example.com",
       allowUserAccountCreate: true,
       allowOrigins: "*",
     };
     store.clear();
     expect(store.appInitData).toEqual({
       appTitle: "",
+      passkeyEnabled: false,
+      passkeyOrigin: null,
       allowUserAccountCreate: false,
       allowOrigins: "",
     });
@@ -52,6 +61,8 @@ describe("認証・アプリケーション初期化ストア", () => {
     axiosGet.mockResolvedValue({
       data: {
         app_title: "GeoCode",
+        passkey_enabled: true,
+        passkey_origin: "https://example.com",
         allow_user_account_create: true,
         allow_origins: "https://example.com",
       },
@@ -60,6 +71,8 @@ describe("認証・アプリケーション初期化ストア", () => {
     await store.init();
     expect(store.appInitData).toEqual({
       appTitle: "GeoCode",
+      passkeyEnabled: true,
+      passkeyOrigin: "https://example.com",
       allowUserAccountCreate: true,
       allowOrigins: "https://example.com",
     });
@@ -88,6 +101,21 @@ describe("ユーザーストア", () => {
     store.usersList.set("old", user("old"));
     await store.initList();
     expect([...store.usersList.keys()]).toEqual(["3"]);
+  });
+
+  it("再取得の応答が前後しても最新の位置共有権限を維持する", async () => {
+    const store = useUsersStore();
+    const response = (allowed: boolean) => ({
+      data: { first: { ...user("1"), can_share_live_location: allowed } },
+    });
+    let finish!: (value: ReturnType<typeof response>) => void;
+    api.get.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const earlier = store.initList();
+    api.get.mockResolvedValueOnce(response(true));
+    await store.initList();
+    finish(response(false));
+    await earlier;
+    expect(store.getById("1").can_share_live_location).toBe(true);
   });
 
   it("API失敗をログへ記録して内部で処理する", async () => {

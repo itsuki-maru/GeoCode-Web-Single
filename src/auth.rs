@@ -7,6 +7,18 @@ use jsonwebtoken::{
     DecodingKey, EncodingKey, Header, Validation, decode, encode, errors::ErrorKind,
 };
 
+pub(crate) mod attempts;
+pub(crate) mod password;
+
+pub(crate) fn keyed_hash(domain: &str, input: &[u8]) -> Vec<u8> {
+    use ring::hmac;
+    let root = hmac::Key::new(hmac::HMAC_SHA256, CONFIG.secret_key.as_bytes());
+    let key = hmac::sign(&root, domain.as_bytes());
+    hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key.as_ref()), input)
+        .as_ref()
+        .to_vec()
+}
+
 pub fn create_token(
     user_id: &String,
     minutes: i64,
@@ -168,7 +180,7 @@ mod tests {
     use super::*;
     use uuid::Uuid;
 
-    fn initialize_test_config() {
+    pub(super) fn initialize_test_config() {
         let values = [
             ("APP_TITLE", "GeoCode Test"),
             ("CREATEDATABASE_PATH", "./ci.sqlite"),

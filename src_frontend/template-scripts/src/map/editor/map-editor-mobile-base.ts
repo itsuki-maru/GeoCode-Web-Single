@@ -410,6 +410,7 @@ let markers = {};
 // Leaflet.markerclusterの使用
 const routeSearch = createRouteSearch({
   map,
+  refreshSession: (signal) => refreshToken(signal),
   leaflet: L,
   basemap: () => basemapController.getState(),
   osrmModes: window.__GEOCODE_MAP_BOOTSTRAP__.osrmModes,

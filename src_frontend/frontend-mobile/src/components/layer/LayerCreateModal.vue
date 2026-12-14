@@ -6,6 +6,7 @@ import BaseModal from "@/components/common/BaseModal.vue";
 import { useLayersStore } from "@/stores/layers";
 import { addLayerUrl } from "@/router/urls";
 import apiClient from "@/axiosClient";
+import { isTokenRotationError } from "../../../../template-scripts/src/auth/authErrors";
 
 defineProps<{
   isOpen: boolean;
@@ -47,6 +48,10 @@ const layerAdd = async (): Promise<void> => {
             console.error("Add Layer Error.", axiosError.response.data);
             break;
           case 401:
+            if (isTokenRotationError(error)) {
+              emit("message", "レイヤを作成できませんでした。もう一度お試しください。");
+              break;
+            }
             console.error("No token provided.", axiosError.response.data);
             emit("loginRedirect");
             break;

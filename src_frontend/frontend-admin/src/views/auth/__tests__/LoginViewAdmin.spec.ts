@@ -29,7 +29,7 @@ describe("管理者ログイン画面", () => {
   });
 
   it("認証情報を送信してログイン後にユーザー一覧を開く", async () => {
-    dependencies.post.mockResolvedValue({ data: {} });
+    dependencies.post.mockResolvedValue({ data: { success: true, totp_required: false } });
     const wrapper = mount(LoginViewAdmin);
     await wrapper.get('input[name="u"]').setValue("admin");
     await wrapper.get('input[name="p"]').setValue("password123");
@@ -42,6 +42,40 @@ describe("管理者ログイン画面", () => {
       password: "password123",
     });
     expect(dependencies.push).toHaveBeenCalledWith("/users/list");
+  });
+
+  it.each([{ success: false, totp_required: true }, { success: true, totp_required: true }, {}])(
+    "認証未完了の場合は通常のログイン画面を案内する",
+    async (data) => {
+      dependencies.post.mockResolvedValue({ data });
+      const wrapper = mount(LoginViewAdmin);
+      await wrapper.get('input[name="u"]').setValue("admin");
+      const password = wrapper.get<HTMLInputElement>('input[name="p"]');
+      await password.setValue("password123");
+      await wrapper.get("form").trigger("submit");
+      await flushPromises();
+      expect(password.element.value).toBe("");
+      expect(wrapper.text()).toContain("ログインは完了していません");
+      expect(wrapper.get('a[href="/index"]').text()).toContain("パスキー");
+      expect(dependencies.push).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["1", "1秒"],
+    ["120", "2分"],
+  ])("TOTP発行前の429ではログインせず、待機時間%s秒を案内する", async (seconds, duration) => {
+    dependencies.post.mockRejectedValue({
+      response: { status: 429, headers: { "retry-after": seconds } },
+    });
+    const wrapper = mount(LoginViewAdmin);
+    await wrapper.get('input[name="u"]').setValue("admin");
+    await wrapper.get('input[name="p"]').setValue("password123");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.text()).toContain(`あと${duration}ほど待ってから再度ログイン`);
+    expect(dependencies.post).toHaveBeenCalledOnce();
+    expect(dependencies.push).not.toHaveBeenCalled();
   });
 
   it("認証失敗時にパスワードをクリアしてエラーを表示する", async () => {
@@ -58,7 +92,7 @@ describe("管理者ログイン画面", () => {
     expect(wrapper.get("#overlay-message").attributes("style") ?? "").not.toContain(
       "display: none",
     );
-    expect(wrapper.text()).toContain("パスワードかユーザー名が間違っています。");
+    expect(wrapper.text()).toContain("ログインできませんでした。");
 
     await wrapper.get(".btn-modal-yes").trigger("click");
     expect(wrapper.get("#overlay-message").attributes("style")).toContain("display: none");

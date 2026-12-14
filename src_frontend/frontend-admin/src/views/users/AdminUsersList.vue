@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { AxiosError } from "axios";
 import apiClient from "@/axiosClient";
@@ -13,6 +13,9 @@ import {
 } from "@/router/urls";
 import { assetsUrl } from "@/setting";
 import { useUsersStore } from "@/stores/users";
+import { useApplicationInitStore } from "@/stores/appInits";
+import PermissionSwitch from "../../../../template-scripts/src/auth/PermissionSwitch.vue";
+import PasswordLoginDialog from "./PasswordLoginDialog.vue";
 import BaseModal from "@/components/common/BaseModal.vue";
 import ConfirmModal from "@/components/common/ConfirmModal.vue";
 import MessageModal from "@/components/common/MessageModal.vue";
@@ -26,6 +29,33 @@ const router = useRouter();
 const usersStore = useUsersStore();
 const userList = computed((): Map<string, UserData> => usersStore.usersList);
 const currentUser = ref("");
+const operatorId = ref("");
+const appInit = useApplicationInitStore();
+const authChange = ref<{
+  target: UserData;
+  action: "password_login" | "revoke_all_passkeys";
+}>();
+const refreshingUsers = ref(false);
+const showPasswordLogin = computed(
+  () =>
+    appInit.appInitData.passkeyEnabled ||
+    [...userList.value.values()].some((user) => user.password_login_allowed === false),
+);
+const canChangePasswordLogin = (user: UserData): boolean =>
+  !refreshingUsers.value &&
+  !usersStore.listError &&
+  user.id !== operatorId.value &&
+  (!user.password_login_allowed ||
+    (appInit.appInitData.passkeyEnabled && user.has_verified_passkey));
+
+const canRevoke = (user: UserData): boolean =>
+  !refreshingUsers.value &&
+  !usersStore.listError &&
+  !!operatorId.value &&
+  user.id !== operatorId.value &&
+  user.password_login_allowed === true &&
+  user.passkey_count > 0 &&
+  !!user.passkey_revision;
 
 const isMessageModal = ref(false);
 const messageText = ref("");
@@ -53,26 +83,59 @@ const closeMessage = (): void => {
   messageText.value = "";
 };
 
+const copiedId = ref("");
+let copyTimer: number | undefined;
+onBeforeUnmount(() => window.clearTimeout(copyTimer));
+
+const copyUserId = async (id: string): Promise<void> => {
+  try {
+    await navigator.clipboard.writeText(id);
+    window.clearTimeout(copyTimer);
+    copiedId.value = id;
+    copyTimer = window.setTimeout(() => {
+      copiedId.value = "";
+    }, 2000);
+  } catch {
+    copiedId.value = "";
+    showMessage(`コピーできませんでした。次のユーザーIDを手動でコピーしてください。 ${id}`);
+  }
+};
+
 const getDateForDateTime = (dateTimeString: string): string => dateTimeString.split("T")[0] ?? "";
 
 const getCurrentUser = async (): Promise<void> => {
   try {
     const response = await apiClient.get(getUserUrl);
     currentUser.value = response.data["username"];
+    operatorId.value = response.data["id"];
   } catch {
     await router.push("/account/login");
   }
 };
 
+const finishAuthChange = async (message: string): Promise<void> => {
+  authChange.value = undefined;
+  showMessage(message);
+  refreshingUsers.value = true;
+  await usersStore.initList();
+  refreshingUsers.value = false;
+};
+
+const pendingLocationUpdates = reactive(new Set<string>());
 const updateLiveLocationPermission = async (userId: string, enabled: boolean): Promise<void> => {
+  if (pendingLocationUpdates.has(userId)) return;
+  pendingLocationUpdates.add(userId);
   try {
     await apiClient.put(`${liveLocationPermissionUrl}${userId}/live-location-permission`, {
       enabled,
     });
+    const user = userList.value.get(userId);
+    if (user) user.can_share_live_location = enabled;
   } catch {
     showMessage("現在位置共有の許可を更新できませんでした。");
   } finally {
     await usersStore.initList();
+    pendingLocationUpdates.delete(userId);
   }
 };
 
@@ -136,6 +199,8 @@ const updateUser = async (): Promise<void> => {
     newPasswordRef.value = "";
     checkPasswordRef.value = "";
     showMessage("更新しました。");
+    // パスワード更新によって一括失効の確認用の版も変わる。
+    await usersStore.initList();
   } catch {
     showUpdateUserCheckContent.value = false;
     showMessage("更新に失敗しました。");
@@ -191,7 +256,7 @@ const signupPost = async (): Promise<void> => {
   }
 };
 
-if (userList.value.size === 0) void usersStore.initList();
+void usersStore.initList();
 void getCurrentUser();
 </script>
 
@@ -201,7 +266,7 @@ void getCurrentUser();
       <div>
         <h1 id="users-title">ユーザー管理</h1>
         <p class="page-description">
-          アカウントの作成、パスワード更新、ロック状態と位置共有権限を管理します。
+          アカウントの作成、ログイン方法、ロック状態と位置共有権限を管理します。
         </p>
         <p v-if="currentUser" class="current-user">ログイン中: {{ currentUser }}</p>
       </div>
@@ -221,23 +286,59 @@ void getCurrentUser();
         <h2>登録ユーザー</h2>
         <span>{{ userList.size }}件</span>
       </div>
+      <span class="sr-only" role="status">{{
+        copiedId ? "ユーザーIDをコピーしました。" : ""
+      }}</span>
+      <div v-if="usersStore.listError" class="table-summary" role="alert">
+        最新の一覧を取得できませんでした。再読み込みして登録状況をご確認ください。
+        <button type="button" class="button-secondary btn-table" @click="usersStore.initList()">
+          再読み込み
+        </button>
+      </div>
       <div class="table-scroll">
         <table>
           <thead>
             <tr>
-              <th>ID</th>
               <th>ユーザー名</th>
               <th>作成日</th>
               <th>権限</th>
               <th>状態</th>
+              <th v-if="showPasswordLogin">パスワードログイン</th>
               <th>位置共有</th>
-              <th><span class="sr-only">操作</span></th>
+              <th class="actions-heading">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="[id, user] in userList" :key="id">
-              <td class="id-cell">{{ user.id }}</td>
-              <td class="username-cell">{{ user.username }}</td>
+              <td class="username-cell">
+                <button
+                  type="button"
+                  class="copy-id"
+                  :class="{ copied: copiedId === user.id }"
+                  :title="`${user.id}（クリックでIDをコピー）`"
+                  :aria-label="`${user.username}のユーザーIDをコピー（${user.id}）`"
+                  @click="copyUserId(user.id)"
+                >
+                  <span>{{ user.username }}</span>
+                  <svg
+                    aria-hidden="true"
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path v-if="copiedId === user.id" d="m4 12 5 5L20 6" />
+                    <g v-else>
+                      <rect x="8" y="8" width="13" height="13" rx="2" />
+                      <path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2" />
+                    </g>
+                  </svg>
+                </button>
+              </td>
               <td>{{ getDateForDateTime(user.create_at) }}</td>
               <td>
                 <span class="status-badge" :class="user.is_superuser ? 'is-admin' : 'is-standard'">
@@ -248,24 +349,49 @@ void getCurrentUser();
                 <span class="status-badge" :class="user.is_locked ? 'is-locked' : 'is-active'">
                   {{ user.is_locked ? "ロック中" : "有効" }}
                 </span>
+                <button
+                  v-if="user.is_locked"
+                  type="button"
+                  class="button-secondary btn-table unlock-button"
+                  @click="unlockUserRequest(user.id)"
+                >
+                  ロック解除
+                </button>
               </td>
-              <td>
-                <label class="permission-control">
-                  <input
-                    type="checkbox"
-                    :checked="user.can_share_live_location"
-                    :aria-label="`${user.username}の現在位置共有を許可`"
-                    @change="
-                      updateLiveLocationPermission(
-                        user.id,
-                        ($event.target as HTMLInputElement).checked,
-                      )
-                    "
+              <td v-if="showPasswordLogin" class="login-policy">
+                <template v-if="operatorId && typeof user.password_login_allowed === 'boolean'">
+                  <PermissionSwitch
+                    :allowed="user.password_login_allowed"
+                    :disabled="!canChangePasswordLogin(user)"
+                    :aria-label="`${user.username}のパスワードログインを変更`"
+                    @click="authChange = { target: user, action: 'password_login' }"
                   />
-                  <span>{{ user.can_share_live_location ? "許可" : "不許可" }}</span>
-                </label>
+                  <a v-if="user.id === operatorId" href="/index">自分の設定へ</a>
+                  <span
+                    v-else-if="
+                      !usersStore.listError && !refreshingUsers && !canChangePasswordLogin(user)
+                    "
+                    class="field-help"
+                  >
+                    {{
+                      appInit.appInitData.passkeyEnabled
+                        ? "パスキーの利用実績が必要です"
+                        : "パスキー停止中"
+                    }}
+                  </span>
+                </template>
+                <span v-else>—</span>
               </td>
-              <td>
+              <td class="location-policy">
+                <PermissionSwitch
+                  :allowed="user.can_share_live_location"
+                  off-label="不許可"
+                  :aria-label="`${user.username}の現在位置共有を許可`"
+                  :disabled="pendingLocationUpdates.has(user.id)"
+                  @click="updateLiveLocationPermission(user.id, !user.can_share_live_location)"
+                />
+              </td>
+              <td class="actions-cell">
                 <div class="row-actions">
                   <button
                     type="button"
@@ -275,23 +401,49 @@ void getCurrentUser();
                     パスワード更新
                   </button>
                   <button
-                    v-if="user.is_locked"
+                    v-if="Number.isSafeInteger(user.passkey_count)"
                     type="button"
                     class="button-secondary btn-table"
-                    @click="unlockUserRequest(user.id)"
+                    :disabled="!canRevoke(user)"
+                    :aria-label="`${user.username}のパスキーをすべて失効（${user.passkey_count}件）`"
+                    @click="authChange = { target: user, action: 'revoke_all_passkeys' }"
                   >
-                    ロック解除
+                    パスキーをすべて失効（{{ user.passkey_count }}件）
                   </button>
                 </div>
+                <template
+                  v-if="
+                    operatorId && Number.isSafeInteger(user.passkey_count) && user.passkey_count > 0
+                  "
+                >
+                  <span v-if="user.id === operatorId" class="field-help">
+                    自分の一括失効は別の管理者に依頼してください。
+                  </span>
+                  <span v-else-if="!user.password_login_allowed" class="field-help">
+                    先にパスワードログインを許可してください。
+                  </span>
+                </template>
               </td>
             </tr>
             <tr v-if="userList.size === 0">
-              <td colspan="7" class="empty-state">登録ユーザーはありません。</td>
+              <td :colspan="showPasswordLogin ? 7 : 6" class="empty-state">
+                登録ユーザーはありません。
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
     </div>
+
+    <PasswordLoginDialog
+      v-if="authChange"
+      :key="`${authChange.action}-${authChange.target.id}`"
+      :target="authChange.target"
+      :action="authChange.action"
+      :operator="currentUser"
+      @close="authChange = undefined"
+      @finish="finishAuthChange"
+    />
 
     <BaseModal
       :is-open="showUpdateUserContent"
@@ -303,6 +455,12 @@ void getCurrentUser();
       <h2 id="password-update-title" class="modal-title">パスワード更新</h2>
       <p class="modal-description">
         対象ユーザー: <strong>{{ updateUserData.username }}</strong>
+      </p>
+      <p
+        v-if="userList.get(updateUserData.id)?.password_login_allowed === false"
+        class="field-help"
+      >
+        パスワードを更新しても、パスワードログインは禁止のままです。
       </p>
       <form class="modal-form" @submit.prevent="openUpdateCheckModal">
         <label class="field">
@@ -432,7 +590,7 @@ table {
 }
 th,
 td {
-  padding: 13px 14px;
+  padding: 13px 11px;
   border-bottom: 1px solid #e5e9ef;
   text-align: left;
   vertical-align: middle;
@@ -453,14 +611,38 @@ tbody tr:hover {
 tbody tr:last-child td {
   border-bottom: 0;
 }
-.id-cell {
-  color: var(--admin-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 0.82rem;
-}
 .username-cell {
+  min-width: 7.5rem;
+  white-space: normal;
+}
+.copy-id {
+  max-width: 100%;
+  min-height: 34px;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
   color: #111827;
   font-weight: 650;
+  text-align: left;
+}
+.copy-id span {
+  overflow-wrap: anywhere;
+}
+.copy-id svg {
+  flex: none;
+}
+.copy-id:not(:hover, :focus-visible, .copied) svg {
+  color: var(--admin-text-muted);
+}
+.copy-id:hover,
+.copy-id:focus-visible {
+  color: var(--admin-primary);
+  background: transparent;
+}
+.copy-id.copied {
+  color: var(--admin-success);
 }
 .status-badge {
   display: inline-flex;
@@ -486,20 +668,39 @@ tbody tr:last-child td {
   color: #176b4d;
   background: #e2f2ea;
 }
-.permission-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  cursor: pointer;
+.location-policy {
+  --switch-label-width: 3em;
 }
-.permission-control span {
-  color: var(--admin-text-muted);
+.location-policy,
+.login-policy {
   font-size: 0.82rem;
+}
+.login-policy a,
+.login-policy .field-help {
+  display: block;
+  white-space: normal;
+  text-wrap: balance;
+}
+.unlock-button {
+  display: flex;
+  margin-top: 4px;
+}
+.actions-heading {
+  width: 1%;
 }
 .row-actions {
   display: flex;
-  justify-content: flex-end;
   gap: 8px;
+}
+.row-actions button {
+  flex: none;
+  white-space: nowrap;
+}
+.actions-cell .field-help {
+  display: block;
+  margin-top: 4px;
+  white-space: normal;
+  text-wrap: balance;
 }
 .btn-table {
   min-height: 34px;
@@ -536,10 +737,7 @@ tbody tr:last-child td {
   }
   th,
   td {
-    padding: 11px 12px;
-  }
-  .row-actions {
-    justify-content: flex-start;
+    padding: 11px;
   }
 }
 </style>

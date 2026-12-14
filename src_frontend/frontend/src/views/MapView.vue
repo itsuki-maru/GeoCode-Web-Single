@@ -17,6 +17,7 @@ import { useMapObjectStore } from "@/stores/mapobjects";
 import type { RecordOwnership } from "@/stores/map-record-cache";
 import { useShapeStore } from "@/stores/shapes";
 import { useAuthStore } from "@/stores/auth";
+import { isTokenRotationError } from "../../../template-scripts/src/auth/authErrors";
 import { mapPersistence, verifiedMapSession } from "@/stores/map-persistence";
 import {
   MapScopeSnapshot,
@@ -207,7 +208,11 @@ const getMasterLayerId = async (): Promise<void> => {
   } catch (error) {
     if (!startupCurrent()) return;
     console.error(error);
-    if (apiClient.isAxiosError(error) && error.response?.status === 401) {
+    if (
+      apiClient.isAxiosError(error) &&
+      error.response?.status === 401 &&
+      !isTokenRotationError(error)
+    ) {
       await loginRedirect();
     } else {
       showMessage("地図の初期情報を取得できませんでした。再読み込みしてください。");
@@ -542,9 +547,15 @@ const reloadMap = async (
   } catch (error) {
     if (!isCurrent()) return false;
     isMapFrameLoading.value = false;
-    if (apiClient.isAxiosError(error) && (error as AxiosError).response?.status === 401)
+    if (
+      apiClient.isAxiosError(error) &&
+      error.response?.status === 401 &&
+      !isTokenRotationError(error)
+    ) {
       authStore.logout();
-    else await restoreDisplay();
+    } else {
+      await restoreDisplay();
+    }
     throw error;
   } finally {
     releaseMarkers();
@@ -1299,7 +1310,7 @@ const exportJsonData = async (): Promise<void> => {
     link.remove();
     setTimeout(() => window.URL.revokeObjectURL(downloadUrl), 60000);
   } catch (error) {
-    if (apiClient.isAxiosError(error)) {
+    if (apiClient.isAxiosError(error) && !isTokenRotationError(error)) {
       const axiosError = error as AxiosError;
       if (axiosError.response) {
         switch (axiosError.response.status) {
@@ -1329,8 +1340,6 @@ const exportJsonData = async (): Promise<void> => {
 // --- ユーザーのプライバシー設定 ---
 const userSettingModalRef = ref<{
   openCloseUserSettingModal: () => void;
-  isUserPrivate: boolean;
-  isInitialized: boolean;
 } | null>(null);
 
 const userPrivacySettingFunction = () => {
@@ -1338,22 +1347,6 @@ const userPrivacySettingFunction = () => {
 };
 
 defineExpose({ openUserPrivacySettings: userPrivacySettingFunction });
-
-watch(
-  () => userSettingModalRef.value?.isUserPrivate,
-  (newValue) => {
-    if (!userSettingModalRef.value?.isInitialized) return;
-    if (newValue) {
-      showMessage(
-        "プライバシーモードが ON になりました。他のユーザーはあなたのデータにアクセスできません。",
-      );
-    } else {
-      showMessage(
-        "プライバシーモードが OFF になりました。 他のユーザーにあなたの画像などをシェアすることができます。",
-      );
-    }
-  },
-);
 
 // --- 地図オブジェクトの検索（MapToolbar からエクスポート） ---
 const mapToolbarRef = ref<InstanceType<typeof MapToolbar> | null>(null);
@@ -1840,7 +1833,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
     @retrySync="syncJsonImportView"
   />
 
-  <UserPrivacySetting ref="userSettingModalRef" />
+  <UserPrivacySetting ref="userSettingModalRef" @message="showMessage" />
 
   <MessageModal :isOpen="isMessageModal" :message="messageText" @close="closeMessage" />
 
