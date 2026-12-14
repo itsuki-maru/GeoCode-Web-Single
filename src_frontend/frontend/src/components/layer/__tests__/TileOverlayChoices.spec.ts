@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import TileOverlayChoices from "../TileOverlayChoices.vue";
+import { markTokenRotationError } from "../../../../../template-scripts/src/auth/authErrors";
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), isAxiosError: vi.fn(() => false) }));
 vi.mock("@/axiosClient", () => ({ default: api }));
 beforeEach(() => {
@@ -16,6 +17,20 @@ beforeEach(() => {
   });
 });
 describe("重ね合わせタイルの選択", () => {
+  it("Cookie更新中の401だけはログイン画面に戻さず再読み込みできる", async () => {
+    const error = { response: { status: 401 } };
+    markTokenRotationError(error);
+    api.isAxiosError.mockReturnValueOnce(true).mockReturnValueOnce(true);
+    api.get.mockRejectedValueOnce(error).mockRejectedValueOnce({ response: { status: 401 } });
+    const wrapper = mount(TileOverlayChoices);
+    await flushPromises();
+    expect(wrapper.emitted("loginRedirect")).toBeUndefined();
+    await wrapper.get('[role="alert"] button').trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("loginRedirect")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
   it("保存後に登録解除を通知し、失敗した選択は元に戻す", async () => {
     const wrapper = mount(TileOverlayChoices);
     await flushPromises();

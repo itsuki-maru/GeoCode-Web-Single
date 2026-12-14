@@ -72,6 +72,22 @@ describe("リクエストインターセプター", () => {
 });
 
 describe("レスポンスインターセプター", () => {
+  it.each([
+    "/account/token",
+    "/account/passkeys/reauth/start",
+    "/admin/users/2/password-login",
+    "/admin/users/2/passkeys/revoke-all",
+  ])("%s でトークンを更新しても認証情報を再送しない", async (url) => {
+    state.post.mockResolvedValue({ data: {} });
+    const error = {
+      response: { status: 401, data: { error: "token_expired" } },
+      config: { url },
+    };
+    await expect(state.responseHandler!(error)).rejects.toBe(error);
+    expect(state.post).toHaveBeenCalledWith("/account/refresh");
+    expect(state.request).not.toHaveBeenCalled();
+    expect(state.logout).not.toHaveBeenCalled();
+  });
   it("期限切れトークンを更新して元のリクエストを再試行する", async () => {
     state.post.mockResolvedValue({ data: {} });
     state.request.mockResolvedValue({ data: "retried" });

@@ -1,12 +1,9 @@
 use crate::auth::{
-    build_auth_cookie_response, create_token, refresh_access_token, with_auth_cookies,
+    attempts::Scope, build_auth_cookie_response, refresh_access_token, with_auth_cookies,
 };
 use crate::config::CONFIG;
 use crate::error::AppError;
-use crate::model::{
-    GetUserNameFromDb, MessageApi, TotpLoginPayload, TotpSetupResponse, TotpTempSecret,
-    TotpVerifyRequest,
-};
+use crate::model::{MessageApi, Token, TotpLoginPayload, TotpSetupResponse, TotpVerifyRequest};
 use axum::{
     Json,
     extract::Extension,
@@ -17,141 +14,166 @@ use base32::Alphabet;
 use chrono::Utc;
 use rand::Rng;
 use serde_json::json;
-use sqlx::sqlite::SqlitePool;
-use sqlx::{query, query_as};
+use sqlx::{SqliteConnection, SqlitePool};
 use totp_rs::{Algorithm, TOTP};
+
+const STEP_SECONDS: u64 = 30;
+
+// 許容する前後1ステップを個別に照合し、実際に一致したカウンタを保存する。
+fn matching_step(secret: &str, token: &str, seconds: u64) -> Result<Option<i64>, AppError> {
+    if secret.is_empty() || token.len() != 6 || !token.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(None);
+    }
+    let totp = TOTP::new(
+        Algorithm::SHA1,
+        6,
+        0,
+        STEP_SECONDS,
+        secret.as_bytes().to_vec(),
+        None,
+        String::new(),
+    )
+    .map_err(|_| AppError::InternalServerError)?;
+    let step = seconds / STEP_SECONDS;
+    let mut matched = None;
+    for candidate in step.saturating_sub(1)..=step + 1 {
+        if totp.check(token, candidate * STEP_SECONDS) {
+            matched = Some(candidate as i64);
+        }
+    }
+    Ok(matched)
+}
+
+fn verify_totp(secret: &str, token: &str) -> Result<Option<i64>, AppError> {
+    matching_step(secret, token, Utc::now().timestamp() as u64)
+}
+
+// 操作者の本人確認をここで確定する。後続の競合や端末操作の中断でも再利用させない。
+pub(crate) async fn consume_for_reauth(
+    db: &mut SqliteConnection,
+    actor: &Token,
+    secret: &str,
+    token: &str,
+) -> Result<Option<()>, AppError> {
+    // 試行を確定する書き込みトランザクション内で、利用者情報が変わっていた場合は誤入力に数えない。
+    sqlx::query(
+        "SELECT id FROM user_model WHERE id=$1 AND auth_version=$2 AND totp_secret=$3
+         AND password_login_allowed AND NOT is_locked",
+    )
+    .bind(&actor.sub)
+    .bind(actor.auth_version)
+    .bind(secret)
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or_else(|| AppError::Unauthorized("Unauthorized".into()))?;
+    let Some(step) = verify_totp(secret, token)? else {
+        return Ok(None);
+    };
+    let consumed = sqlx::query(
+        "UPDATE user_model SET totp_last_used_step=$1
+         WHERE id=$2 AND auth_version=$3 AND totp_secret=$4
+           AND password_login_allowed AND NOT is_locked
+           AND (totp_last_used_step IS NULL OR totp_last_used_step < $1)",
+    )
+    .bind(step)
+    .bind(&actor.sub)
+    .bind(actor.auth_version)
+    .bind(secret)
+    .execute(db)
+    .await?;
+    Ok((consumed.rows_affected() == 1).then_some(()))
+}
 
 // TOTP有効化ハンドラー
 pub async fn totp_setup_handler(
-    Extension(user_id): Extension<String>,
+    Extension(claims): Extension<Token>,
     Extension(pool): Extension<SqlitePool>,
 ) -> Result<impl IntoResponse, AppError> {
     let secret_bytes: [u8; 20] = rand::thread_rng().r#gen(); // 2024 Editionで `gen` は予約語であるため修正
     let secret_base32 = base32::encode(Alphabet::RFC4648 { padding: false }, &secret_bytes);
 
-    let user = query_as!(
-        GetUserNameFromDb,
+    let username = sqlx::query_scalar::<_, String>(
         r#"
-        SELECT username
-        FROM user_model
-        WHERE id = $1
+        UPDATE user_model
+        SET totp_temp_secret = $1
+        WHERE id = $2 AND auth_version = $3 AND NOT is_locked AND totp_secret = ''
+        RETURNING username
         "#,
-        user_id,
     )
-    .fetch_one(&pool)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, "database error.");
-        AppError::Sqlx(e)
-    })?;
+    .bind(&secret_base32)
+    .bind(&claims.sub)
+    .bind(claims.auth_version)
+    .fetch_optional(&pool)
+    .await?
+    .ok_or(AppError::BadRequest)?;
 
     let totp = TOTP::new(
         Algorithm::SHA1,
         6,
         1,
-        30,
+        STEP_SECONDS,
         secret_base32.clone().into(),
         CONFIG.service_name.clone().into(),
-        user.username.clone(),
+        username,
     )
-    .map_err(|_e| AppError::InternalServerError);
-
-    match totp {
-        Ok(totp) => {
-            let url = totp.get_url();
-            let query_result = query!(
-                r#"
-                UPDATE user_model
-                SET
-                    totp_temp_secret = $1
-                WHERE id = $2
-                "#,
-                secret_base32,
-                user_id,
-            )
-            .execute(&pool)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, "database error.");
-                AppError::Sqlx(e)
-            })?;
-
-            let affected_rows = query_result.rows_affected();
-            if affected_rows > 0 {
-                Ok(Json(TotpSetupResponse {
-                    otpauth_url: url,
-                    secret_base32,
-                }))
-            } else {
-                Err(AppError::BadRequest)
-            }
-        },
-        Err(_) => Err(AppError::BadRequest),
-    }
+    .map_err(|_| AppError::InternalServerError)?;
+    Ok(Json(TotpSetupResponse {
+        otpauth_url: totp.get_url(),
+        secret_base32,
+    }))
 }
 
 // TOTP有効化検証ハンドラー
 pub async fn totp_verify_handler(
-    Extension(user_id): Extension<String>,
+    Extension(claims): Extension<Token>,
     Extension(pool): Extension<SqlitePool>,
     Json(payload): Json<TotpVerifyRequest>,
 ) -> Result<Response, AppError> {
-    let result = query_as!(
-        TotpTempSecret,
+    let user_id = &claims.sub;
+    let mut attempt = Scope::Reauth.begin(&pool, user_id).await?;
+    let temp_secret = sqlx::query_scalar::<_, String>(
         r#"
-        SELECT totp_temp_secret
-        FROM user_model
-        WHERE id = $1
+        SELECT totp_temp_secret FROM user_model
+        WHERE id = $1 AND auth_version = $2 AND NOT is_locked AND totp_secret = ''
         "#,
-        user_id,
     )
-    .fetch_one(&pool)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, "database error.");
-        AppError::Unauthorized("Unauthorized".into())
-    })?;
-
-    if result.totp_temp_secret == "" {
+    .bind(user_id)
+    .bind(claims.auth_version)
+    .fetch_optional(attempt.db())
+    .await?
+    .ok_or_else(|| AppError::Unauthorized("Unauthorized".into()))?;
+    if temp_secret.is_empty() {
         return Err(AppError::Unauthorized("Unauthorized".into()));
-    };
-
-    let totp = TOTP::new(
-        Algorithm::SHA1,
-        6,
-        1,
-        30,
-        result.totp_temp_secret.clone().into(),
-        CONFIG.service_name.clone().into(),
-        user_id.to_string().into(),
-    )
-    .map_err(|_e| AppError::Unauthorized("Unauthorized".into()))?;
-
-    if !totp.check_current(&payload.token).unwrap_or(false) {
+    }
+    let Some(step) = verify_totp(&temp_secret, &payload.token)? else {
+        attempt.finish(None::<()>).await?;
         return Err(AppError::Unauthorized("Unauthorized".into()));
     };
 
     // 検証成功時は本番用に昇格し、現在のセッション用トークンを更新する。
-    let mut transaction = pool.begin().await?;
     let auth_version = sqlx::query_scalar::<_, i64>(
         r#"
         UPDATE user_model
         SET
             totp_secret = $1,
             totp_temp_secret = '',
+            totp_last_used_step = $4,
             auth_version = auth_version + 1,
             totp_challenge_id = NULL,
             totp_challenge_expires_at = NULL,
             totp_challenge_attempts = 0
         WHERE id = $2
             AND totp_temp_secret = $1
-            AND totp_temp_secret <> ''
+            AND totp_temp_secret <> '' AND totp_secret = ''
+            AND auth_version = $3 AND NOT is_locked
         RETURNING auth_version
         "#,
     )
-    .bind(&result.totp_temp_secret)
-    .bind(&user_id)
-    .fetch_optional(&mut *transaction)
+    .bind(&temp_secret)
+    .bind(user_id)
+    .bind(claims.auth_version)
+    .bind(step)
+    .fetch_optional(attempt.db())
     .await
     .map_err(|e| {
         tracing::error!(error = %e, "database error.");
@@ -159,8 +181,8 @@ pub async fn totp_verify_handler(
     })?
     .ok_or(AppError::BadRequest)?;
 
-    let new_tokens =
-        refresh_access_token(user_id, auth_version).map_err(|_| AppError::InternalServerError)?;
+    let new_tokens = refresh_access_token(claims.sub, auth_version)
+        .map_err(|_| AppError::InternalServerError)?;
     let response = with_auth_cookies(
         Json(MessageApi {
             message: "Success TOTP 2FA enabled.".to_string(),
@@ -169,7 +191,7 @@ pub async fn totp_verify_handler(
         &new_tokens.access_token,
         &new_tokens.refresh_token,
     )?;
-    transaction.commit().await?;
+    attempt.finish(Some(())).await?;
     Ok(response)
 }
 
@@ -178,6 +200,7 @@ pub async fn token_totp_handler(
     Extension(pool): Extension<SqlitePool>,
     Json(payload): Json<TotpLoginPayload>,
 ) -> Result<impl IntoResponse, AppError> {
+    #[derive(sqlx::FromRow)]
     struct TotpLoginUser {
         id: String,
         username: String,
@@ -185,93 +208,79 @@ pub async fn token_totp_handler(
         auth_version: i64,
     }
 
-    let challenge_now = Utc::now().naive_utc();
-    let user = query_as!(
-        TotpLoginUser,
+    let user = sqlx::query_as::<_, TotpLoginUser>(
         r#"
         SELECT id, username, totp_secret, auth_version
         FROM user_model
         WHERE totp_challenge_id = $1
-          AND totp_challenge_expires_at > $2
+          AND julianday(totp_challenge_expires_at) > julianday('now')
           AND totp_challenge_attempts < 5
-          AND is_locked = false
+          AND password_login_allowed AND NOT is_locked
         "#,
-        payload.challenge_id,
-        challenge_now,
     )
+    .bind(&payload.challenge_id)
     .fetch_optional(&pool)
     .await?
     .ok_or_else(|| AppError::Unauthorized("Time Over.".into()))?;
 
-    let totp = TOTP::new(
-        Algorithm::SHA1,
-        6,
-        1,
-        30,
-        user.totp_secret.clone().into(),
-        CONFIG.service_name.clone().into(),
-        user.id.to_string(),
-    )
-    .map_err(|_| AppError::InternalServerError)?;
+    let mut attempt = Scope::TotpLogin.begin(&pool, &user.id).await?;
+    let verified = async {
+        if let Some(step) = verify_totp(&user.totp_secret, &payload.totp_token)? {
+            // チャレンジとコードを同時に消費する。他の操作が先に使った場合も成功しない。
+            let consumed = sqlx::query(
+                "UPDATE user_model
+                     SET failed_count = 0, totp_last_used_step = $4,
+                         totp_challenge_id = NULL, totp_challenge_expires_at = NULL,
+                         totp_challenge_attempts = 0, is_basic_authed = false
+                     WHERE id = $1 AND totp_challenge_id = $2 AND auth_version = $3
+                       AND password_login_allowed AND NOT is_locked AND totp_secret = $5
+                       AND julianday(totp_challenge_expires_at) > julianday('now')
+                       AND totp_challenge_attempts < 5
+                       AND (totp_last_used_step IS NULL OR totp_last_used_step < $4)",
+            )
+            .bind(&user.id)
+            .bind(&payload.challenge_id)
+            .bind(user.auth_version)
+            .bind(step)
+            .bind(&user.totp_secret)
+            .execute(attempt.db())
+            .await?;
+            if consumed.rows_affected() == 1 {
+                return Ok(Some(()));
+            }
+        }
 
-    if !totp.check_current(&payload.totp_token).unwrap_or(false) {
-        query!(
-            r#"
-            UPDATE user_model
-            SET totp_challenge_attempts = totp_challenge_attempts + 1,
-                totp_challenge_id = CASE
-                    WHEN totp_challenge_attempts + 1 >= 5 THEN NULL
-                    ELSE totp_challenge_id
-                END,
-                totp_challenge_expires_at = CASE
-                    WHEN totp_challenge_attempts + 1 >= 5 THEN NULL
-                    ELSE totp_challenge_expires_at
-                END
-            WHERE id = $1 AND totp_challenge_id = $2
-            "#,
-            user.id,
-            payload.challenge_id,
+        // 期限切れ、他の要求で消費済み、再発行後の旧チャレンジは失敗に数えない。
+        let failed = sqlx::query(
+            "UPDATE user_model
+                 SET totp_challenge_attempts = totp_challenge_attempts + 1,
+                     totp_challenge_id = CASE WHEN totp_challenge_attempts + 1 < 5
+                         THEN totp_challenge_id END,
+                     totp_challenge_expires_at = CASE WHEN totp_challenge_attempts + 1 < 5
+                         THEN totp_challenge_expires_at END
+                 WHERE id = $1 AND totp_challenge_id = $2 AND auth_version = $3
+                   AND password_login_allowed AND NOT is_locked
+                   AND julianday(totp_challenge_expires_at) > julianday('now')
+                   AND totp_challenge_attempts < 5",
         )
-        .execute(&pool)
+        .bind(&user.id)
+        .bind(&payload.challenge_id)
+        .bind(user.auth_version)
+        .execute(attempt.db())
         .await?;
-        return Err(AppError::Unauthorized("NoAuth".into()));
+        if failed.rows_affected() == 0 {
+            return Err(AppError::Unauthorized("Time Over.".into()));
+        }
+        Ok(None)
     }
-
-    let consumed = sqlx::query_scalar::<_, String>(
-        r#"
-        UPDATE user_model
-        SET failed_count = 0,
-            totp_challenge_id = NULL,
-            totp_challenge_expires_at = NULL,
-            totp_challenge_attempts = 0,
-            is_basic_authed = false
-        WHERE id = $1 AND totp_challenge_id = $2
-        RETURNING id
-        "#,
-    )
-    .bind(&user.id)
-    .bind(payload.challenge_id)
-    .fetch_optional(&pool)
     .await?;
-    if consumed.is_none() {
-        return Err(AppError::Unauthorized("NoAuth".into()));
-    }
+    attempt
+        .finish(verified)
+        .await?
+        .ok_or_else(|| AppError::Unauthorized("NoAuth".into()))?;
 
-    let access_token = create_token(
-        &user.id,
-        CONFIG.access_token_exp_minutes,
-        "access_token",
-        user.auth_version,
-    )
-    .map_err(|_| AppError::InternalServerError)?;
-    let refresh_token = create_token(
-        &user.id,
-        CONFIG.refresh_token_exp_minutes,
-        "refresh_token",
-        user.auth_version,
-    )
-    .map_err(|_| AppError::InternalServerError)?;
-
+    let tokens = refresh_access_token(user.id, user.auth_version)
+        .map_err(|_| AppError::InternalServerError)?;
     let body = json!({
         "success": true,
         "user": user.username,
@@ -280,78 +289,82 @@ pub async fn token_totp_handler(
     .to_string();
 
     build_auth_cookie_response(
-        &access_token,
-        &refresh_token,
+        &tokens.access_token,
+        &tokens.refresh_token,
         StatusCode::OK,
         axum::body::Body::from(body),
     )
 }
+
 // TOTP無効化ハンドラー
 pub async fn totp_disable_handler(
-    Extension(user_id): Extension<String>,
+    Extension(claims): Extension<Token>,
     Extension(pool): Extension<SqlitePool>,
     Json(payload): Json<TotpVerifyRequest>,
 ) -> Result<Response, AppError> {
-    let (username, current_secret) = sqlx::query_as::<_, (String, String)>(
-        r#"
-        SELECT
-            username,
-            totp_secret
-        FROM user_model
-        WHERE id = $1
-            AND is_locked = false
-        "#,
+    let user_id = &claims.sub;
+    let mut attempt = Scope::Reauth.begin(&pool, user_id).await?;
+    let current_secret = sqlx::query_scalar::<_, String>(
+        "SELECT totp_secret FROM user_model WHERE id = $1 AND auth_version = $2 AND NOT is_locked",
     )
-    .bind(&user_id)
-    .fetch_optional(&pool)
+    .bind(user_id)
+    .bind(claims.auth_version)
+    .fetch_optional(attempt.db())
     .await?
     .ok_or_else(|| AppError::Unauthorized("Failed TOTP 2FA disable.".into()))?;
     if current_secret.is_empty() {
         return Err(AppError::BadRequest);
     }
-    let totp = TOTP::new(
-        Algorithm::SHA1,
-        6,
-        1,
-        30,
-        current_secret.clone().into(),
-        CONFIG.service_name.clone().into(),
-        username,
-    )
-    .map_err(|_| AppError::InternalServerError)?;
-    if !totp.check_current(&payload.token).unwrap_or(false) {
-        return Err(AppError::Unauthorized("Invalid TOTP token.".into()));
-    }
+    let result = disable_totp(attempt.db(), &claims, &current_secret, &payload.token).await?;
+    attempt
+        .finish(result)
+        .await?
+        .ok_or_else(|| AppError::Unauthorized("Invalid TOTP token.".into()))
+}
 
-    let mut transaction = pool.begin().await?;
+async fn disable_totp(
+    db: &mut SqliteConnection,
+    claims: &Token,
+    current_secret: &str,
+    token: &str,
+) -> Result<Option<Response>, AppError> {
+    let Some(step) = verify_totp(current_secret, token)? else {
+        return Ok(None);
+    };
     let auth_version = sqlx::query_scalar::<_, i64>(
         r#"
         UPDATE user_model
         SET
             totp_secret = '',
             totp_temp_secret = '',
+            totp_last_used_step = NULL,
             auth_version = auth_version + 1,
             totp_challenge_id = NULL,
             totp_challenge_expires_at = NULL,
             totp_challenge_attempts = 0
         WHERE id = $1
             AND totp_secret = $2
-            AND is_locked = false
+            AND auth_version = $3 AND NOT is_locked
+            AND (totp_last_used_step IS NULL OR totp_last_used_step < $4)
         RETURNING auth_version
         "#,
     )
-    .bind(&user_id)
-    .bind(&current_secret)
-    .fetch_optional(&mut *transaction)
+    .bind(&claims.sub)
+    .bind(current_secret)
+    .bind(claims.auth_version)
+    .bind(step)
+    .fetch_optional(db)
     .await
     .map_err(|e| {
         tracing::error!(error = %e, "database error.");
         AppError::Sqlx(e)
-    })?
-    .ok_or_else(|| AppError::Unauthorized("Failed TOTP 2FA disable.".into()))?;
+    })?;
+    let Some(auth_version) = auth_version else {
+        return Ok(None);
+    };
 
-    let new_tokens =
-        refresh_access_token(user_id, auth_version).map_err(|_| AppError::InternalServerError)?;
+    let new_tokens = refresh_access_token(claims.sub.clone(), auth_version)
+        .map_err(|_| AppError::InternalServerError)?;
     let response = with_auth_cookies(
         Json(MessageApi {
             message: "Success TOTP 2FA disabled.".to_string(),
@@ -360,7 +373,39 @@ pub async fn totp_disable_handler(
         &new_tokens.access_token,
         &new_tokens.refresh_token,
     )?;
-    transaction.commit().await?;
+    Ok(Some(response))
+}
 
-    Ok(response)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 許容範囲内で実際に一致したステップを返し、範囲外や不正な入力を拒否する。
+    #[test]
+    fn totp_records_the_matching_step_including_clock_skew() {
+        let secret = "12345678901234567890";
+        let totp = TOTP::new(
+            Algorithm::SHA1,
+            6,
+            1,
+            STEP_SECONDS,
+            secret.as_bytes().to_vec(),
+            None,
+            String::new(),
+        )
+        .unwrap();
+        let step = 56_000_000_u64;
+        for now in [step * STEP_SECONDS, (step + 1) * STEP_SECONDS - 1] {
+            for candidate in step - 2..=step + 2 {
+                let token = totp.generate(candidate * STEP_SECONDS);
+                assert_eq!(
+                    matching_step(secret, &token, now).unwrap(),
+                    (step.abs_diff(candidate) <= 1).then_some(candidate as i64)
+                );
+            }
+            for invalid in ["", "12345", "1234567", "12345a"] {
+                assert_eq!(matching_step(secret, invalid, now).unwrap(), None);
+            }
+        }
+    }
 }

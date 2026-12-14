@@ -118,6 +118,8 @@ interface ApplicationInit {
   appTitle: string;
   allowUserAccountCreate: boolean;
   allowUserUpdatePassword: boolean;
+  passkeyEnabled: boolean;
+  passkeyOrigin: string | null;
   allowOrigins: string; // 例: http://localhost:3000,www.example.com
 }
 

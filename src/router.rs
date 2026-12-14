@@ -150,7 +150,7 @@ pub fn build_router_with_local_services(
             HeaderName::from_static("x-ai-account-id"),
         ])
         .allow_credentials(true)
-        .expose_headers(vec![header::CONTENT_TYPE]);
+        .expose_headers(vec![header::CONTENT_TYPE, header::RETRY_AFTER]);
 
     let mut allowed_origins: Vec<HeaderValue> = CONFIG
         .allow_origins
@@ -665,6 +665,7 @@ pub fn build_router_with_local_services(
     // 最終的なAPIルート
     Router::new()
         .merge(secured_routes)
+        .merge(crate::passkey::routes())
         .merge(native_form_routes)
         .merge(not_secured_routes)
         .merge(public_form_routes)

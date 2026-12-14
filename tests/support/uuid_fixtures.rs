@@ -1,6 +1,6 @@
 //! 移植元と同じ UUID のシナリオを使い、SQLite の境界では TEXT に変換する。
 #[path = "../common/mod.rs"]
-mod sqlite;
+pub mod sqlite;
 pub use sqlite::test_pool;
 use sqlx::SqlitePool;
 use uuid::Uuid;

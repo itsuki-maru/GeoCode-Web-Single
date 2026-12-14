@@ -1,5 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { markTokenRotationError } from "../../../../../template-scripts/src/auth/authErrors";
 const deps = vi.hoisted(() => ({ remove: vi.fn(), deleteImage: vi.fn() }));
 vi.mock("@/axiosClient", () => ({
   default: { delete: deps.remove, isAxiosError: (e: any) => !!e?.isAxiosError },
@@ -76,6 +77,19 @@ describe("media preview and deletion", () => {
     expect(wrapper.emitted("message")).toContainEqual(["削除しました。"]);
     expect(wrapper.emitted("close")).toHaveLength(1);
   });
+  it("Cookie更新中の401ではログアウトせず画像を保持する", async () => {
+    const error = { isAxiosError: true, response: { status: 401 } };
+    markTokenRotationError(error);
+    deps.remove.mockRejectedValueOnce(error);
+    const wrapper = render();
+    await confirmDelete(wrapper);
+    expect(deps.deleteImage).not.toHaveBeenCalled();
+    expect(wrapper.emitted("loginRedirect")).toBeUndefined();
+    expect(wrapper.emitted("message")).toEqual([
+      ["画像を削除できませんでした。再試行してください。"],
+    ]);
+  });
+
   it("does not send a deletion with an empty image ID", async () => {
     const wrapper = render({ imageId: "" });
     await confirmDelete(wrapper);

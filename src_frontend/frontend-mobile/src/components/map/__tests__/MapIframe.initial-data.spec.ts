@@ -2,6 +2,9 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { isProxy, reactive } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import MapIframe from "@/components/map/MapIframe.vue";
+import { refreshForMap } from "@/axiosClient";
+
+vi.mock("@/axiosClient", () => ({ refreshForMap: vi.fn() }));
 
 const wrappers: Array<ReturnType<typeof mount>> = [];
 afterEach(() => {
@@ -67,6 +70,39 @@ const shape = {
 } as const;
 
 describe("parent-owned map data", () => {
+  it("表示中の地図の認証更新だけを受け付け、画面切替後に再送を許可しない", async () => {
+    const { wrapper, frame, send } = setup();
+    await wrapper.get("iframe").trigger("load");
+    send({ type: "mapRuntimeReady", runtimeId: "current" });
+    const port = { postMessage: vi.fn(), close: vi.fn() };
+    const request = (runtimeId: string, source = frame.contentWindow) =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source,
+          origin: location.origin,
+          data: { type: "mapSessionRefresh", runtimeId },
+          ports: [port as unknown as MessagePort],
+        }),
+      );
+    request("previous");
+    request("current", window);
+    expect(refreshForMap).not.toHaveBeenCalled();
+    let finish!: () => void;
+    vi.mocked(refreshForMap).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    request("current");
+    expect(refreshForMap).toHaveBeenCalledOnce();
+    await wrapper.setProps({ srcUrl: "/map?layer=other&data_source=parent" });
+    finish();
+    await flushPromises();
+    expect(port.postMessage).toHaveBeenCalledExactlyOnceWith("interrupted");
+    expect(port.close).toHaveBeenCalledOnce();
+    expect(wrapper.emitted("loginRedirect")).toBeUndefined();
+  });
+
   it("waits for runtime and application ACK, unwraps nested Vue records, and ignores stale ACK", async () => {
     const { wrapper, post, send } = setup();
     const snapshot = reactive({ markers: { m: marker }, shapes: [structuredClone(shape)] });

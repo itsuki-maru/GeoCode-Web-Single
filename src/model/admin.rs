@@ -14,6 +14,13 @@ pub struct ResponseUserData {
     pub is_superuser: bool,
     pub is_locked: bool,
     pub can_share_live_location: bool,
+    pub password_login_allowed: bool,
+    pub password_login_revision: i64,
+    pub has_verified_passkey: bool,
+    #[sqlx(skip)]
+    pub passkey_count: usize,
+    #[sqlx(skip)]
+    pub passkey_revision: String,
 }
 
 // ユーザー情報更新構造体

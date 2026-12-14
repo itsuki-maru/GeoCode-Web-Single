@@ -10,6 +10,7 @@ import { useAuthStore } from "@/stores/auth";
 import router from "@/router"; // 直接 router インスタンスをインポート
 import { baseUrl } from "./setting";
 import { refreshTokenUrl } from "./router/urls";
+import { isAuthSubmission } from "../../template-scripts/src/auth/authErrors";
 
 // カスタムAxiosインスタンス型
 interface CustomAxiosInstance extends AxiosInstance {
@@ -76,6 +77,8 @@ apiClient.interceptors.response.use(
             await refreshPromise;
             isRefreshing = false;
             refreshPromise = null;
+
+            if (isAuthSubmission(error.config)) return Promise.reject(error);
 
             // トークン更新後、元のリクエストを再試行
             return apiClient.request(error.config as AxiosRequestConfig);

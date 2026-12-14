@@ -44,8 +44,18 @@ vi.mock("@/stores/auth", () => ({
       return state.epoch;
     },
     logout: state.logout,
-    isReauthenticationPending: state.reauthenticationPending,
-    isTokenRotationPending: state.tokenRotationPending,
+    get isReauthenticationPending() {
+      return state.reauthenticationPending;
+    },
+    get isTokenRotationPending() {
+      return state.tokenRotationPending;
+    },
+    beginTokenRotation() {
+      state.tokenRotationPending = true;
+    },
+    endTokenRotation() {
+      state.tokenRotationPending = false;
+    },
   }),
 }));
 vi.mock("@/router", () => ({
@@ -57,7 +67,10 @@ vi.mock("@/router/urls", () => ({
 vi.mock("@/setting", () => ({ baseUrl: "/api" }));
 vi.mock("@/settingMobile", () => ({ baseUrl: "/api" }));
 
-import apiClient from "@/axiosClient";
+import apiClient, { refreshForMap } from "@/axiosClient";
+import { useAuthStore } from "@/stores/auth";
+import { isTokenRotationError } from "../../../template-scripts/src/auth/authErrors";
+import { withTokenRotation } from "../../../template-scripts/src/auth/tokenRotation";
 
 void apiClient;
 
@@ -87,6 +100,98 @@ describe("リクエストインターセプター", () => {
 });
 
 describe("レスポンスインターセプター", () => {
+  it("地図と通常の更新を共用し、先行更新の成功を待って保存する", async () => {
+    const refresh = Promise.withResolvers<void>();
+    state.post.mockReturnValueOnce(refresh.promise);
+    const error = {
+      config: { url: "/account/auth", method: "get" },
+      response: { status: 401, data: { error: "token_expired" } },
+    };
+    const original = state.responseHandler!(error).catch((reason) => reason);
+    const frame = refreshForMap().catch((reason) => reason);
+    const save = vi.fn(async () => "saved");
+    const result = withTokenRotation(useAuthStore(), save);
+    expect(isTokenRotationError(await refreshForMap().catch((reason) => reason))).toBe(true);
+    expect(state.post).toHaveBeenCalledExactlyOnceWith("/account/refresh");
+    expect(save).not.toHaveBeenCalled();
+    refresh.resolve();
+    await expect(result).resolves.toBe("saved");
+    expect(save).toHaveBeenCalledOnce();
+    expect(await original).toBe(error);
+    expect(isTokenRotationError(error)).toBe(true);
+    expect(isTokenRotationError(await frame)).toBe(true);
+    expect(state.request).not.toHaveBeenCalled();
+    expect(state.tokenRotationPending).toBe(false);
+    expect(state.logout).not.toHaveBeenCalled();
+    expect(state.push).not.toHaveBeenCalled();
+  });
+
+  it.each(["成功", "401"])(
+    "保存待ちを中止した後の通信だけが先行更新の結果を受け取る（%s）",
+    async (outcome) => {
+      const refresh = Promise.withResolvers<void>();
+      state.post.mockReturnValueOnce(refresh.promise);
+      const expired = (url: string) => ({
+        config: { url, method: "get" },
+        response: { status: 401, data: { error: "token_expired" } },
+      });
+      const old = expired("/layer/read/all");
+      const original = state.responseHandler!(old).catch((reason) => reason);
+      const controller = new AbortController();
+      const save = vi.fn();
+      const pending = withTokenRotation(useAuthStore(), save, { signal: controller.signal });
+      controller.abort();
+      await expect(pending).rejects.toThrow();
+      expect(state.tokenRotationPending).toBe(false);
+
+      const next = expired("/shapes");
+      const current = state.responseHandler!(next);
+      if (outcome === "401") {
+        refresh.reject({ response: { status: 401 } });
+        await expect(current).rejects.toThrow("Token refresh failed");
+        expect(state.request).not.toHaveBeenCalled();
+        expect(state.logout).toHaveBeenCalledOnce();
+        expect(state.push).toHaveBeenCalledExactlyOnceWith("/account/login");
+      } else {
+        refresh.resolve();
+        await current;
+        expect(state.request).toHaveBeenCalledExactlyOnceWith(next.config);
+        expect(state.logout).not.toHaveBeenCalled();
+      }
+      expect(state.post).toHaveBeenCalledExactlyOnceWith("/account/refresh");
+      expect(await original).toBe(old);
+      expect(isTokenRotationError(old)).toBe(true);
+      expect(save).not.toHaveBeenCalled();
+    },
+  );
+
+  it("地図からの通常更新が失効したらログイン画面へ戻る", async () => {
+    state.post.mockRejectedValueOnce({ response: { status: 401 } });
+    await expect(refreshForMap()).rejects.toMatchObject({ response: { status: 401 } });
+    expect(state.logout).toHaveBeenCalledOnce();
+    expect(state.push).toHaveBeenCalledExactlyOnceWith("/account/login");
+  });
+
+  it.each([
+    "/account/token",
+    "/account/totp/token",
+    "/account/totp/setup",
+    "/account/totp/verify",
+    "/account/totp/disable",
+    "/account/password-update",
+    "/account/passkeys/register/finish",
+    "/account/passkeys/remove",
+    "/account/password-login",
+  ])("%s の本人確認結果を自動再送しない", async (url) => {
+    const error = {
+      response: { status: 401, data: { error: "token_expired" } },
+      config: { url, method: "post" },
+    };
+    await expect(state.responseHandler?.(error)).rejects.toBe(error);
+    expect(state.post).not.toHaveBeenCalled();
+    expect(state.request).not.toHaveBeenCalled();
+  });
+
   it("再ログイン案内中の401では自動更新や画面遷移を行わない", async () => {
     state.reauthenticationPending = true;
     const error = {
@@ -100,17 +205,85 @@ describe("レスポンスインターセプター", () => {
     expect(state.push).not.toHaveBeenCalled();
   });
 
-  it("トークン再発行中の401では自動更新や画面遷移を行わない", async () => {
+  it.each([
+    ["/layer/read/all", "token_expired"],
+    ["/shapes", "refresh_token_expired"],
+    ["/account/auth", "unauthorized"],
+  ])("Cookie更新中に %s が401を返しても再送・ログアウトしない (%s)", async (url, reason) => {
     state.tokenRotationPending = true;
     const error = {
-      response: { status: 401, data: { error: "token_expired" } },
-      config: { url: "/protected" },
+      config: state.requestHandler!({ method: "get", url, headers: {} }),
+      response: { status: 401, data: { error: reason } },
     };
-
-    await expect(state.responseHandler?.(error)).rejects.toBe(error);
+    await expect(state.responseHandler!(error)).rejects.toBe(error);
     expect(state.post).not.toHaveBeenCalled();
+    expect(state.request).not.toHaveBeenCalled();
     expect(state.logout).not.toHaveBeenCalled();
     expect(state.push).not.toHaveBeenCalled();
+    state.tokenRotationPending = false;
+    expect(isTokenRotationError(error)).toBe(true);
+    expect(isTokenRotationError({ ...error })).toBe(false);
+  });
+
+  it("保存中の並行401と本人確認エラーを区別し、終了後は通常の更新に戻る", async () => {
+    const expired = (url: string, method = "get") => ({
+      config: { url, method },
+      response: { status: 401, data: { error: "token_expired" } },
+    });
+    const requests = [
+      expired("/layer/read/all"),
+      expired("/shapes"),
+      expired("/account/password-login", "put"),
+    ];
+    state.tokenRotationPending = true;
+    await Promise.all(
+      requests.map((error) => expect(state.responseHandler!(error)).rejects.toBe(error)),
+    );
+    expect(requests.map(isTokenRotationError)).toEqual([true, true, false]);
+    expect(state.post).not.toHaveBeenCalled();
+    expect(state.request).not.toHaveBeenCalled();
+    state.tokenRotationPending = false;
+    const next = expired("/layer/read/all");
+    await state.responseHandler!(next);
+    expect(state.post).toHaveBeenCalledExactlyOnceWith("/account/refresh");
+    expect(state.request).toHaveBeenCalledExactlyOnceWith(next.config);
+    expect(isTokenRotationError(next)).toBe(false);
+  });
+
+  it("先行した自動更新が保存中に401になった場合も待機中の通信からログアウトしない", async () => {
+    let fail!: (reason: unknown) => void;
+    state.post.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    );
+    const original = {
+      config: { url: "/account/auth", method: "get" },
+      response: { status: 401, data: { error: "token_expired" } },
+    };
+    const pending = state.responseHandler!(original);
+    expect(state.post).toHaveBeenCalledExactlyOnceWith("/account/refresh");
+    state.tokenRotationPending = true;
+    const refresh = {
+      config: { url: "/account/refresh", method: "post" },
+      response: { status: 401, data: { error: "refresh_token_expired" } },
+    };
+    // 自動更新も同じインターセプターを通る。呼び出し元が再開する前に保存が完了する。
+    await state.responseHandler!(refresh).catch(fail);
+    state.tokenRotationPending = false;
+    await expect(pending).rejects.toBe(original);
+    expect(isTokenRotationError(original)).toBe(true);
+    expect(state.request).not.toHaveBeenCalled();
+    expect(state.logout).not.toHaveBeenCalled();
+    expect(state.push).not.toHaveBeenCalled();
+  });
+
+  it("Cookie更新中も認証確認の403は従来どおりログアウトする", async () => {
+    state.tokenRotationPending = true;
+    const error = { config: { url: "/account/auth" }, response: { status: 403 } };
+    await expect(state.responseHandler!(error)).rejects.toBe(error);
+    expect(state.logout).toHaveBeenCalledOnce();
+    expect(isTokenRotationError(error)).toBe(false);
   });
 
   it("期限切れトークンを更新して元のリクエストを再試行する", async () => {

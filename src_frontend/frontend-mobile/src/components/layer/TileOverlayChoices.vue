@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import apiClient from "@/axiosClient";
+import { isTokenRotationError } from "../../../../template-scripts/src/auth/authErrors";
 import { baseUrl } from "@/settingMobile";
 const emit = defineEmits<{
   changed: [tiles: unknown[]];
@@ -21,7 +22,8 @@ async function load() {
     selected.value = response.data.selected;
   } catch (e) {
     error.value = "タイル一覧を取得できませんでした。再試行してください。";
-    if (apiClient.isAxiosError(e) && e.response?.status === 401) emit("loginRedirect");
+    if (apiClient.isAxiosError(e) && e.response?.status === 401 && !isTokenRotationError(e))
+      emit("loginRedirect");
   } finally {
     loading.value = false;
   }
@@ -39,7 +41,8 @@ async function toggle(id: string, event: Event) {
     emit("changed", response.data);
   } catch (e) {
     error.value = "設定を保存できませんでした。チェックは変更されていません。";
-    if (apiClient.isAxiosError(e) && e.response?.status === 401) emit("loginRedirect");
+    if (apiClient.isAxiosError(e) && e.response?.status === 401 && !isTokenRotationError(e))
+      emit("loginRedirect");
   } finally {
     saving.value = false;
     emit("busy", false);

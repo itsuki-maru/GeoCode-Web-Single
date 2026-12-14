@@ -16,6 +16,7 @@ import { createTileOverlayManager } from "./common/tile-overlays";
 import { createTileVisibilityStorage } from "./common/tile-visibility-storage";
 import { createPopupContentRuntime } from "./common/popup-content";
 import { createRouteSearch } from "./common/route-search";
+import { refreshReadOnlySession } from "./common/map-refresh";
 import { createLazyLayerObjects } from "./common/lazy-layer-objects";
 import { getMapCacheHours, isMapCacheFresh } from "./common/map-cache-duration";
 import { createParentLayerLoader } from "./common/parent-layer-loader";
@@ -349,19 +350,11 @@ export function initializeReadOnlyMapPage(
                 credentials: "same-origin",
                 cache: "no-store",
               });
-              if (response.status === 401) {
-                const renewed = await fetch("/account/refresh", {
-                  method: "POST",
+              if (response.status === 401 && (await refreshReadOnlySession()))
+                response = await fetch(`/${kind}/${id}/form/body`, {
                   credentials: "same-origin",
-                  headers: { "Content-Type": "application/json" },
-                  body: "{}",
+                  cache: "no-store",
                 });
-                if (renewed.ok)
-                  response = await fetch(`/${kind}/${id}/form/body`, {
-                    credentials: "same-origin",
-                    cache: "no-store",
-                  });
-              }
               if (!response.ok) throw Error("Popup request failed");
               return response.json();
             }

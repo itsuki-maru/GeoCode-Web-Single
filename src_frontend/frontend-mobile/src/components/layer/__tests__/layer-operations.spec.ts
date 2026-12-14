@@ -1,5 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { markTokenRotationError } from "../../../../../template-scripts/src/auth/authErrors";
 const deps = vi.hoisted(() => ({
   post: vi.fn(),
   initList: vi.fn(),
@@ -40,6 +41,19 @@ const add = async (wrapper: ReturnType<typeof create>) => {
   await flushPromises();
 };
 describe("layer creation", () => {
+  it("Cookie更新中の401ではレイヤ名を維持して手動での再試行を案内する", async () => {
+    const error = { isAxiosError: true, response: { status: 401 } };
+    markTokenRotationError(error);
+    deps.post.mockRejectedValueOnce(error);
+    const wrapper = create();
+    const name = wrapper.get<HTMLInputElement>('input[type="text"]');
+    await name.setValue("new-layer");
+    await add(wrapper);
+    expect(wrapper.emitted("loginRedirect")).toBeUndefined();
+    expect(wrapper.emitted("message")).toEqual([[expect.stringContaining("作成できませんでした")]]);
+    expect(name.element.value).toBe("new-layer");
+  });
+
   it("requires a name before creating a layer", async () => {
     const wrapper = create();
     await add(wrapper);

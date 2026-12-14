@@ -8,6 +8,7 @@ const deps = vi.hoisted(() => ({
   push: vi.fn(),
   login: vi.fn(),
   allowSignup: true,
+  passkeyOrigin: "",
 }));
 vi.mock("@/axiosClient", () => ({
   default: { post: deps.post, isAxiosError: (e: any) => !!e?.isAxiosError },
@@ -15,11 +16,17 @@ vi.mock("@/axiosClient", () => ({
 vi.mock("vue-router", () => ({ useRouter: () => ({ push: deps.push }) }));
 vi.mock("@/stores/auth", () => ({ useAuthStore: () => ({ login: deps.login }) }));
 vi.mock("@/stores/appInits", () => ({
-  useApplicationInitStore: () => ({ appInitData: { allowUserAccountCreate: deps.allowSignup } }),
+  useApplicationInitStore: () => ({
+    appInitData: {
+      allowUserAccountCreate: deps.allowSignup,
+      passkeyEnabled: !!deps.passkeyOrigin,
+      passkeyOrigin: deps.passkeyOrigin,
+    },
+  }),
 }));
 import Login from "../LoginViewMobile.vue";
 import Signup from "../SignupViewMobile.vue";
-import { getTokenUrl, getTokenFromTotpUrl, signupUrl } from "@/router/urls";
+import { getTokenUrl, getTokenFromTotpUrl, passkeysUrl, signupUrl } from "@/router/urls";
 
 enableAutoUnmount(afterEach);
 beforeEach(() => {
@@ -151,11 +158,71 @@ describe("login and two-factor authentication", () => {
     expect(visible.value).toBe(true);
     expect(deps.push).toHaveBeenCalledWith("/mapview");
   });
+  it("確認コードの誤りでは同じチャレンジを維持し、次のコードの手動送信を待つ", async () => {
+    const { wrapper } = await challenge();
+    deps.post.mockRejectedValueOnce(failure("unauthorized error: NoAuth"));
+    const form = wrapper.get("#overlay-token-post form");
+    await form.get("input").setValue("123456");
+    await form.trigger("submit");
+    await flushPromises();
+    expect(deps.post).toHaveBeenCalledTimes(2);
+    await wrapper.get("#overlay-message button").trigger("click");
+    await form.get("input").setValue("234567");
+    await form.trigger("submit");
+    await flushPromises();
+    expect(deps.post).toHaveBeenNthCalledWith(3, getTokenFromTotpUrl, {
+      totp_token: "234567",
+      challenge_id: "challenge-7",
+    });
+    expect(deps.login).toHaveBeenCalledOnce();
+  });
+  it("TOTP確認の通信失敗時は再送せず、再ログインを案内する", async () => {
+    const { wrapper } = await challenge();
+    deps.post.mockRejectedValueOnce(new Error("offline"));
+    await wrapper.get("#overlay-token-post input").setValue("123456");
+    await wrapper.get("#overlay-token-post form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.text()).toContain("認証結果を確認できませんでした");
+    expect(wrapper.find("#overlay-token-post").exists()).toBe(false);
+    expect(deps.post).toHaveBeenCalledTimes(2);
+    expect(deps.login).not.toHaveBeenCalled();
+  });
+  it("TOTP発行前の回数制限でも認証情報を消去し、再送しない", async () => {
+    deps.post.mockRejectedValueOnce({
+      response: {
+        status: 429,
+        data: { code: "auth_rate_limited" },
+        headers: { "retry-after": "61" },
+      },
+    });
+    const { wrapper } = render();
+    await credentials(wrapper);
+    await submit(wrapper);
+    expect(wrapper.text()).toContain("あと2分ほど待ってから再度ログイン");
+    expect(wrapper.get<HTMLInputElement>("#password").element.value).toBe("");
+    expect(wrapper.find("#overlay-token-post").exists()).toBe(false);
+    expect(deps.post).toHaveBeenCalledOnce();
+    expect(deps.login).not.toHaveBeenCalled();
+  });
+  it("TOTPの回数制限時はチャレンジを破棄し、待機時間不明なら分数を表示しない", async () => {
+    const { wrapper } = await challenge();
+    deps.post.mockRejectedValueOnce({
+      response: { status: 429, headers: { "retry-after": "invalid" } },
+    });
+    await wrapper.get("#overlay-token-post input").setValue("123456");
+    await wrapper.get("#overlay-token-post form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.text()).toContain("時間をおいて再度ログイン");
+    expect(wrapper.find("#overlay-token-post").exists()).toBe(false);
+    expect(wrapper.get<HTMLInputElement>("#password").element.value).toBe("");
+    expect(deps.post).toHaveBeenCalledTimes(2);
+    expect(deps.login).not.toHaveBeenCalled();
+  });
   it.each([
-    ["NoAuth", "トークンが不正です。", true],
+    ["NoAuth", "次のコードでお試しください。", true],
     ["Time Over.", "時間切れとなりました。再度ログインしてください。", false],
-    ["NoBasicAuth", "不正な操作です。", true],
-    ["unknown", "パスワードかユーザー名が間違っています。", true],
+    ["NoBasicAuth", "不正な操作です。", false],
+    ["unknown", "認証できませんでした。", true],
   ])(
     "rejects a failed second factor (%s), clears the password and keeps the user logged out",
     async (code, message, remains) => {
@@ -166,12 +233,93 @@ describe("login and two-factor authentication", () => {
       await flushPromises();
       expect(wrapper.text()).toContain(message);
       expect(wrapper.find("#overlay-token-post").exists()).toBe(remains);
+      if (remains) {
+        expect(wrapper.get<HTMLInputElement>("#overlay-token-post input").element.value).toBe("");
+      }
+      expect(deps.post).toHaveBeenCalledTimes(2);
       expect(wrapper.get<HTMLInputElement>("#password").element.value).toBe("");
       expect(deps.login).not.toHaveBeenCalled();
       expect(deps.push).not.toHaveBeenCalled();
       expect(visible.value).toBe(false);
     },
   );
+});
+
+describe("パスキーログイン", () => {
+  class Key {
+    static parseCreationOptionsFromJSON = vi.fn();
+    static parseRequestOptionsFromJSON = vi.fn((options) => options);
+    toJSON() {
+      return { id: "key" };
+    }
+  }
+  const get = vi.fn();
+  beforeEach(() => {
+    deps.passkeyOrigin = location.origin;
+    vi.stubGlobal("PublicKeyCredential", Key);
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("navigator", { credentials: { get, create: vi.fn() } });
+    get.mockResolvedValue(new Key());
+    deps.post.mockResolvedValueOnce({ data: { flow_id: "f", options: { challenge: "xyz" } } });
+    localStorage.setItem("loginuser", "alice");
+  });
+  afterEach(() => {
+    deps.passkeyOrigin = "";
+    vi.unstubAllGlobals();
+  });
+
+  it("未対応環境や異なるオリジンでボタンを表示しない", () => {
+    deps.passkeyOrigin = "https://other.example";
+    expect(render().wrapper.find(".passkey-login").exists()).toBe(false);
+    deps.passkeyOrigin = location.origin;
+    vi.stubGlobal("isSecureContext", false);
+    expect(render().wrapper.find(".passkey-login").exists()).toBe(false);
+  });
+  it("ユーザー名のみで開始し、本人確認完了後に一度だけ地図へ進む", async () => {
+    deps.post.mockResolvedValueOnce({
+      data: { user: "alice", success: true, totp_required: false },
+    });
+    const { wrapper, visible } = render();
+    const button = wrapper.get(".passkey-login");
+    expect(button.attributes("type")).toBe("button");
+    void button.trigger("click");
+    void button.trigger("click");
+    await flushPromises();
+    expect(deps.post.mock.calls.map(([url, data]) => [url, data])).toEqual([
+      [passkeysUrl + "/login/start", { username: "alice" }],
+      [passkeysUrl + "/login/finish", { flow_id: "f", credential: { id: "key" } }],
+    ]);
+    expect(get).toHaveBeenCalledOnce();
+    expect(deps.login).toHaveBeenCalledOnce();
+    expect(visible.value).toBe(true);
+    expect(deps.push).toHaveBeenCalledWith("/mapview");
+  });
+  it("キャンセルした認証は完了・パスワード自動送信しない", async () => {
+    get.mockRejectedValueOnce(new DOMException("", "NotAllowedError"));
+    const { wrapper } = render();
+    await wrapper.get(".passkey-login").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("認証が完了しませんでした");
+    expect(deps.post).toHaveBeenCalledOnce();
+    expect(deps.login).not.toHaveBeenCalled();
+  });
+  it("処理中にユーザー名が変われば古い認証を破棄する", async () => {
+    let complete!: (value: Key) => void;
+    get.mockReturnValueOnce(
+      new Promise<Key>((resolve) => {
+        complete = resolve;
+      }),
+    );
+    const { wrapper } = render();
+    await wrapper.get(".passkey-login").trigger("click");
+    await flushPromises();
+    await wrapper.get("#username").setValue("bob");
+    complete(new Key());
+    await flushPromises();
+    expect(get.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(deps.post).toHaveBeenCalledOnce();
+    expect(deps.login).not.toHaveBeenCalled();
+  });
 });
 
 describe("account creation", () => {

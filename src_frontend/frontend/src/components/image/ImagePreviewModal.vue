@@ -7,6 +7,7 @@ import { useImageStore } from "@/stores/images";
 import { imageDeleteUrl } from "@/router/urls";
 import { baseUrl } from "@/setting";
 import apiClient from "@/axiosClient";
+import { isTokenRotationError } from "../../../../template-scripts/src/auth/authErrors";
 import { AxiosError } from "axios";
 
 const props = defineProps<{
@@ -49,7 +50,11 @@ const onDelete = async (): Promise<void> => {
             emit("message", `${axiosError.response.data}`);
             break;
           case 401:
-            emit("loginRedirect");
+            if (isTokenRotationError(error)) {
+              emit("message", "画像を削除できませんでした。再試行してください。");
+            } else {
+              emit("loginRedirect");
+            }
             break;
           default:
             console.error(`An error occurred: ${status}`, axiosError.response.data);

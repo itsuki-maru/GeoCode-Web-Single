@@ -10,7 +10,7 @@ use crate::error::AppError;
 use crate::model::{
     IsExists, IsSuperuser, ResponseUserData, ReturningId, SignupPayload, UpdateUserData,
 };
-use crate::utils::{validate_password, vec_to_hashmap};
+use crate::utils::validate_password;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::query_as;
@@ -93,7 +93,7 @@ pub async fn update_map_display_settings(
 }
 
 // スーパーユーザー判定ヘルパー関数
-async fn require_superuser(user_id: String, pool: &SqlitePool) -> Result<(), AppError> {
+pub(crate) async fn require_superuser(user_id: String, pool: &SqlitePool) -> Result<(), AppError> {
     let super_user_exists = query_as!(
         IsSuperuser,
         r#"
@@ -147,7 +147,15 @@ pub async fn get_users_handler(
 ) -> Result<Json<HashMap<String, ResponseUserData>>, AppError> {
     require_superuser(user_id, &pool).await?;
 
-    let users = sqlx::query_as::<_, ResponseUserData>(
+    // 一覧の取得時点で登録IDを並べ、失効対象の変更を検出できるようにする。
+    #[derive(sqlx::FromRow)]
+    struct ListedAccount {
+        #[sqlx(flatten)]
+        user: ResponseUserData,
+        auth_version: i64,
+        passkey_ids: sqlx::types::Json<Vec<String>>,
+    }
+    let users = sqlx::query_as::<_, ListedAccount>(
         r#"
         SELECT
             id,
@@ -155,10 +163,21 @@ pub async fn get_users_handler(
             create_at,
             is_superuser,
             is_locked,
-            can_share_live_location
+            can_share_live_location,
+            password_login_allowed,
+            password_login_revision,
+            auth_version,
+            (SELECT json_group_array(id) FROM (
+                SELECT p.id FROM account_passkey p WHERE p.user_id = user_model.id ORDER BY p.id
+            )) AS passkey_ids,
+            EXISTS (
+                SELECT 1 FROM account_passkey p
+                WHERE p.user_id = user_model.id AND p.rp_id = $1 AND p.last_used_at IS NOT NULL
+            ) AS has_verified_passkey
         FROM user_model
         "#,
     )
+    .bind(crate::passkey::rp_id())
     .fetch_all(&pool)
     .await
     .map_err(|e| {
@@ -166,8 +185,18 @@ pub async fn get_users_handler(
         AppError::Sqlx(e)
     })?;
 
-    let users_hash_map = vec_to_hashmap(users, |u| u.id.clone());
-    Ok(Json(users_hash_map))
+    Ok(Json(
+        users
+            .into_iter()
+            .map(|row| {
+                let mut user = row.user;
+                user.passkey_count = row.passkey_ids.len();
+                user.passkey_revision =
+                    crate::passkey::passkey_revision(&user.id, row.auth_version, &row.passkey_ids);
+                (user.id.clone(), user)
+            })
+            .collect(),
+    ))
 }
 
 // ユーザーのパスワードを更新する。
@@ -189,6 +218,10 @@ pub async fn update_users_handler(
         UPDATE user_model
         SET
             password = $1,
+            totp_temp_secret = '',
+            totp_challenge_id = NULL,
+            totp_challenge_expires_at = NULL,
+            totp_challenge_attempts = 0,
             auth_version = auth_version + 1
         WHERE id = $2
         RETURNING id

@@ -12,6 +12,154 @@ async fn memory_pool() -> SqlitePool {
         .expect("test sqlite pool should connect")
 }
 
+// 版34の利用者を残し、SQLxで先に移行した場合とアプリ起動時の移行で同じ制約を確認する。
+#[tokio::test]
+async fn passkey_upgrade_preserves_existing_credentials_and_is_idempotent() {
+    for sqlx_first in [false, true] {
+        let pool = common::test_pool().await;
+        sqlx::raw_sql(
+            "DROP TABLE auth_attempt_reservation;
+             DROP TABLE passkey_rate_limit;
+             DROP TABLE passkey_challenge;
+             DROP TABLE account_passkey;
+             ALTER TABLE user_model DROP COLUMN totp_last_used_step;
+             ALTER TABLE user_model DROP COLUMN password_login_revision;
+             ALTER TABLE user_model DROP COLUMN password_login_allowed;
+             DELETE FROM schema_migrations WHERE version = 35;
+             INSERT INTO user_model
+                 (id, username, password, create_at, is_superuser, failed_count, next_challenge_time,
+                  is_locked, is_private, is_basic_authed_at, totp_secret, totp_temp_secret, auth_version)
+             VALUES ('legacy', 'legacy', 'hash', CURRENT_TIMESTAMP, 0, 2, CURRENT_TIMESTAMP,
+                     0, 1, CURRENT_TIMESTAMP, 'TEST-ONLY-TOTP-SECRET', '', 7),
+                    ('other', 'other', 'other-hash', CURRENT_TIMESTAMP, 0, 0, CURRENT_TIMESTAMP,
+                     0, 1, CURRENT_TIMESTAMP, '', '', 0);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        if sqlx_first {
+            sqlx::raw_sql(include_str!(
+                "../migrations/20261214090000_add_passkey_auth.sql"
+            ))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        run_migrations(&pool).await.unwrap();
+        let previous: (String, String, i64, i64, bool, i64, Option<i64>) = sqlx::query_as(
+            "SELECT password, totp_secret, auth_version, failed_count,
+                    password_login_allowed, password_login_revision, totp_last_used_step
+             FROM user_model WHERE id = 'legacy'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            previous,
+            (
+                "hash".into(),
+                "TEST-ONLY-TOTP-SECRET".into(),
+                7,
+                2,
+                true,
+                0,
+                None
+            )
+        );
+
+        let insert = |owner: &'static str, credential: Vec<u8>| {
+            sqlx::query(
+                "INSERT INTO account_passkey (id, user_id, rp_id, credential_id, passkey, label)
+                 VALUES ($1, $2, 'localhost', $3, '{}', '端末')",
+            )
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind(owner)
+            .bind(credential)
+            .execute(&pool)
+        };
+        insert("legacy", vec![0, 255]).await.unwrap();
+        let duplicate = insert("other", vec![0, 255]).await.unwrap_err();
+        assert!(duplicate.as_database_error().unwrap().is_unique_violation());
+        for invalid in [vec![], vec![1; 1024]] {
+            assert!(
+                insert("other", invalid).await.is_err(),
+                "資格情報IDの長さを制限する"
+            );
+        }
+        sqlx::raw_sql(
+            "INSERT INTO passkey_challenge
+                 (id, purpose, user_id, auth_version, origin, binding_hash, action_data, state)
+             VALUES ('pending', 'login', 'legacy', 7, 'http://localhost', zeroblob(32), '{}', '{}');
+             UPDATE user_model SET password_login_allowed = 0, password_login_revision = 1,
+                 totp_last_used_step = 123 WHERE id = 'legacy';",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        run_migrations(&pool).await.unwrap();
+        let retained: (bool, i64, i64, Vec<u8>, i64) = sqlx::query_as(
+            "SELECT u.password_login_allowed, u.password_login_revision, u.totp_last_used_step,
+                    p.credential_id, c.expires_at - c.created_at
+             FROM user_model u JOIN account_passkey p ON p.user_id = u.id
+             JOIN passkey_challenge c ON c.user_id = u.id WHERE u.id = 'legacy'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(retained, (false, 1, 123, vec![0, 255], 180));
+        sqlx::query("DELETE FROM user_model WHERE id = 'legacy'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let counts: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM account_passkey), (SELECT count(*) FROM passkey_challenge)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            counts,
+            (0, 0),
+            "所有者の削除で鍵と未使用のチャレンジを削除する"
+        );
+    }
+}
+
+// 試行予約は同じ操作者でも用途ごとの制限にひも付け、対象の制限を削除した時だけ回収する。
+#[tokio::test]
+async fn attempt_reservations_follow_their_rate_limit_scope() {
+    let pool = common::test_pool().await;
+    sqlx::raw_sql(
+        "INSERT INTO passkey_rate_limit (scope, subject_hash, attempt_count, pending_count)
+         VALUES ('reauth', zeroblob(32), 4, 1), ('totp-login', zeroblob(32), 2, 0);
+         INSERT INTO auth_attempt_reservation (id, scope, subject_hash, window_started_at, expires_at)
+         SELECT 'pending', scope, subject_hash, window_started_at, unixepoch() + 30
+         FROM passkey_rate_limit WHERE scope = 'reauth';
+         DELETE FROM passkey_rate_limit WHERE scope = 'totp-login';",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    run_migrations(&pool).await.unwrap();
+    let retained: (i64, i64) = sqlx::query_as(
+        "SELECT attempt_count, pending_count FROM passkey_rate_limit
+         JOIN auth_attempt_reservation USING(scope, subject_hash, window_started_at)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(retained, (4, 1));
+    sqlx::query("DELETE FROM passkey_rate_limit WHERE scope = 'reauth'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM auth_attempt_reservation")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
+
 // 既存の共有URL・メンバー・カメラ視聴接続を残したまま、地図ごとの所属だけを追加する。
 #[tokio::test]
 async fn live_map_groups_upgrade_preserves_members_and_camera_viewers() {
@@ -215,7 +363,7 @@ async fn migrations_create_schema_and_record_versions() {
     .fetch_one(&pool)
     .await
     .expect("migration count should be returned");
-    assert_eq!(migration_count, 34);
+    assert_eq!(migration_count, 35);
 
     let live_location_table_count: i64 = sqlx::query_scalar(
         r#"
@@ -347,7 +495,7 @@ async fn migrations_are_idempotent() {
     .fetch_one(&pool)
     .await
     .expect("migration count should be returned");
-    assert_eq!(migration_count, 34);
+    assert_eq!(migration_count, 35);
 }
 
 #[tokio::test]
@@ -429,7 +577,7 @@ async fn migrations_record_versions_for_existing_schema() {
     .await
     .expect("migration rows should be returned");
 
-    assert_eq!(rows.len(), 34);
+    assert_eq!(rows.len(), 35);
     assert_eq!(rows[0].get::<i64, _>("version"), 1);
     assert_eq!(rows[0].get::<String, _>("name"), "create_initial_schema");
     assert_eq!(rows[1].get::<i64, _>("version"), 2);
@@ -1025,7 +1173,7 @@ async fn common_form_upgrade_preserves_legacy_config_answers_and_markdown() {
         .fetch_one(&pool)
         .await
         .unwrap(),
-        34
+        35
     );
 }
 
@@ -1378,7 +1526,7 @@ async fn receipt_upgrade_from_version_twenty_preserves_data_and_is_repeatable() 
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(after.len(), 34);
+    assert_eq!(after.len(), 35);
     assert_eq!(&after[..20], before);
     let detail: String = sqlx::query_scalar(
         r#"
@@ -1521,7 +1669,7 @@ async fn receipt_upgrade_preserves_receipts_when_sql_was_applied_before_runtime_
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(total, 34);
+    assert_eq!(total, 35);
     let detail: String = sqlx::query_scalar(
         r#"
         SELECT
@@ -2111,7 +2259,7 @@ async fn saved_condition_upgrade_from_twenty_one_preserves_all_existing_data_and
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(migrations_after.len(), 34);
+    assert_eq!(migrations_after.len(), 35);
     assert_eq!(&migrations_after[..21], migrations_before);
     assert_eq!(migrations_after[21].0, 22);
     assert_eq!(existing_data_snapshot(&pool).await, before);
@@ -2187,7 +2335,7 @@ async fn saved_condition_upgrade_keeps_rows_when_sql_was_applied_before_runtime_
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(versions, (1..=34).collect::<Vec<_>>());
+    assert_eq!(versions, (1..=35).collect::<Vec<_>>());
 }
 
 #[tokio::test]
@@ -2471,7 +2619,7 @@ async fn preserve_legacy_background_and_tile_settings_across_sql_first_migration
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(versions, (1..=34).collect::<Vec<_>>());
+        assert_eq!(versions, (1..=35).collect::<Vec<_>>());
         let settings_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tile_server_settings")
             .fetch_one(&pool)
             .await
@@ -2661,7 +2809,7 @@ async fn application_migrations_never_create_tile_catalog_tables() {
             .fetch_all(&pool)
             .await
             .unwrap();
-    assert_eq!(versions, (1..=34).collect::<Vec<_>>());
+    assert_eq!(versions, (1..=35).collect::<Vec<_>>());
     let existing: (String, String) =
         sqlx::query_as("SELECT url,attribution FROM tileserver_model WHERE id=42")
             .fetch_one(&pool)
@@ -2993,7 +3141,7 @@ async fn ai_upgrade_from_twenty_five_preserves_existing_data_and_survives_reconn
         .fetch_all(&pool)
         .await
         .unwrap();
-        assert_eq!(migrations_after.len(), 34);
+        assert_eq!(migrations_after.len(), 35);
         assert_eq!(&migrations_after[..25], migrations_before);
         assert_eq!(
             (migrations_after[25].0, migrations_after[25].1.as_str()),
@@ -3105,7 +3253,7 @@ async fn concurrent_ai_upgrade_waits_before_reading_versions_and_preserves_exist
                 .unwrap();
         assert_eq!(
             versions,
-            (1..=34).collect::<Vec<_>>(),
+            (1..=35).collect::<Vec<_>>(),
             "各移行を一度だけ適用する"
         );
         assert_eq!(existing_data_snapshot(&pool).await, before);

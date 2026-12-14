@@ -1,6 +1,6 @@
 import { mount, flushPromises } from "@vue/test-utils";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import apiClient from "@/axiosClient";
+import apiClient, { refreshForMap } from "@/axiosClient";
 import AnswerMapModal from "../AnswerMapModal.vue";
 import MessageModal from "@/components/common/MessageModal.vue";
 import AnswerColoringPanel from "../AnswerColoringPanel.vue";
@@ -10,6 +10,7 @@ import type { SavedMapPreset } from "@/utils/answer-map-presets";
 import { notifyAiSuggestionDataChanged } from "../../../../../template-scripts/src/ai/suggestion-events";
 import modalSource from "../AnswerMapModal.vue?raw";
 vi.mock("@/axiosClient", () => ({
+  refreshForMap: vi.fn(),
   default: { post: vi.fn(), get: vi.fn(), isAxiosError: vi.fn(() => false) },
 }));
 const post = vi.mocked(apiClient.post);
@@ -58,6 +59,26 @@ const open = async (printEnabled = false) => {
 };
 const id = (w: ReturnType<typeof mount>) =>
   (w.get('input[name="request_id"]').element as HTMLInputElement).value;
+it("回答地図の認証更新は現在の表示要求に限って親で処理する", async () => {
+  const w = await open();
+  const port = { postMessage: vi.fn(), close: vi.fn() };
+  const request = (requestId: string) =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: new URL(action).origin,
+        source: (w.get("iframe").element as HTMLIFrameElement).contentWindow,
+        data: { type: "mapSessionRefresh", requestId },
+        ports: [port as unknown as MessagePort],
+      }),
+    );
+  request("old");
+  expect(refreshForMap).not.toHaveBeenCalled();
+  request(id(w));
+  await flushPromises();
+  expect(port.postMessage).toHaveBeenCalledExactlyOnceWith("ok");
+  expect(refreshForMap).toHaveBeenCalledOnce();
+  w.unmount();
+});
 const send = (
   w: ReturnType<typeof mount>,
   data: Record<string, unknown>,

@@ -1,5 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { markTokenRotationError } from "../../../../../template-scripts/src/auth/authErrors";
 
 const deps = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock("@/axiosClient", () => ({
@@ -104,6 +105,15 @@ describe("external site settings", () => {
     expect(wrapper.emitted("saved")).toBeUndefined();
     expect(wrapper.emitted("close")).toBeUndefined();
   });
+  it("Cookie更新中の401ではログアウトせず取得失敗を案内する", async () => {
+    const error = failure(401, {});
+    markTokenRotationError(error);
+    deps.get.mockRejectedValueOnce(error);
+    const wrapper = await open();
+    expect(wrapper.emitted("loginRedirect")).toBeUndefined();
+    expect(wrapper.emitted("message")).toContainEqual(["外部サイトURLの取得に失敗しました。"]);
+  });
+
   it("reports load failures and restores editing controls", async () => {
     deps.get.mockRejectedValueOnce(new Error("offline"));
     const wrapper = await open();

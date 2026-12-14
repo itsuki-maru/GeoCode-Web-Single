@@ -1,6 +1,6 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
   get: vi.fn(),
@@ -16,6 +16,7 @@ vi.mock("vue-router", () => ({
   useRouter: () => ({ push: routerPush }),
 }));
 
+import { useApplicationInitStore } from "@/stores/appInits";
 import AdminUsersList from "@/views/users/AdminUsersList.vue";
 
 const usersResponse = {
@@ -26,15 +27,20 @@ const usersResponse = {
       create_at: "2026-08-23T10:20:30.000Z",
       is_superuser: true,
       is_locked: true,
+      can_share_live_location: false,
     },
   },
 };
 
+function mockUsers(users: Record<string, typeof usersResponse.data.admin>) {
+  api.get.mockImplementation(async (url: string) => ({
+    data: url === "/api/admin/users" ? users : { username: "admin" },
+  }));
+}
+
 beforeEach(() => {
   setActivePinia(createPinia());
-  api.get.mockImplementation((url: string) =>
-    Promise.resolve(url.includes("/admin/users") ? usersResponse : { data: { username: "admin" } }),
-  );
+  mockUsers(usersResponse.data);
   api.post.mockReset();
   api.put.mockReset();
   api.isAxiosError.mockReturnValue(false);
@@ -100,25 +106,74 @@ describe("管理操作の失敗と入力検証", () => {
     await click(wrapper, "閉じる");
     wrapper.unmount();
   });
-  it.each([true, false])(
-    "位置共有権限の更新後は成功・失敗とも一覧を再取得する: %s",
-    async (success) => {
-      if (success) api.put.mockResolvedValue({});
-      else api.put.mockRejectedValue(new Error("offline"));
+  const locationSwitch = 'button[role="switch"][aria-label="adminの現在位置共有を許可"]';
+  it.each([
+    { allowed: false, success: true },
+    { allowed: true, success: true },
+    { allowed: false, success: false },
+  ])(
+    "位置共有の更新後は一覧を再取得してトグルに反映する（変更前=$allowed、成功=$success）",
+    async ({ allowed, success }) => {
+      const admin = { ...usersResponse.data.admin, can_share_live_location: allowed };
+      mockUsers({ admin });
+      if (success) {
+        api.put.mockImplementation(async () => {
+          admin.can_share_live_location = !allowed;
+        });
+      } else api.put.mockRejectedValue(new Error("offline"));
       const wrapper = mount(AdminUsersList);
       await flushPromises();
-      await wrapper.get(".permission-control input").setValue(true);
+      const toggle = () => wrapper.get(locationSwitch);
+      expect(toggle().attributes("aria-checked")).toBe(String(allowed));
+      expect(toggle().text()).toBe(allowed ? "許可" : "不許可");
+      await toggle().trigger("click");
       await flushPromises();
-      expect(api.put).toHaveBeenCalledWith(expect.stringContaining("/2/live-location-permission"), {
-        enabled: true,
-      });
+      expect(api.put).toHaveBeenCalledExactlyOnceWith(
+        "/api/admin/users/2/live-location-permission",
+        {
+          enabled: !allowed,
+        },
+      );
       expect(
         api.get.mock.calls.filter(([url]) => String(url).includes("/admin/users")),
       ).toHaveLength(2);
+      const updated = success ? !allowed : allowed;
+      expect(toggle().attributes("aria-checked")).toBe(String(updated));
+      expect(toggle().text()).toBe(updated ? "許可" : "不許可");
+      expect(toggle().attributes("disabled")).toBeUndefined();
       if (!success) expect(wrapper.text()).toContain("許可を更新できません");
       wrapper.unmount();
     },
   );
+  it("位置共有の保存中から一覧の再取得完了まで対象者のトグルだけを無効にする", async () => {
+    const admin = usersResponse.data.admin;
+    const alice = { ...admin, id: "3", username: "alice" };
+    mockUsers({ admin, alice });
+    const wrapper = mount(AdminUsersList);
+    await flushPromises();
+    let save!: () => void;
+    let refresh!: (response: typeof usersResponse) => void;
+    api.put.mockReturnValueOnce(new Promise<void>((resolve) => (save = resolve)));
+    api.get.mockReturnValueOnce(new Promise((resolve) => (refresh = resolve)));
+    const toggle = wrapper.get(locationSwitch);
+    await toggle.trigger("click");
+    expect(toggle.attributes("disabled")).toBeDefined();
+    expect(toggle.attributes("aria-checked")).toBe("false");
+    expect(toggle.text()).toBe("不許可");
+    expect(
+      wrapper.get('[aria-label="aliceの現在位置共有を許可"]').attributes("disabled"),
+    ).toBeUndefined();
+    await toggle.trigger("click");
+    expect(api.put).toHaveBeenCalledOnce();
+    save();
+    await flushPromises();
+    expect(toggle.attributes("disabled")).toBeDefined();
+    refresh({ data: { admin: { ...admin, can_share_live_location: true } } });
+    await flushPromises();
+    expect(wrapper.get(locationSwitch).attributes("disabled")).toBeUndefined();
+    expect(wrapper.get(locationSwitch).attributes("aria-checked")).toBe("true");
+    wrapper.unmount();
+  });
   it.each([400, 500])("アカウント作成のエラーを表示する: %s", async (status) => {
     api.isAxiosError.mockReturnValue(true);
     api.post.mockRejectedValue({ response: { status, data: { error: "validation" } } });
@@ -156,12 +211,75 @@ const openCreateForm = async (wrapper: ReturnType<typeof mount>) => {
 };
 
 describe("管理ユーザー一覧画面", () => {
-  it("ユーザーを取得して整形した日付とロック操作を表示する", async () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("ID列を設けずにユーザー名を先頭に表示し、ロック解除と操作列の2つのボタンを分ける", async () => {
+    const admin = { ...usersResponse.data.admin, passkey_count: 0 };
+    mockUsers({ admin });
     const wrapper = mount(AdminUsersList);
     await flushPromises();
-    expect(wrapper.text()).toContain("admin");
+    const headers = wrapper.findAll("thead th").map((th) => th.text());
+    expect(headers[0]).toBe("ユーザー名");
+    expect(headers).not.toContain("ID");
+    expect(wrapper.get("tbody td:first-child.username-cell button.copy-id").text()).toBe("admin");
     expect(wrapper.text()).toContain("2026-08-23");
-    expect(wrapper.findAll("button").some((button) => button.text() === "ロック解除")).toBe(true);
+    expect(wrapper.get(".is-locked").element.closest("td")!.textContent).toContain("ロック解除");
+    expect(
+      wrapper
+        .get(".row-actions")
+        .findAll("button")
+        .map((button) => button.text()),
+    ).toEqual(["パスワード更新", "パスキーをすべて失効（0件）"]);
+    wrapper.unmount();
+  });
+
+  it.each([
+    { enabled: true, columns: 7 },
+    { enabled: false, columns: 6 },
+  ])("一覧が空の場合、案内を全 $columns 列に表示する", async ({ enabled, columns }) => {
+    useApplicationInitStore().appInitData.passkeyEnabled = enabled;
+    mockUsers({});
+    const wrapper = mount(AdminUsersList);
+    await flushPromises();
+    expect(wrapper.findAll("thead th")).toHaveLength(columns);
+    expect(wrapper.get(".empty-state").attributes("colspan")).toBe(String(columns));
+    wrapper.unmount();
+  });
+
+  it("同じ先頭8文字のIDでも、ユーザー名から該当するID全文を確認・コピーできる", async () => {
+    const admin = { ...usersResponse.data.admin, id: "a1234567-1234-4567-8123-000000000001" };
+    const alice = { ...admin, id: "a1234567-1234-4567-8123-000000000002", username: "alice" };
+    mockUsers({ admin, alice });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const wrapper = mount(AdminUsersList);
+    await flushPromises();
+    const button = wrapper
+      .findAll(".username-cell button.copy-id")
+      .find((button) => button.text() === "alice")!;
+    expect(button.attributes("title")).toContain(alice.id);
+    expect(button.attributes("title")).toContain("クリックでIDをコピー");
+    expect(button.classes()).not.toContain("copied");
+    await button.trigger("click");
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(alice.id);
+    expect(button.classes()).toContain("copied");
+    expect(wrapper.findAll(".copy-id.copied")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("クリップボードが使えない場合は手動でコピーできるようID全文を表示する", async () => {
+    const admin = { ...usersResponse.data.admin, id: "a1234567-1234-4567-8123-000000000001" };
+    mockUsers({ admin });
+    vi.stubGlobal("navigator", { clipboard: undefined });
+    const wrapper = mount(AdminUsersList);
+    await flushPromises();
+    await wrapper.get(".username-cell button.copy-id").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain(admin.id);
+    expect(wrapper.text()).toContain("手動でコピーしてください");
+    expect(wrapper.find(".copy-id.copied").exists()).toBe(false);
+    wrapper.unmount();
   });
 
   it("リクエスト送信前にアカウント作成入力を検証する", async () => {

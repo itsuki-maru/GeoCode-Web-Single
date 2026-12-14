@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import apiClient from "@/axiosClient";
 import { getTokenUrl } from "@/router/urls";
 import MessageModal from "@/components/common/MessageModal.vue";
+import { authRateLimitMessage } from "../../../../template-scripts/src/auth/authErrors";
 
 const router = useRouter();
 const isMessageModal = ref(false);
@@ -32,12 +33,19 @@ const loginPost = async (): Promise<void> => {
 
   isSubmitting.value = true;
   try {
-    await apiClient.post(getTokenUrl, { username, password });
+    const { data } = await apiClient.post(getTokenUrl, { username, password });
+    if (data.totp_required || data.success !== true) {
+      showMessage("ログインは完了していません。通常のログイン画面で認証してください。");
+      return;
+    }
     await router.push("/users/list");
-  } catch {
-    loginInfo.value.password = "";
-    showMessage("パスワードかユーザー名が間違っています。");
+  } catch (error) {
+    showMessage(
+      authRateLimitMessage(error, true) ??
+        "ログインできませんでした。認証情報を確認するか、通常のログイン画面をご利用ください。",
+    );
   } finally {
+    loginInfo.value.password = "";
     isSubmitting.value = false;
   }
 };
@@ -85,6 +93,9 @@ const loginPost = async (): Promise<void> => {
           ログイン
         </button>
       </form>
+      <p class="alternate-login">
+        <a href="/index">通常のログイン画面でパスキー・二段階認証を使う</a>
+      </p>
     </div>
 
     <MessageModal :is-open="isMessageModal" :message="messageText" @close="closeMessage" />
@@ -134,6 +145,12 @@ const loginPost = async (): Promise<void> => {
 .login-form {
   display: grid;
   gap: 18px;
+}
+
+.alternate-login {
+  text-align: center;
+  margin: 20px 0 0;
+  font-size: 0.9rem;
 }
 
 .login-button {

@@ -50,7 +50,8 @@ where
             if let Ok(claims) = verify_refresh_token(token) {
                 if let Some(pool) = req.extensions().get::<SqlitePool>().cloned() {
                     if token_is_active(&pool, &claims.sub, claims.auth_version).await {
-                        req.extensions_mut().insert(claims.sub);
+                        req.extensions_mut().insert(claims.sub.clone());
+                        req.extensions_mut().insert(claims);
                         return inner.call(req).await;
                     }
                 }

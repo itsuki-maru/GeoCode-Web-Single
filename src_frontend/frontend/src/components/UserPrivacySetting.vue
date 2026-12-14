@@ -1,11 +1,23 @@
 <script setup lang="ts">
-import { ref, onMounted, computed, watch } from "vue";
+import { ref, onBeforeUnmount, computed, watch, reactive, toRefs } from "vue";
+import {
+  accountSettings,
+  initialAccountSettings,
+} from "../../../template-scripts/src/auth/accountSettings";
 import { useRouter } from "vue-router";
+import AccountSettingRow from "../../../template-scripts/src/auth/AccountSettingRow.vue";
+import PasskeySettings from "../../../template-scripts/src/auth/PasskeySettings.vue";
+import PasswordUpdateForm from "../../../template-scripts/src/auth/PasswordUpdateForm.vue";
+import { totpSettingError } from "../../../template-scripts/src/auth/authErrors";
+import {
+  authRequestTimeout,
+  TokenRotationBlocked,
+  withTokenRotation,
+} from "../../../template-scripts/src/auth/tokenRotation";
 import QRCode from "qrcode";
 import {
   getUserInfoUrl,
   userPrivacySettingUrl,
-  userPasswordUpdateUrl,
   userTotpSettingUrl,
   userTotpVerifyUrl,
   userTotpDisableUrl,
@@ -22,43 +34,43 @@ import {
   setMapCacheHours,
 } from "../../../template-scripts/src/map/common/map-cache-duration";
 
-const MIN_PASSWORD_LENGTH = 8;
+const emit = defineEmits<{
+  message: [text: string];
+}>();
 
 const appInitStore = useApplicationInitStore();
 const authStore = useAuthStore();
 const router = useRouter();
-const isAllowUserUpdatePassword = computed(
-  (): boolean => appInitStore.appInitData.allowUserUpdatePassword,
+const settings = reactive(initialAccountSettings());
+const { isUserPrivate, isTotpAuth, passwordLoginAllowed, readingInfo, savingPrivacy } =
+  toRefs(settings);
+const { reset, readAccountInfo, setPasswordPolicy, togglePrivacy } = accountSettings(
+  settings,
+  () =>
+    apiClient.get(getUserInfoUrl, {
+      timeout: 15_000,
+      adapter: "fetch",
+      fetchOptions: { cache: "no-store" },
+    }),
+  (isPrivate) =>
+    apiClient.put(userPrivacySettingUrl, { is_private: isPrivate }, { timeout: 15_000 }),
+  (message) => emit("message", message),
 );
-
-const isUserPrivate = ref(false); // ユーザープライバシー設定ハンドリング
-const isTotpAuth = ref(false); // ユーザー2段階認証設定ハンドリング
-const isInitialized = ref(false);
-onMounted(async () => {
-  try {
-    const response = await apiClient.get(getUserInfoUrl);
-    isUserPrivate.value = response.data["is_private"];
-    isTotpAuth.value = response.data["is_totp_enabled"] === true;
-  } catch (error) {
-    isUserPrivate.value = false;
-  }
-});
-const isPrivacyChanged = async (): Promise<void> => {
-  if (isUserPrivate.value) {
-    isUserPrivate.value = false;
-  } else {
-    isUserPrivate.value = true;
-  }
-  try {
-    const payload = {
-      is_private: isUserPrivate.value,
-    };
-    await apiClient.put(userPrivacySettingUrl, payload);
-  } catch (error) {
-    console.error(error);
-  }
-};
-
+const passkeySettingsOpen = ref(false);
+const passkeysConfigured = computed(
+  () =>
+    appInitStore.appInitData.passkeyEnabled &&
+    appInitStore.appInitData.passkeyOrigin === window.location.origin,
+);
+const isAllowUserUpdatePassword = computed(
+  () => appInitStore.appInitData.allowUserUpdatePassword && passwordLoginAllowed.value === true,
+);
+const unconfirmed = computed(
+  () =>
+    isUserPrivate.value === undefined ||
+    isTotpAuth.value === undefined ||
+    passwordLoginAllowed.value === undefined,
+);
 const isOpenUserSettingModal = ref(false);
 const cacheHours = ref<number | string>("");
 const cacheHoursSaveFailed = ref(false);
@@ -92,118 +104,169 @@ const applyCacheHours = async () => {
   if (hours === 0) await invalidateMapAccountRecords(accountId);
 };
 const openCloseUserSettingModal = (): void => {
-  isInitialized.value = true;
   if (isOpenUserSettingModal.value) {
+    if (submitting.value) return;
+    closeTotpModal();
+    passkeySettingsOpen.value = false;
     isOpenUserSettingModal.value = false;
   } else {
     isOpenUserSettingModal.value = true;
   }
 };
 
-const isOpenTotpSetupModal = ref(false);
-const changeTotpQRModal = async (): Promise<void> => {
-  if (isTotpAuth.value) {
-    openTotpDisableModal();
+const totpDialog = ref<"loading" | "ready" | "expired" | "error" | "disable">();
+const token = ref("");
+const submitting = ref(false);
+const canSubmit = computed(
+  () =>
+    (totpDialog.value === "ready" || totpDialog.value === "disable") &&
+    !submitting.value &&
+    /^\d{6}$/.test(token.value),
+);
+const totpQrCodeCanvas = ref<HTMLCanvasElement>();
+const requestId = ref(0);
+let setupPending: Promise<unknown> | undefined;
+let waitingToSave: AbortController | undefined;
+
+function closeTotpModal() {
+  ++requestId.value;
+  waitingToSave?.abort();
+  waitingToSave = undefined;
+  if (totpQrCodeCanvas.value) totpQrCodeCanvas.value.width = 0;
+  token.value = "";
+  totpDialog.value = undefined;
+  submitting.value = false;
+}
+
+onBeforeUnmount(closeTotpModal);
+
+function totpRequestGuard() {
+  const id = requestId.value;
+  const { identityEpoch, accountId } = authStore;
+  return () =>
+    id === requestId.value &&
+    !!totpDialog.value &&
+    identityEpoch === authStore.identityEpoch &&
+    accountId === authStore.accountId;
+}
+
+async function openTotpModal() {
+  if (
+    readingInfo.value ||
+    savingPrivacy.value ||
+    isTotpAuth.value === undefined ||
+    (totpDialog.value && totpDialog.value !== "error")
+  )
     return;
-  } else {
-    // 仮の有効化リクエスト
-    isOpenTotpSetupModal.value = true;
-    try {
-      const response = await apiClient.post(userTotpSettingUrl);
-      const otpAuthUrl = response.data["otpauth_url"];
-      const secretBase32 = response.data["secret_base32"];
-      qrCodeText.value = otpAuthUrl;
-      await generateQRCode();
-    } catch (error) {
-      console.error(error);
+  closeTotpModal();
+  totpDialog.value = isTotpAuth.value ? "disable" : "loading";
+  if (isTotpAuth.value) return;
+  const current = totpRequestGuard();
+  // setup はサーバー上の仮鍵を書き換える。閉じて再度開いた場合も発行を重ねない。
+  if (setupPending) await setupPending.catch(() => {});
+  if (!current()) return;
+  let canvas: HTMLCanvasElement | undefined;
+  try {
+    const setup = apiClient.post(userTotpSettingUrl, undefined, { timeout: authRequestTimeout });
+    setupPending = setup;
+    const { data } = await setup.finally(() => {
+      setupPending = undefined;
+    });
+    if (!current()) return;
+    canvas = totpQrCodeCanvas.value;
+    if (
+      !canvas ||
+      typeof data.otpauth_url !== "string" ||
+      !data.otpauth_url.startsWith("otpauth://")
+    ) {
+      throw new Error("Invalid TOTP setup");
+    }
+    await QRCode.toCanvas(canvas, data.otpauth_url, {
+      width: 128,
+      margin: 0,
+      errorCorrectionLevel: "H",
+      color: { dark: "#000000", light: "#ffffff" },
+    });
+    if (current()) totpDialog.value = "ready";
+  } catch (error) {
+    if (!current()) return;
+    const status = (error as { response?: { status?: number } })?.response?.status;
+    totpDialog.value = status === 401 ? "expired" : "error";
+  } finally {
+    if (canvas && (!current() || totpDialog.value !== "ready")) canvas.width = 0;
+  }
+}
+
+async function submitTotp() {
+  if (!canSubmit.value) return;
+  const current = totpRequestGuard();
+  const enable = totpDialog.value === "ready";
+  const payload = { token: token.value };
+  token.value = "";
+  submitting.value = true;
+  waitingToSave = new AbortController();
+  try {
+    await withTokenRotation(
+      authStore,
+      (timeout) =>
+        apiClient.post(enable ? userTotpVerifyUrl : userTotpDisableUrl, payload, { timeout }),
+      { isCurrent: current, signal: waitingToSave.signal },
+    );
+    if (!current()) return;
+    isTotpAuth.value = enable;
+    closeTotpModal();
+    messageModalOpenClose(
+      enable ? "二段階認証が有効になりました。" : "2段階認証を無効化しました。",
+    );
+  } catch (error) {
+    if (!current()) return;
+    if (error instanceof TokenRotationBlocked) {
+      closeTotpModal();
+      messageModalOpenClose(error.message);
+      return;
+    }
+    const response = (error as { response?: { status?: number; data?: { error?: string } } })
+      ?.response;
+    if (!response?.status || response.status >= 500 || response.status === 408) {
+      // 応答を受け取れなくても保存済みの場合がある。確認コードの再送はしない。
+      isTotpAuth.value = undefined;
+      await readAccountInfo();
+      if (!current()) return;
+      closeTotpModal();
+      messageModalOpenClose(
+        isTotpAuth.value === undefined
+          ? "2段階認証の設定を確認できませんでした。再度ログインして設定をご確認ください。"
+          : `設定を再確認しました。現在、2段階認証は${isTotpAuth.value ? "有効" : "無効"}です。`,
+      );
+      return;
+    }
+    if (
+      response.status === 401 &&
+      ["token_expired", "refresh_token_expired"].includes(response.data?.error ?? "")
+    ) {
+      closeTotpModal();
+    }
+    messageModalOpenClose(totpSettingError(error));
+  } finally {
+    if (current()) {
+      waitingToSave = undefined;
+      submitting.value = false;
     }
   }
-};
-
-const closeTotpQRModal = (): void => {
-  isOpenTotpSetupModal.value = false;
-};
-
-const isOpenTotpDisableModal = ref(false);
-const totpDisableToken = ref("");
-const isTotpDisableSubmitting = ref(false);
-const isTotpDisableTokenValid = computed(() => /^\d{6}$/.test(totpDisableToken.value));
-
-const openTotpDisableModal = (): void => {
-  totpDisableToken.value = "";
-  isOpenTotpDisableModal.value = true;
-};
-
-const closeTotpDisableModal = (): void => {
-  if (isTotpDisableSubmitting.value) return;
-  isOpenTotpDisableModal.value = false;
-  totpDisableToken.value = "";
-};
-
-const disableTotp = async (): Promise<void> => {
-  if (!isTotpDisableTokenValid.value || isTotpDisableSubmitting.value) {
-    return;
-  }
-
-  authStore.beginTokenRotation();
-  isTotpDisableSubmitting.value = true;
-  try {
-    await apiClient.post(userTotpDisableUrl, { token: totpDisableToken.value });
-    isTotpAuth.value = false;
-    isOpenTotpDisableModal.value = false;
-    totpDisableToken.value = "";
-    messageModalOpenClose("2段階認証を無効化しました。");
-  } catch (error) {
-    messageModalOpenClose("コードが正しくないため、2段階認証を無効化できませんでした。");
-  } finally {
-    isTotpDisableSubmitting.value = false;
-    authStore.endTokenRotation();
-  }
-};
+}
 
 const isOpenPasswordUpdateModal = ref(false);
-const currentPassword = ref("");
-const newPassword = ref("");
-const checkPassword = ref("");
-const isPasswordUpdateSubmitting = ref(false);
-const isPasswordUpdatedModal = ref(false);
-const openClosePasswordUpdateModal = (): void => {
-  isOpenPasswordUpdateModal.value = !isOpenPasswordUpdateModal.value;
-  if (!isOpenPasswordUpdateModal.value) {
-    currentPassword.value = "";
-    newPassword.value = "";
-    checkPassword.value = "";
-  }
+const passwordUpdateNotice = ref<{ title: string; message: string }>();
+const showPasswordUpdateNotice = (title: string, message: string) => {
+  isOpenPasswordUpdateModal.value = false;
+  passwordUpdateNotice.value = { title, message };
 };
 
 defineExpose({
   openCloseUserSettingModal,
   isUserPrivate,
   isTotpAuth,
-  isInitialized,
 });
-
-// QRコードモーダルの描画
-const qrCodeText = ref("");
-const totpQrCodeCanvas = ref<HTMLCanvasElement | null>(null);
-
-// QRCode作成関数
-async function generateQRCode(): Promise<void> {
-  const text = qrCodeText.value;
-  const canvas = totpQrCodeCanvas.value;
-  if (text === "" || canvas === null) {
-    return;
-  }
-  await QRCode.toCanvas(canvas, text, {
-    width: 128,
-    margin: 0,
-    errorCorrectionLevel: "H",
-    color: {
-      dark: "#000000",
-      light: "#ffffff",
-    },
-  });
-}
 
 // メッセージ表示モーダル機能
 const isMessageModal = ref(false);
@@ -218,244 +281,169 @@ const messageModalOpenClose = (message: string): void => {
   }
 };
 
-// トークン
-const token = ref("");
-const isTotpVerifySubmitting = ref(false);
-const verifyTotp = async (): Promise<void> => {
-  if (token.value === "" || isTotpVerifySubmitting.value) {
-    if (isTotpVerifySubmitting.value) return;
-    messageModalOpenClose(
-      "QRコードをGoogle Authenticatorなどで読み取り、アプリケーションに表示されている6桁の数字を入力してください。",
-    );
-    return;
-  }
-  const payload = { token: token.value };
-  authStore.beginTokenRotation();
-  isTotpVerifySubmitting.value = true;
-  try {
-    await apiClient.post(userTotpVerifyUrl, payload);
-    messageModalOpenClose("二段階認証が有効になりました。");
-    isTotpAuth.value = true;
-    closeTotpQRModal();
-  } catch (error) {
-    messageModalOpenClose("トークンが正しくありません。");
-  } finally {
-    isTotpVerifySubmitting.value = false;
-    authStore.endTokenRotation();
-  }
-};
-
-const updatePassword = async (): Promise<void> => {
-  if (currentPassword.value === "") {
-    messageModalOpenClose("現在のパスワードを入力してください。");
-    return;
-  }
-  if (newPassword.value === "") {
-    messageModalOpenClose("パスワードが入力されていません。");
-    return;
-  }
-  if (newPassword.value.length < MIN_PASSWORD_LENGTH) {
-    messageModalOpenClose(`パスワードは${MIN_PASSWORD_LENGTH}文字以上で入力してください。`);
-    return;
-  }
-  if (newPassword.value !== checkPassword.value) {
-    messageModalOpenClose("パスワードが一致しません。");
-    return;
-  }
-  if (isPasswordUpdateSubmitting.value) return;
-
-  authStore.beginReauthentication();
-  isPasswordUpdateSubmitting.value = true;
-  try {
-    await apiClient.post(userPasswordUpdateUrl, {
-      current_password: currentPassword.value,
-      new_password: newPassword.value,
-    });
-    openClosePasswordUpdateModal();
-    isPasswordUpdatedModal.value = true;
-  } catch (error) {
-    authStore.cancelReauthentication();
-    messageModalOpenClose("パスワードの更新に失敗しました。");
-  } finally {
-    isPasswordUpdateSubmitting.value = false;
-  }
-};
-
 const redirectToLoginAfterPasswordUpdate = (): void => {
   authStore.logout();
   void router.replace("/account/login");
 };
+onBeforeUnmount(reset);
+const identity = [
+  () => authStore.identityEpoch,
+  () => authStore.accountId,
+  () => authStore.isAuthenticated,
+];
+watch(
+  identity,
+  () => {
+    reset();
+    closeTotpModal();
+    isOpenPasswordUpdateModal.value = false;
+    passwordUpdateNotice.value = undefined;
+    passkeySettingsOpen.value = false;
+    isMessageModal.value = false;
+    messageText.value = "";
+  },
+  { flush: "sync" },
+);
+watch(
+  identity,
+  () => {
+    if (authStore.isAuthenticated) void readAccountInfo();
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
   <div id="overlay-update-user" v-show="isOpenUserSettingModal">
-    <div id="content-update-user">
-      <h2 class="modal-h2">プライバシー設定の変更</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>Status</th>
-            <th>Set</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td v-if="isUserPrivate" class="mode"><strong>プライバシーモード：ON</strong></td>
-            <td v-if="!isUserPrivate" class="mode"><strong>プライバシーモード：OFF</strong></td>
-            <td>
-              <div
-                class="switch-btn-container"
-                title="アカウントのプライバシー設定を切り替えます。"
-              >
-                <div class="private-public-toggle">
-                  <div class="switch" v-on:click="isPrivacyChanged()">
-                    <input
-                      v-if="isUserPrivate"
-                      type="checkbox"
-                      id="switch"
-                      v-model="isUserPrivate"
-                      chacked
-                    />
-                    <input
-                      v-else="isUserPrivate"
-                      type="checkbox"
-                      id="switch"
-                      v-model="isUserPrivate"
-                    />
-                    <div class="base"></div>
-                    <div class="circle"></div>
-                    <div class="slider"></div>
-                  </div>
-                </div>
-              </div>
-            </td>
-          </tr>
-          <tr>
-            <td v-if="isTotpAuth" class="mode"><strong>2段階認証：ON</strong></td>
-            <td v-if="!isTotpAuth" class="mode"><strong>2段階認証：OFF</strong></td>
-            <td>
-              <div class="switch-btn-container" title="アカウントの2段階認証設定を切り替えます。">
-                <div class="private-public-toggle">
-                  <div class="switch" v-on:click="changeTotpQRModal()">
-                    <input
-                      v-if="isTotpAuth"
-                      type="checkbox"
-                      id="switch"
-                      v-model="isTotpAuth"
-                      chacked
-                    />
-                    <input v-else="isTotpAuth" type="checkbox" id="switch" v-model="isTotpAuth" />
-                    <div class="base"></div>
-                    <div class="circle"></div>
-                    <div class="slider"></div>
-                  </div>
-                </div>
-              </div>
-            </td>
-          </tr>
-          <tr v-if="isAllowUserUpdatePassword">
-            <td class="mode"><strong>パスワード変更</strong></td>
-            <td>
-              <button class="setting-btn" v-on:click="openClosePasswordUpdateModal()">変更</button>
-            </td>
-          </tr>
-          <tr>
-            <td class="mode">
-              <strong><label for="map-cache-hours">地図キャッシュの有効時間</label></strong>
-              <p id="map-cache-hours-help">
-                このブラウザで使う設定です。0時間にするとキャッシュを使わずに取得します。
-              </p>
-            </td>
-            <td>
-              <span class="cache-hours-value">
-                <input
-                  id="map-cache-hours"
-                  v-model="cacheHours"
-                  type="number"
-                  min="0"
-                  step="any"
-                  inputmode="decimal"
-                  :disabled="!authStore.accountId"
-                  aria-describedby="map-cache-hours-help"
-                  @input="cacheHoursSaveFailed = false"
-                  @change="applyCacheHours"
-                  @keydown.enter.prevent="($event.currentTarget as HTMLInputElement).blur()"
-                />
-                時間
-              </span>
-              <p v-if="cacheHoursSaveFailed" class="cache-hours-error" role="alert">
-                このブラウザに設定を保存できませんでした。
-              </p>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <div class="btn-zone">
-        <button v-on:click="openCloseUserSettingModal()">閉じる</button>
-      </div>
+    <div id="content-update-user" :class="{ 'passkey-panel': passkeySettingsOpen }">
+      <PasskeySettings
+        v-if="passkeySettingsOpen && passkeysConfigured"
+        @close="passkeySettingsOpen = false"
+        @message="emit('message', $event)"
+        @policy="setPasswordPolicy"
+      />
+      <template v-else>
+        <h2 class="modal-h2">プライバシー設定の変更</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Set</th>
+            </tr>
+          </thead>
+          <tbody>
+            <AccountSettingRow
+              label="プライバシーモード"
+              title="アカウントのプライバシー設定を切り替えます。"
+              :enabled="isUserPrivate"
+              :reading="readingInfo"
+              :saving="savingPrivacy"
+              @toggle="togglePrivacy"
+            />
+            <AccountSettingRow
+              label="2段階認証"
+              title="アカウントの2段階認証設定を切り替えます。"
+              :enabled="isTotpAuth"
+              :reading="readingInfo"
+              :disabled="savingPrivacy"
+              @toggle="openTotpModal"
+            />
+            <tr v-if="unconfirmed">
+              <td class="mode">{{ readingInfo ? "設定を確認中" : "未確認の設定があります" }}</td>
+              <td>
+                <button
+                  type="button"
+                  class="recheck-account"
+                  :disabled="readingInfo || savingPrivacy"
+                  @click="readAccountInfo"
+                >
+                  再確認
+                </button>
+              </td>
+            </tr>
+            <tr v-if="isAllowUserUpdatePassword">
+              <td class="mode"><strong>パスワード変更</strong></td>
+              <td>
+                <button
+                  class="setting-btn"
+                  type="button"
+                  :disabled="readingInfo || savingPrivacy"
+                  @click="isOpenPasswordUpdateModal = true"
+                >
+                  変更
+                </button>
+              </td>
+            </tr>
+            <tr v-if="passkeysConfigured">
+              <td class="mode"><strong>パスキーとログイン方法</strong></td>
+              <td>
+                <button class="setting-btn" type="button" @click="passkeySettingsOpen = true">
+                  管理
+                </button>
+              </td>
+            </tr>
+            <tr>
+              <td class="mode">
+                <strong><label for="map-cache-hours">地図キャッシュの有効時間</label></strong>
+                <p id="map-cache-hours-help">
+                  このブラウザで使う設定です。0時間にするとキャッシュを使わずに取得します。
+                </p>
+              </td>
+              <td>
+                <span class="cache-hours-value">
+                  <input
+                    id="map-cache-hours"
+                    v-model="cacheHours"
+                    type="number"
+                    min="0"
+                    step="any"
+                    inputmode="decimal"
+                    :disabled="!authStore.accountId"
+                    aria-describedby="map-cache-hours-help"
+                    @input="cacheHoursSaveFailed = false"
+                    @change="applyCacheHours"
+                    @keydown.enter.prevent="($event.currentTarget as HTMLInputElement).blur()"
+                  />
+                  時間
+                </span>
+                <p v-if="cacheHoursSaveFailed" class="cache-hours-error" role="alert">
+                  このブラウザに設定を保存できませんでした。
+                </p>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="btn-zone">
+          <button v-on:click="openCloseUserSettingModal()">閉じる</button>
+        </div>
+      </template>
     </div>
   </div>
 
   <!-- パスワード更新モーダル -->
-  <div id="overlay-update-password" v-if="isOpenPasswordUpdateModal">
-    <form id="content-update-password" v-on:submit.prevent="updatePassword">
-      <h2 id="password-update-title" class="modal-h2">パスワード変更</h2>
-      <label class="visually-hidden" for="current-password">現在のパスワード</label>
-      <input
-        id="current-password"
-        name="current-password"
-        class="password-input"
-        type="password"
-        placeholder="Current Password"
-        autocomplete="current-password"
-        v-model="currentPassword"
-      />
-      <label class="visually-hidden" for="new-password">新しいパスワード</label>
-      <input
-        id="new-password"
-        name="new-password"
-        class="password-input"
-        type="password"
-        pattern=".{8,}"
-        placeholder="New Password"
-        autocomplete="new-password"
-        v-model="newPassword"
-      />
-      <label class="visually-hidden" for="check-password">新しいパスワードの確認</label>
-      <input
-        id="check-password"
-        name="check-password"
-        class="password-input"
-        type="password"
-        pattern=".{8,}"
-        placeholder="Check Password"
-        autocomplete="new-password"
-        v-model="checkPassword"
-      />
-      <div class="btn-zone">
-        <button type="button" v-on:click="openClosePasswordUpdateModal()">閉じる</button>
-        <button type="submit" :disabled="isPasswordUpdateSubmitting">
-          {{ isPasswordUpdateSubmitting ? "更新中..." : "更新" }}
-        </button>
-      </div>
-    </form>
+  <div id="overlay-update-password" v-if="isOpenPasswordUpdateModal && isAllowUserUpdatePassword">
+    <PasswordUpdateForm
+      @close="isOpenPasswordUpdateModal = false"
+      @login-required="showPasswordUpdateNotice"
+      @message="messageModalOpenClose"
+    />
   </div>
 
-  <div v-if="isPasswordUpdatedModal" class="reauthentication-overlay">
+  <div v-if="passwordUpdateNotice" class="reauthentication-overlay">
     <div
       class="reauthentication-content"
       role="dialog"
       aria-modal="true"
       aria-labelledby="password-updated-title"
     >
-      <h2 id="password-updated-title" class="modal-h2">パスワード変更完了</h2>
-      <p>パスワードを変更しました。セキュリティ保護のため、もう一度ログインしてください。</p>
+      <h2 id="password-updated-title" class="modal-h2">{{ passwordUpdateNotice.title }}</h2>
+      <p>{{ passwordUpdateNotice.message }}</p>
       <button type="button" v-on:click="redirectToLoginAfterPasswordUpdate">ログイン画面へ</button>
     </div>
   </div>
 
   <!-- 2段階認証無効化モーダル -->
-  <div id="overlay-disable-totp" v-show="isOpenTotpDisableModal">
+  <div id="overlay-disable-totp" v-if="totpDialog === 'disable'">
     <div
       id="content-disable-totp"
       role="dialog"
@@ -464,7 +452,7 @@ const redirectToLoginAfterPasswordUpdate = (): void => {
     >
       <h2 id="disable-totp-title" class="modal-h2">2段階認証の無効化</h2>
       <p>認証アプリに表示されている現在の6桁コードを入力してください。</p>
-      <form v-on:submit.prevent="disableTotp">
+      <form @submit.prevent="submitTotp">
         <input
           class="totp-disable-input"
           type="text"
@@ -475,16 +463,13 @@ const redirectToLoginAfterPasswordUpdate = (): void => {
           placeholder="XXXXXX"
           aria-label="6桁の確認コード"
           required
-          v-model.trim="totpDisableToken"
+          v-model.trim="token"
+          :disabled="submitting"
         />
         <div class="btn-zone">
-          <button type="button" v-on:click="closeTotpDisableModal()">キャンセル</button>
-          <button
-            type="submit"
-            class="danger-btn"
-            :disabled="!isTotpDisableTokenValid || isTotpDisableSubmitting"
-          >
-            {{ isTotpDisableSubmitting ? "確認中..." : "無効化" }}
+          <button type="button" @click="closeTotpModal()" :disabled="submitting">キャンセル</button>
+          <button type="submit" class="danger-btn" :disabled="!canSubmit">
+            {{ submitting ? "確認中..." : "無効化" }}
           </button>
         </div>
       </form>
@@ -492,30 +477,43 @@ const redirectToLoginAfterPasswordUpdate = (): void => {
   </div>
 
   <!-- QR生成モーダル -->
-  <div id="overlay-gen-qrcode" v-show="isOpenTotpSetupModal">
+  <div id="overlay-gen-qrcode" v-if="totpDialog && totpDialog !== 'disable'">
     <div id="content-gen-qrcode">
       <h2 class="modal-h2">2段階認証</h2>
-      <p>このQRコードをGoogle Authenticator等で読み取ってください。</p>
-      <div class="setting-contents">
+      <p v-if="totpDialog === 'loading'" role="status">QRコードを準備しています…</p>
+      <p v-else-if="totpDialog === 'expired'" role="alert">
+        セッションの有効期限が切れました。再度ログインしてください。
+      </p>
+      <template v-else-if="totpDialog === 'error'">
+        <p role="alert">QRコードを表示できませんでした。再取得してください。</p>
+        <button class="setting-btn" type="button" @click="openTotpModal()">再取得</button>
+      </template>
+      <p v-else>このQRコードをGoogle Authenticator等で読み取ってください。</p>
+      <div v-show="totpDialog === 'ready'" class="setting-contents">
         <div class="qrcode">
-          <canvas ref="totpQrCodeCanvas" width="128" height="128"></canvas>
+          <canvas :key="requestId" ref="totpQrCodeCanvas" width="128" height="128"></canvas>
         </div>
       </div>
-      <div class="post-code">
-        <label class="post-code-label">確認コード（6桁）：</label>
+      <form class="post-code" @submit.prevent="submitTotp">
+        <label class="post-code-label" for="totp-enable-code">確認コード（6桁）：</label>
         <input
+          id="totp-enable-code"
           class="post-code-input"
-          v-model="token"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          pattern="[0-9]{6}"
+          :disabled="totpDialog !== 'ready' || submitting"
+          v-model.trim="token"
           maxlength="6"
           required
           placeholder="XXXXXX"
         />
-        <button class="post-code-btn" v-on:click="verifyTotp()" :disabled="isTotpVerifySubmitting">
-          {{ isTotpVerifySubmitting ? "確認中..." : "認証して有効化" }}
+        <button class="post-code-btn" type="submit" :disabled="!canSubmit">
+          {{ submitting ? "確認中..." : "認証して有効化" }}
         </button>
-      </div>
+      </form>
       <div class="btn-close">
-        <button v-on:click="closeTotpQRModal()">閉じる</button>
+        <button type="button" @click="closeTotpModal()" :disabled="submitting">閉じる</button>
       </div>
     </div>
   </div>
@@ -553,6 +551,9 @@ const redirectToLoginAfterPasswordUpdate = (): void => {
 }
 
 #content-update-user {
+  box-sizing: border-box;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
   z-index: 2;
   width: 50%;
   padding: 1em;
@@ -560,6 +561,11 @@ const redirectToLoginAfterPasswordUpdate = (): void => {
   border-radius: 10px;
 }
 
+#content-update-user.passkey-panel {
+  width: min(540px, calc(100vw - 24px));
+}
+
+.recheck-account,
 .setting-btn {
   min-width: 64px;
   padding: 0.4em 0.8em;
@@ -602,27 +608,6 @@ const redirectToLoginAfterPasswordUpdate = (): void => {
   padding: 1em;
   background: whitesmoke;
   border-radius: 10px;
-}
-
-.password-input {
-  width: 100%;
-  margin-bottom: 12px;
-  padding: 0.6em 1.2em;
-  border-radius: 5px;
-  box-sizing: border-box;
-  text-align: center;
-}
-
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
 }
 
 .reauthentication-overlay {
@@ -671,53 +656,9 @@ const redirectToLoginAfterPasswordUpdate = (): void => {
   opacity: 0.55;
 }
 
-.switch-label {
-  position: relative;
-}
-
-input[type="checkbox"] {
-  position: absolute;
-  width: 0;
-  height: 0;
-  opacity: 0;
-}
-
 .mode {
   font-size: 1em;
 }
-
-.base {
-  width: 56px;
-  border-radius: 16px;
-  height: 32px;
-  background-color: #ddd;
-}
-
-input:checked ~ .base {
-  background-color: rgb(219, 234, 254);
-  transition: 0.5s;
-}
-
-input:checked ~ .circle {
-  transform: translateX(100%);
-  background-color: blue;
-}
-
-.circle {
-  position: absolute;
-  top: 4px;
-  left: 4px;
-  width: 24px;
-  height: 24px;
-  border-radius: 12px;
-  background-color: white;
-  transition: 0.5s;
-}
-
-.switch {
-  position: relative;
-}
-
 table {
   width: 100%;
 }
@@ -797,8 +738,13 @@ th:nth-child(2) {
   font-size: 16px;
 }
 
-.post-code-btn:hover {
+.post-code-btn:hover:not(:disabled) {
   background-color: #152852;
+}
+
+.post-code-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 /* メッセージモーダル */

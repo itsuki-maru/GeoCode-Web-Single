@@ -3,6 +3,7 @@ import { ref, watch } from "vue";
 import BaseModal from "@/components/common/BaseModal.vue";
 import { externalSiteUrl } from "@/router/urls";
 import apiClient from "@/axiosClient";
+import { isTokenRotationError } from "../../../../template-scripts/src/auth/authErrors";
 import { AxiosError } from "axios";
 
 const props = defineProps<{
@@ -73,7 +74,7 @@ const handleRequestError = (error: unknown, fallbackMessage: string): void => {
       emit("message", showMessage);
       return;
     }
-    if (status === 401) {
+    if (status === 401 && !isTokenRotationError(error)) {
       emit("loginRedirect");
       return;
     }

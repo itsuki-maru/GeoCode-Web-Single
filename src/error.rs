@@ -42,6 +42,8 @@ pub enum AppError {
     BadRequest,
     #[error("too many requests: {0}")]
     TooManyRequests(String),
+    #[error("too many requests: Try again later")]
+    AuthRateLimited(u32),
 }
 
 #[derive(Serialize)]
@@ -69,7 +71,9 @@ impl AppError {
             AppError::Forbidden(_) | AppError::AiOperationNotAllowed => StatusCode::FORBIDDEN,
             AppError::Sqlx(_) => StatusCode::INTERNAL_SERVER_ERROR,
             AppError::BadRequest => StatusCode::BAD_REQUEST,
-            AppError::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
+            AppError::TooManyRequests(_) | AppError::AuthRateLimited(_) => {
+                StatusCode::TOO_MANY_REQUESTS
+            },
         }
     }
 
@@ -86,6 +90,7 @@ impl AppError {
             | AppError::AiOperationNotAllowed
             | AppError::ShareModeConflict
             | AppError::AiUpstream(_)
+            | AppError::AuthRateLimited(_)
             | AppError::TooManyRequests(_) => self.to_string(),
 
             AppError::ServiceUnavailable(_) => self.to_string(),
@@ -105,9 +110,18 @@ impl IntoResponse for AppError {
         let status = self.status_code();
         let body = ErrBody {
             error: self.client_message(),
-            code: matches!(self, AppError::AiOperationNotAllowed)
-                .then_some("ai_operation_not_allowed"),
+            code: match self {
+                AppError::AiOperationNotAllowed => Some("ai_operation_not_allowed"),
+                AppError::AuthRateLimited(_) => Some("auth_rate_limited"),
+                _ => None,
+            },
         };
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        if let AppError::AuthRateLimited(seconds) = self {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, seconds.into());
+        }
+        response
     }
 }

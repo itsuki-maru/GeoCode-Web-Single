@@ -1,4 +1,3 @@
-use crate::config::CONFIG;
 use axum::{
     Extension, Json,
     http::{HeaderValue, StatusCode, header::CACHE_CONTROL},
@@ -8,17 +7,19 @@ use bcrypt::{DEFAULT_COST, hash, verify};
 use chrono::{NaiveDateTime, TimeDelta, Utc};
 use serde_json::json;
 use sqlx::sqlite::SqlitePool;
-use sqlx::{query, query_as};
+use sqlx::{SqliteExecutor, query, query_as};
+use uuid::Uuid;
 
 use crate::auth::{
-    build_auth_cookie_response, build_clear_auth_cookie_response, create_token,
-    refresh_access_token, with_cleared_auth_cookies,
+    attempts::Scope, build_auth_cookie_response, build_clear_auth_cookie_response,
+    password::verify_current_password, refresh_access_token, with_cleared_auth_cookies,
 };
 use crate::db::create_user_with_master_layer;
 use crate::error::AppError;
 use crate::model::{
     AccountPrivacyInfo, AuthenticatedUser, IsExists, LoginPayload, MessageApi, ReturningId,
-    SignupPayload, UpdateAccountPasswordPayload, UpdateAccountPrivacyPayload, UserAccountModel,
+    SignupPayload, Token, UpdateAccountPasswordPayload, UpdateAccountPrivacyPayload,
+    UserAccountModel,
 };
 use crate::utils::validate_password;
 
@@ -104,8 +105,7 @@ pub async fn token_handler(
     }
 
     // ユーザー名からユーザーを取得
-    let user = query_as!(
-        UserAccountModel,
+    let user = sqlx::query_as::<_, UserAccountModel>(
         r#"
         SELECT
             id,
@@ -123,21 +123,13 @@ pub async fn token_handler(
             totp_temp_secret,
             auth_version
         FROM user_model
-        WHERE username = $1
+        WHERE username = $1 AND password_login_allowed
         "#,
-        payload.username
     )
+    .bind(&payload.username)
     .fetch_optional(&pool)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, "failed to commit transaction");
-        AppError::Sqlx(e)
-    })?;
-
-    let user = match user {
-        Some(user) => user,
-        None => return Err(AppError::Unauthorized("Unauthorized".into())),
-    };
+    .await?
+    .ok_or_else(|| AppError::Unauthorized("Unauthorized".into()))?;
 
     // アカウントがロックされている場合はエラーレスポンス
     if user.is_locked {
@@ -157,180 +149,136 @@ pub async fn token_handler(
         },
     }
 
-    // ログイン失敗回数が上限に達している場合はアカウントをロックしてエラーレスポンス（カウントリセット）
-    if user.failed_count == parsed_login_limit as i64 - 1 {
-        query!(
+    // ログイン失敗回数が上限に達している場合はアカウントをロックしてエラーレスポンス（カウントをリセット）
+    if user.failed_count == parsed_login_limit.saturating_sub(1) {
+        let locked = sqlx::query(
             r#"
             UPDATE user_model
-            SET
-                is_locked = $1,
-                failed_count = $2,
-                auth_version = auth_version + 1
-            WHERE id = $3
+            SET is_locked = true,
+                failed_count = 0,
+                auth_version = auth_version + 1,
+                totp_temp_secret = '',
+                totp_challenge_id = NULL,
+                totp_challenge_expires_at = NULL,
+                totp_challenge_attempts = 0
+            WHERE id = $1 AND auth_version = $2 AND failed_count = $3
+              AND password_login_allowed AND NOT is_locked
             "#,
-            true,
-            0,
-            user.id
         )
+        .bind(&user.id)
+        .bind(user.auth_version)
+        .bind(user.failed_count)
         .execute(&pool)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "database error.");
-            AppError::Sqlx(e)
-        })?;
-
-        return Err(AppError::Unauthorized("Locked".into()));
+        .await?;
+        return Err(AppError::Unauthorized(if locked.rows_affected() == 1 {
+            "Locked".into()
+        } else {
+            "Unauthorized".into()
+        }));
     }
 
-    // パスワード検証（ユーザー存在確認済）
-    if verify(&payload.password, &user.password).map_err(|_e| {
-        return AppError::InternalServerError;
-    })? == false
-    {
-        let failed_count = user.failed_count;
-        let failed_count = failed_count + 1;
-
-        // 失敗が設定回数に達したら次にチャレンジできる時間を設定
-        if failed_count >= parsed_challenge_limit_start as i64 {
-            let now = Utc::now().naive_utc();
-            let five_minutes_later: NaiveDateTime;
-            match TimeDelta::try_minutes(parsed_minutes.into()) {
-                Some(five_min_delta) => {
-                    five_minutes_later = now + five_min_delta;
-                    query!(
-                        r#"
-                        UPDATE user_model
-                        SET
-                            failed_count = $1,
-                            next_challenge_time = $2
-                        WHERE id = $3
-                        "#,
-                        failed_count,
-                        five_minutes_later,
-                        user.id
-                    )
-                    .execute(&pool)
-                    .await
-                    .map_err(|e| {
-                        tracing::error!(error = %e, "database error.");
-                        AppError::Sqlx(e)
-                    })?;
-
-                    return Err(AppError::Unauthorized("UnauthorizedPleaseWait".into()));
-                },
-                None => {
-                    tracing::error!("five_min_delta Get Error.");
-                    return Err(AppError::InternalServerError);
-                },
-            }
-        }
-
-        // 認証に失敗したらカウントアップしエラーレスポンス
-        query!(
+    // 照合中のパスワード変更、禁止への切替、ロックをすべての更新条件で再確認する。
+    // 待機期限は小数秒や日付の区切り方が異なる既存の日時も比較できるようにする。
+    if !verify(&payload.password, &user.password).map_err(|_| AppError::InternalServerError)? {
+        let timestamp = Utc::now().naive_utc();
+        let retry_at = TimeDelta::try_minutes(parsed_minutes)
+            .and_then(|delay| timestamp.checked_add_signed(delay))
+            .ok_or(AppError::InternalServerError)?;
+        let failures = sqlx::query_scalar::<_, i64>(
             r#"
             UPDATE user_model
-            SET failed_count = $1
-            WHERE id = $2
+            SET failed_count = failed_count + 1,
+                next_challenge_time = CASE WHEN failed_count + 1 >= $3 THEN $4
+                    ELSE next_challenge_time END
+            WHERE id = $1 AND auth_version = $2 AND password_login_allowed AND NOT is_locked
+              AND julianday(next_challenge_time) <= julianday($5) AND failed_count < $6
+            RETURNING failed_count
             "#,
-            failed_count,
-            user.id
         )
-        .execute(&pool)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "database error.");
-            AppError::Sqlx(e)
-        })?;
-
+        .bind(&user.id)
+        .bind(user.auth_version)
+        .bind(parsed_challenge_limit_start)
+        .bind(retry_at)
+        .bind(timestamp)
+        .bind(parsed_login_limit.saturating_sub(1))
+        .fetch_optional(&pool)
+        .await?;
+        if failures.is_some_and(|count| count >= parsed_challenge_limit_start) {
+            return Err(AppError::Unauthorized("UnauthorizedPleaseWait".into()));
+        }
         return Err(AppError::Unauthorized("Unauthorized".into()));
     }
 
     // TOTPが有効であれば、一回限りの短時間チャレンジを要求
-    if user.totp_secret != "" {
-        let challenge_id = uuid::Uuid::now_v7().to_string();
-        let challenge_expires_at = Utc::now().naive_utc()
-            + TimeDelta::try_minutes(3).ok_or(AppError::InternalServerError)?;
-        query!(
+    if !user.totp_secret.is_empty() {
+        Scope::TotpLogin.check(&pool, &user.id).await?;
+        let challenge_id = Uuid::new_v4().to_string();
+        let now = Utc::now().naive_utc();
+        let issued = sqlx::query(
             r#"
             UPDATE user_model
             SET totp_challenge_id = $1,
                 totp_challenge_expires_at = $2,
                 totp_challenge_attempts = 0,
                 is_basic_authed = false
-            WHERE id = $3
+            WHERE id = $3 AND auth_version = $4 AND password_login_allowed AND NOT is_locked
+              AND julianday(next_challenge_time) <= julianday($5) AND totp_secret = $6
             "#,
-            challenge_id,
-            challenge_expires_at,
-            user.id
         )
+        .bind(&challenge_id)
+        .bind(now + TimeDelta::minutes(3))
+        .bind(&user.id)
+        .bind(user.auth_version)
+        .bind(now)
+        .bind(&user.totp_secret)
         .execute(&pool)
         .await?;
+        if issued.rows_affected() != 1 {
+            return Err(AppError::Unauthorized("Unauthorized".into()));
+        }
 
-        let body = json!({
+        return Ok(Json(json!({
             "success": false,
             "user": payload.username,
             "challenge_id": challenge_id,
             "totp_required": true,
-        })
-        .to_string();
-        let response = Response::builder()
-            .status(StatusCode::OK)
-            .body(axum::body::Body::from(body))
-            .map_err(|_e| AppError::InternalServerError)?;
-        return Ok(response);
-    // TOTPが有効でなければそのままログイン成功
-    } else {
-        // ログインに成功したらfailed_countをリセット
-        query!(
-            r#"
-            UPDATE user_model
-            SET failed_count = $1
-            WHERE id = $2
-            "#,
-            0,
-            user.id
-        )
-        .execute(&pool)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "database error.");
-            AppError::Sqlx(e)
-        })?;
-
-        // アクセストークン生成
-        let access_token = create_token(
-            &user.id,
-            CONFIG.access_token_exp_minutes,
-            "access_token",
-            user.auth_version,
-        )
-        .map_err(|_e| AppError::InternalServerError)?;
-
-        // リフレッシュトークン生成
-        let refresh_token = create_token(
-            &user.id,
-            CONFIG.refresh_token_exp_minutes,
-            "refresh_token",
-            user.auth_version,
-        )
-        .map_err(|_e| AppError::InternalServerError)?;
-
-        let body = json!({
-            "success": true,
-            "user": payload.username,
-            "id": user.id,
-            "totp_required": false,
-        })
-        .to_string();
-
-        let response = build_auth_cookie_response(
-            &access_token,
-            &refresh_token,
-            StatusCode::OK,
-            axum::body::Body::from(body),
-        )?;
-        Ok(response)
+        }))
+        .into_response());
     }
+
+    let authenticated = sqlx::query(
+        r#"
+        UPDATE user_model
+        SET failed_count = 0
+        WHERE id = $1 AND auth_version = $2 AND password_login_allowed AND NOT is_locked
+          AND julianday(next_challenge_time) <= julianday($3) AND totp_secret = ''
+        "#,
+    )
+    .bind(&user.id)
+    .bind(user.auth_version)
+    .bind(Utc::now().naive_utc())
+    .execute(&pool)
+    .await?;
+    if authenticated.rows_affected() != 1 {
+        return Err(AppError::Unauthorized("Unauthorized".into()));
+    }
+
+    let tokens = refresh_access_token(user.id.clone(), user.auth_version)
+        .map_err(|_| AppError::InternalServerError)?;
+    let body = json!({
+        "success": true,
+        "user": payload.username,
+        "id": user.id,
+        "totp_required": false,
+    })
+    .to_string();
+
+    build_auth_cookie_response(
+        &tokens.access_token,
+        &tokens.refresh_token,
+        StatusCode::OK,
+        axum::body::Body::from(body),
+    )
 }
 
 // 認証確認ハンドラー
@@ -362,24 +310,20 @@ fn parsed_i64_to_string(string_int: String) -> Result<i64, std::num::ParseIntErr
 
 // リフレッシュトークンの再取得ハンドラ
 pub async fn refresh_token_handler(
-    Extension(user_id): Extension<String>,
+    Extension(claims): Extension<Token>,
     Extension(pool): Extension<SqlitePool>,
 ) -> Result<impl IntoResponse, AppError> {
-    let auth_version = sqlx::query_scalar::<_, i64>(
-        r#"
-        SELECT
-            auth_version
-        FROM user_model
-        WHERE id = $1
-            AND is_locked = false
-        "#,
+    // ミドルウェア通過後に世代が変わった場合も、古いCookieから新世代を発行しない。
+    sqlx::query_scalar::<_, i64>(
+        "SELECT auth_version FROM user_model WHERE id = $1 AND auth_version = $2 AND NOT is_locked",
     )
-    .bind(&user_id)
+    .bind(&claims.sub)
+    .bind(claims.auth_version)
     .fetch_optional(&pool)
     .await?
     .ok_or_else(|| AppError::Unauthorized("Unauthorized".into()))?;
 
-    match refresh_access_token(user_id, auth_version) {
+    match refresh_access_token(claims.sub, claims.auth_version) {
         Ok(new_tokens) => {
             let response = build_auth_cookie_response(
                 &new_tokens.access_token,
@@ -395,6 +339,7 @@ pub async fn refresh_token_handler(
         },
     }
 }
+
 // アカウントの非公開・非公開設定ハンドラー
 pub async fn account_privacy_update_handler(
     Extension(user_id): Extension<String>,
@@ -429,48 +374,77 @@ pub async fn account_privacy_update_handler(
 
 // アカウントのパスワード更新ハンドラー
 pub async fn account_password_update_handler(
-    Extension(user_id): Extension<String>,
+    Extension(claims): Extension<Token>,
     Extension(pool): Extension<SqlitePool>,
     Json(payload): Json<UpdateAccountPasswordPayload>,
 ) -> Result<Response, AppError> {
     validate_password(&payload.new_password)?;
+    let current_hash = password_hash_for_update(&pool, &claims).await?;
+    let check_hash = current_hash.clone();
+    Scope::Reauth
+        .verify(&pool, &claims.sub, move |deadline| async move {
+            let valid =
+                verify_current_password(deadline, payload.current_password, check_hash).await?;
+            Ok(valid.then_some(()))
+        })
+        .await?
+        .ok_or_else(|| AppError::Unauthorized("Invalid credentials".into()))?;
+    let hashed_password = hash_new_password(payload.new_password).await?;
+    save_password_change(&pool, &claims, &current_hash, &hashed_password).await
+}
 
-    let current_hash = sqlx::query_scalar::<_, String>(
+pub(crate) async fn password_hash_for_update(
+    pool: &SqlitePool,
+    claims: &Token,
+) -> Result<String, AppError> {
+    sqlx::query_scalar::<_, String>(
         r#"
         SELECT
             password
         FROM user_model
         WHERE id = $1
-            AND is_locked = false
+            AND auth_version = $2 AND password_login_allowed AND NOT is_locked
         "#,
     )
-    .bind(&user_id)
-    .fetch_optional(&pool)
+    .bind(&claims.sub)
+    .bind(claims.auth_version)
+    .fetch_optional(pool)
     .await?
-    .ok_or_else(|| AppError::Unauthorized("Invalid credentials".into()))?;
-    if !verify(&payload.current_password, &current_hash)
+    .ok_or_else(|| AppError::Unauthorized("Invalid credentials".into()))
+}
+
+pub(crate) async fn hash_new_password(password: String) -> Result<String, AppError> {
+    tokio::task::spawn_blocking(move || hash(password, DEFAULT_COST))
+        .await
         .map_err(|_| AppError::InternalServerError)?
-    {
-        return Err(AppError::Unauthorized("Invalid credentials".into()));
-    }
+        .map_err(|_| AppError::InternalServerError)
+}
 
-    let hashed_password =
-        hash(payload.new_password, DEFAULT_COST).map_err(|_| AppError::InternalServerError)?;
-
-    let result = query!(
+// 本人確認の方法にかかわらず、許可状態と認証世代を再確認して全セッションを失効させる。
+pub(crate) async fn save_password_change(
+    db: impl SqliteExecutor<'_>,
+    claims: &Token,
+    current_hash: &str,
+    hashed_password: &str,
+) -> Result<Response, AppError> {
+    let result = sqlx::query(
         r#"
         UPDATE user_model
-        SET
-            password = $1,
+        SET password = $1,
+            totp_temp_secret = '',
+            totp_challenge_id = NULL,
+            totp_challenge_expires_at = NULL,
+            totp_challenge_attempts = 0,
             auth_version = auth_version + 1
-        WHERE id = $2
-            AND password = $3
+        WHERE id = $2 AND password = $3 AND auth_version = $4
+            AND password_login_allowed AND NOT is_locked
         "#,
-        hashed_password,
-        user_id,
-        current_hash,
     )
-    .execute(&pool)
+    .bind(hashed_password)
+    .bind(&claims.sub)
+    .bind(current_hash)
+    .bind(claims.auth_version)
+    .execute(db)
     .await
     .map_err(|e| {
         tracing::error!(error = %e, "database error.");
@@ -493,21 +467,30 @@ pub async fn get_account_info_handler(
     Extension(user_id): Extension<String>,
     Extension(pool): Extension<SqlitePool>,
 ) -> Result<impl IntoResponse, AppError> {
+    #[derive(sqlx::FromRow)]
     struct AccountPrivacyRow {
         is_private: bool,
         is_totp_enabled: bool,
+        password_login_allowed: bool,
+        password_login_revision: i64,
+        has_verified_passkey: bool,
     }
 
-    let user_info = query_as!(
-        AccountPrivacyRow,
+    let user_info = sqlx::query_as::<_, AccountPrivacyRow>(
         r#"
-        SELECT
-            is_private,
-            totp_secret <> '' AS "is_totp_enabled!: bool"
+        SELECT is_private,
+            totp_secret <> '' AS is_totp_enabled,
+            password_login_allowed,
+            password_login_revision,
+            EXISTS (
+                SELECT 1 FROM account_passkey p
+                WHERE p.user_id = user_model.id AND p.rp_id = $2 AND p.last_used_at IS NOT NULL
+            ) AS has_verified_passkey
         FROM user_model WHERE id = $1
         "#,
-        user_id,
     )
+    .bind(user_id)
+    .bind(crate::passkey::rp_id())
     .fetch_one(&pool)
     .await
     .map_err(|e| {
@@ -518,6 +501,9 @@ pub async fn get_account_info_handler(
     let response = AccountPrivacyInfo {
         is_private: user_info.is_private,
         is_totp_enabled: user_info.is_totp_enabled,
+        password_login_allowed: user_info.password_login_allowed,
+        password_login_revision: user_info.password_login_revision,
+        has_verified_passkey: user_info.has_verified_passkey,
         legacy_totp_status: if user_info.is_totp_enabled {
             "configured".to_string()
         } else {
@@ -555,7 +541,10 @@ pub async fn disable_token(
     let updated = sqlx::query_scalar::<_, i64>(
         r#"
         UPDATE user_model
-        SET
+        SET totp_temp_secret = '',
+            totp_challenge_id = NULL,
+            totp_challenge_expires_at = NULL,
+            totp_challenge_attempts = 0,
             auth_version = auth_version + 1
         WHERE id = $1
         RETURNING

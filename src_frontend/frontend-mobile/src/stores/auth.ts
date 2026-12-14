@@ -26,6 +26,7 @@ export const useAuthStore = defineStore("auth", {
     setAccount(id: string) {
       if (this.accountId && this.accountId !== id) {
         ++this.identityEpoch;
+        this.isTokenRotationPending = false;
         revokeMapAccount();
         clearAccountData();
       }

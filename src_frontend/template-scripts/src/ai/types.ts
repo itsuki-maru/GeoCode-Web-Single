@@ -1,4 +1,5 @@
 import { isAnswerColoring, type AnswerColoring } from "../map/answer-coloring";
+import { refreshReadOnlySession } from "../map/common/map-refresh";
 
 export interface AiContext {
   layer_ids: string[] | null;
@@ -205,16 +206,12 @@ export async function aiFetchTransport(
     )
       init.headers = { ...init.headers, "X-AI-Account-ID": accountId ?? "" };
     let response = await fetch(path, init);
-    if (response.status === 401) {
-      const renewed = await fetch("/account/refresh", {
-        method: "POST",
-        credentials: "same-origin",
-        signal: controller.signal,
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      });
-      if (renewed.ok && !controller.signal.aborted) response = await fetch(path, init);
-    }
+    if (
+      response.status === 401 &&
+      (await refreshReadOnlySession(controller.signal)) &&
+      !controller.signal.aborted
+    )
+      response = await fetch(path, init);
     const data = await response.json().catch(() => null);
     if (!response.ok)
       throw Error(

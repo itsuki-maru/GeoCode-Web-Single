@@ -24,6 +24,7 @@ pub fn init_test_env() {
         std::env::set_var("REFRESH_TOKEN_EXP_MINUTUES", "1440");
         std::env::set_var("CACHE_CONTROL", "no-cache");
         std::env::set_var("SECURE_COOKIE", "false");
+        std::env::set_var("PASSKEY_ENABLED", "false");
         std::env::set_var("SERVICE_NAME", "GeoCode Test");
         std::env::set_var("RUST_LOG", "off");
         std::env::set_var("ALLOW_USER_CREATE_ACCOUNT", "true");
@@ -131,6 +132,75 @@ pub async fn create_test_admin(pool: &SqlitePool, username: &str) -> String {
     .await
     .expect("test admin should be promoted");
     user_id
+}
+
+// 各画面でパスキーの利用可否を判定する初期設定を、ルーター経由で確認する。
+#[allow(dead_code)]
+pub async fn assert_passkey_settings(app: &axum::Router, origin: Option<&str>) {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    let response = app
+        .clone()
+        .oneshot(Request::get("/app-init").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let init: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(init["passkey_enabled"], origin.is_some());
+    assert_eq!(init.get("passkey_origin"), Some(&serde_json::json!(origin)));
+}
+
+// 一括失効で送る版はDBの内部値を合成せず、管理画面と同じ一覧から取得する。
+#[allow(dead_code)]
+pub async fn passkey_revision(
+    app: &axum::Router,
+    cookie: &str,
+    target: &str,
+    count: usize,
+) -> String {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode, header},
+    };
+    use tower::ServiceExt;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/admin/users")
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let users: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 131072).await.unwrap()).unwrap();
+    let user = &users[target];
+    assert_eq!(user["passkey_count"], count);
+    let revision = user["passkey_revision"].as_str().unwrap();
+    assert!(!revision.is_empty());
+    revision.to_owned()
+}
+
+// 別の操作が新しい時間帯に行われた状態を、実時間の待機なしで作る。
+// 前回のステップが実際に記録されていることも検証する。
+#[allow(dead_code)]
+pub async fn age_totp_step(pool: &SqlitePool, user: &str) {
+    let result = sqlx::query(
+        "UPDATE user_model SET totp_last_used_step = totp_last_used_step - 2
+         WHERE id = $1 AND totp_last_used_step IS NOT NULL",
+    )
+    .bind(user)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert_eq!(result.rows_affected(), 1);
 }
 
 pub async fn master_layer_id(pool: &SqlitePool, user_id: &str) -> String {

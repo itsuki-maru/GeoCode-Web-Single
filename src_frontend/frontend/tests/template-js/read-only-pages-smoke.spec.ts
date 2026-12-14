@@ -3209,6 +3209,34 @@ function openEditorForParentMessages(templateName: string, globals: SmokePage["g
 
 describe.each(["map.html", "map-mobile.html"])("親画面のACKと保存委譲: %s", (templateName) => {
   const open = () => openEditorForParentMessages(templateName);
+  it.each(["ok", "interrupted", "failed"])(
+    "埋め込みの401は親の認証更新だけを使い、成功時のみ再送する（%s）",
+    async (result) => {
+      const { dom, parent, evaluate } = open();
+      evaluate('window.__GEOCODE_MAP_BOOTSTRAP__.dataSource="parent";');
+      const fetch = vi
+        .fn()
+        .mockResolvedValueOnce({ status: 401 })
+        .mockResolvedValue({ status: 200 });
+      Object.assign(dom.window, { fetch });
+      const pending = evaluate('fetchWithAuth("/marker/m/form/body")');
+      await vi.waitFor(() => expect(parent.postMessage).toHaveBeenCalledOnce());
+      const [request, origin, [port]] = parent.postMessage.mock.calls[0]!;
+      expect(request).toEqual({
+        type: "mapSessionRefresh",
+        runtimeId: evaluate("editorRuntimeId"),
+      });
+      expect(origin).toBe(dom.window.location.origin);
+      port.postMessage(result);
+      port.close();
+      if (result === "ok") await expect(pending).resolves.toEqual({ status: 200 });
+      else await expect(pending).rejects.toThrow();
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual(
+        Array(result === "ok" ? 2 : 1).fill("/marker/m/form/body"),
+      );
+      expect(parent.postMessage).toHaveBeenCalledOnce();
+    },
+  );
   it("絞り込み要求は現在の地図への反映後にだけ完了を返す", () => {
     const { parent, evaluate, send } = open();
     const runtimeId = evaluate("editorRuntimeId");

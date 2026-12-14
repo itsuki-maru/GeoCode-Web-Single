@@ -7,6 +7,7 @@ import {
   USER_LOCATION_MAX_AGE_MS,
 } from "./marker";
 import { createRoutePanel } from "./route-panel";
+import { refreshReadOnlySession } from "./map-refresh";
 import {
   createOsrmAttribution,
   decodePolyline,
@@ -95,11 +96,13 @@ export function createRouteSearch({
   map,
   leaflet,
   basemap,
+  refreshSession = refreshReadOnlySession,
   osrmModes = [],
 }: {
   map: any;
   leaflet: any;
   basemap: () => BasemapState;
+  refreshSession?: (signal: AbortSignal) => Promise<boolean>;
   osrmModes?: readonly TravelMode[];
 }) {
   let pending: SearchRequest | undefined;
@@ -289,9 +292,9 @@ export function createRouteSearch({
       let response = await fetch(service.endpoint, init);
       if (!isCurrent(request)) return;
       if (response.status === 401) {
-        const renewed = await fetch("/account/refresh", { ...init, body: "{}" });
+        const renewed = await refreshSession(request.abort.signal);
         if (!isCurrent(request)) return;
-        if (renewed.ok) response = await fetch(service.endpoint, init);
+        if (renewed) response = await fetch(service.endpoint, init);
       }
       if (!isCurrent(request)) return;
       if (!response.ok) {

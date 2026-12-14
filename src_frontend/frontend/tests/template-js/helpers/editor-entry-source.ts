@@ -10,6 +10,7 @@ import {
 } from "../../../../template-scripts/src/map/common/basemap-controller";
 import { createMapMessageDialog } from "../../../../template-scripts/src/map/common/map-message-dialog";
 import { createRouteSearch } from "../../../../template-scripts/src/map/common/route-search";
+import { refreshWithParent } from "../../../../template-scripts/src/map/common/map-refresh";
 import {
   createMapXssOptions,
   sanitizeMapHtml,
@@ -78,6 +79,7 @@ export function runEditorRuntime(context: Context, entryName: EditorEntryName) {
     installBasemapController,
     createMapMessageDialog,
     createRouteSearch,
+    refreshWithParent,
     installAnswerColoring,
     isAnswerColoring,
     createMapXssOptions,

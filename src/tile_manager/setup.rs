@@ -72,6 +72,9 @@ async fn initialize_setup(
     reject_existing_config(&config_path)?;
 
     let settings = build_env_settings(&parent, form)?;
+    if accept_existing {
+        crate::passkey::validate_setup(&settings)?;
+    }
     let database = settings.sqlite_database_path.clone();
     recover_unpublished_setup(&parent, &config_path, &database)?;
     let mut staging_config = Builder::new()
@@ -266,6 +269,39 @@ mod tests {
             access_token_exp_minutes: "30".into(),
             refresh_token_exp_minutes: "1440".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn passkey_maintenance_only_opens_the_matching_upgraded_database() {
+        use crate::db::pool::open_maintenance_database;
+        let root = tempfile::tempdir().unwrap();
+        let mut settings = build_env_settings(root.path(), form()).unwrap();
+        assert!(open_maintenance_database(&settings).await.is_err());
+        assert!(!settings.sqlite_database_path.exists());
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&settings.sqlite_database_path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        crate::db::run_migrations(&pool).await.unwrap();
+        close_pool(&pool).await;
+        let original = settings.sqlite_database_path.clone();
+        settings.sqlite_database_path = root.path().join("other.sqlite");
+        fs::write(&settings.sqlite_database_path, []).unwrap();
+        assert!(open_maintenance_database(&settings).await.is_err());
+        settings.sqlite_database_path = original;
+        let pool = open_maintenance_database(&settings).await.unwrap();
+        // 未適用の版があっても、保守コマンドで本体DBを更新しない。
+        sqlx::query("DELETE FROM schema_migrations WHERE version=35")
+            .execute(&pool)
+            .await
+            .unwrap();
+        close_pool(&pool).await;
+        assert!(open_maintenance_database(&settings).await.is_err());
     }
 
     #[tokio::test]
