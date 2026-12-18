@@ -1,16 +1,69 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, mkdir, writeFile, rm, unlink } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname, basename, resolve } from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
-  differences,
-  hashes,
   inventory,
   normalize,
   workspace,
 } from "../scripts/check-frontend-compat.mjs";
+
+async function temporaryRoot(t) {
+  const root = await mkdtemp(join(tmpdir(), "frontend-compat-"));
+  t.after(async () => {
+    // この試験で作成した一時ディレクトリだけを削除する。
+    assert.equal(dirname(resolve(root)), resolve(tmpdir()));
+    assert.ok(basename(root).startsWith("frontend-compat-"));
+    await rm(root, { recursive: true, force: true });
+  });
+  return root;
+}
+
+async function put(root, path, content) {
+  const file = join(root, path);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, content);
+}
+
+async function createFrontend(root, version) {
+  for (const project of [
+    "frontend",
+    "frontend-admin",
+    "frontend-mobile",
+    "template-scripts",
+  ]) {
+    const prefix = `src_frontend/${project}`;
+    await put(root, `${prefix}/package.json`, JSON.stringify({ version }));
+    await put(
+      root,
+      `${prefix}/package-lock.json`,
+      JSON.stringify({
+        version,
+        lockfileVersion: 3,
+        packages: { "": { version } },
+      }),
+    );
+  }
+  await put(
+    root,
+    "src_frontend/frontend/public/licenses.html",
+    `GeoCode-Web Version ${version}`,
+  );
+  await put(root, "src/templates/map-mobile.html", "共通テンプレート\n");
+}
+
+function invoke(...args) {
+  return spawnSync(
+    process.execPath,
+    ["scripts/check-frontend-compat.mjs", ...args],
+    {
+      cwd: workspace,
+      encoding: "utf8",
+    },
+  );
+}
 
 test("改行と製品版番号だけを正規化し依存関係の差を検出する", () => {
   const path = "src_frontend/frontend/package-lock.json";
@@ -65,141 +118,111 @@ test("ライセンスの版表示以外を無視せず不足した表示も拒�
   assert.throws(() => normalize(path, Buffer.from("no version")), /一意/);
 });
 
-test("内容差だけでなく片側だけのファイルも失敗対象にする", () => {
+test("全フロント領域と設定例を調べ生成物や実環境設定を比較しない", async (t) => {
+  const root = await temporaryRoot(t);
+  const paths = [
+    "src_frontend/scripts/build.ps1",
+    "src_frontend/main/MEMO.txt",
+    "src_frontend/SPECIFICATION.md",
+    "src_frontend/frontend/.env.example",
+    "src/templates/map.html",
+    "src_frontend/frontend/.env.local",
+    "src_frontend/frontend/node_modules/module/index.js",
+    "src_frontend/main/dist/old-local-tiles.js",
+  ];
+  for (const path of paths) await put(root, path, path);
+  const files = await inventory(root);
   assert.deepEqual(
-    differences(
-      { a: "first", b: "same", missing: "value" },
-      { a: "changed", b: "same", extra: "value" },
-    ),
-    [
-      { path: "a", kind: "内容差" },
-      { path: "extra", kind: "余剰" },
-      { path: "missing", kind: "欠落" },
-    ],
+    [...files.keys()],
+    paths.slice(0, 5).sort((a, b) => a.localeCompare(b, "en")),
   );
 });
 
-test("全フロント領域と設定例を調べ生成物や実環境設定を比較しない", async () => {
-  const root = await mkdtemp(join(tmpdir(), "frontend-compat-"));
-  try {
-    const paths = [
-      "src_frontend/scripts/build.ps1",
-      "src_frontend/main/MEMO.txt",
-      "src_frontend/SPECIFICATION.md",
-      "src_frontend/frontend/.env.example",
-      "src/templates/map.html",
-      "src_frontend/frontend/.env.local",
-      "src_frontend/frontend/node_modules/module/index.js",
-      "src_frontend/main/dist/old-local-tiles.js",
-    ];
-    for (const path of paths) {
-      await mkdir(join(root, path, ".."), { recursive: true });
-      await writeFile(join(root, path), path);
-    }
-    const files = await inventory(root);
-    assert.deepEqual(
-      [...files.keys()],
-      paths.slice(0, 5).sort((a, b) => a.localeCompare(b, "en")),
-    );
-    const before = hashes(files);
-    files.set("src_frontend/frontend/LocalTiles.vue", Buffer.from("独自画面"));
-    assert.deepEqual(differences(before, hashes(files)), [
-      { path: "src_frontend/frontend/LocalTiles.vue", kind: "余剰" },
-    ]);
-  } finally {
-    // OS一時領域にこの試験が作った専用ディレクトリだけを削除する。
-    assert.equal(dirname(resolve(root)), resolve(tmpdir()));
-    assert.ok(basename(root).startsWith("frontend-compat-"));
-    await rm(root, { recursive: true, force: true });
+test("SQLite版の製品バージョンを移植元なしで検査できる", () => {
+  const result = invoke();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /SQLite版フロントの製品バージョン: OK/);
+});
+
+test("単体検査は画面変更を許容し、ライセンス・ロックファイルの製品番号の不一致を検出する", async (t) => {
+  const target = await temporaryRoot(t);
+  await createFrontend(target, "1.2.3");
+  const check = () => invoke("--target-root", target);
+  await put(target, "src_frontend/frontend/src/App.vue", "変更した画面");
+  await put(target, "src/templates/map-mobile.html", "変更したテンプレート");
+  const result = check();
+  assert.equal(result.status, 0, result.stderr);
+
+  const license = "src_frontend/frontend/public/licenses.html";
+  await put(target, license, "GeoCode-Web Version 1.2.30");
+  const wrongLicense = check();
+  assert.equal(wrongLicense.status, 1);
+  assert.match(wrongLicense.stderr, /ライセンス/);
+
+  await put(target, license, "GeoCode-Web Version 1.2.3");
+  await put(
+    target,
+    "src_frontend/frontend-admin/package.json",
+    JSON.stringify({ version: "1.2.4" }),
+  );
+  const wrongPackage = check();
+  assert.equal(wrongPackage.status, 1);
+  assert.match(wrongPackage.stderr, /不整合: src_frontend\/frontend-admin/);
+});
+
+test("移植時は保存した両版を直接比較し、製品番号と改行が違っても一致する", async (t) => {
+  const root = await temporaryRoot(t);
+  const source = join(root, "移植 元");
+  const target = join(root, "SQLite");
+  await createFrontend(source, "1.40.0");
+  await createFrontend(target, "1.14.0");
+  await put(source, "src/templates/map-mobile.html", "共通テンプレート\r\n");
+  const check = () => invoke("--source-root", source, "--target-root", target);
+  const result = check();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /フロント互換性: OK/);
+
+  // 両版で同じ変更を保存したら、ほかのファイルを更新せず再比較できる。
+  for (const dir of [source, target]) {
+    await put(dir, "src_frontend/frontend/src/App.vue", "新しい画面");
+    await put(dir, "src/templates/map-mobile.html", "新しいテンプレート");
   }
+  const updated = check();
+  assert.equal(updated.status, 0, updated.stderr);
 });
 
-test("このリポジトリは固定したPostgreSQL採用基準と一致する", () => {
-  const output = execFileSync(
-    process.execPath,
-    ["scripts/check-frontend-compat.mjs"],
-    { cwd: workspace, encoding: "utf8" },
+test("移植時は同期対象外を含む内容差・欠落・余剰をまとめて報告し、両版を書き換えない", async (t) => {
+  const root = await temporaryRoot(t);
+  const source = join(root, "source");
+  const target = join(root, "target");
+  await createFrontend(source, "1.40.0");
+  await createFrontend(target, "1.14.0");
+  await put(source, "src_frontend/scripts/build.ps1", "移植元のスクリプト");
+  await put(
+    target,
+    "src_frontend/frontend/LocalTiles.vue",
+    "コピー先だけの画面",
   );
-  assert.match(output, /フロント互換性: OK/);
-  assert.match(output, /a668fdf5926df3ae32673e1cb01dab5048eb978d/);
+  await put(target, "src/templates/map-mobile.html", "変更前");
+  const before = [await inventory(source), await inventory(target)];
+  const result = invoke("--source-root", source, "--target-root", target);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /欠落: src_frontend\/scripts\/build\.ps1/);
+  assert.match(result.stderr, /余剰: src_frontend\/frontend\/LocalTiles\.vue/);
+  assert.match(result.stderr, /内容差: src\/templates\/map-mobile\.html/);
+  assert.deepEqual([await inventory(source), await inventory(target)], before);
 });
 
-test("実コマンドは独自ファイル・欠落・内容改変で非0を返す", async () => {
-  const root = await mkdtemp(join(tmpdir(), "frontend-compat-cli-"));
-  try {
-    const files = new Map();
-    for (const project of [
-      "frontend",
-      "frontend-admin",
-      "frontend-mobile",
-      "template-scripts",
-    ]) {
-      const prefix = `src_frontend/${project}`;
-      files.set(
-        `${prefix}/package.json`,
-        Buffer.from(JSON.stringify({ version: "1.14.0" })),
-      );
-      files.set(
-        `${prefix}/package-lock.json`,
-        Buffer.from(
-          JSON.stringify({
-            version: "1.14.0",
-            lockfileVersion: 3,
-            packages: { "": { version: "1.14.0" } },
-          }),
-        ),
-      );
-    }
-    files.set(
-      "src_frontend/frontend/public/licenses.html",
-      Buffer.from("GeoCode-Web Version 1.14.0"),
-    );
-    files.set("src/templates/map.html", Buffer.from("共通テンプレート"));
-    for (const [path, bytes] of files) {
-      await mkdir(dirname(join(root, path)), { recursive: true });
-      await writeFile(join(root, path), bytes);
-    }
-    const fixtureBaseline = join(root, "baseline.json");
-    await writeFile(
-      fixtureBaseline,
-      JSON.stringify({
-        format: 1,
-        source_ref: "c902196ccdc2c1b347040c003bdcd6517f281bc4",
-        normalization: "utf8-crlf-and-product-version-v1",
-        files: hashes(files),
-      }),
-    );
-    const invoke = () =>
-      spawnSync(
-        process.execPath,
-        [
-          "scripts/check-frontend-compat.mjs",
-          "--target-root",
-          root,
-          "--baseline",
-          fixtureBaseline,
-        ],
-        { cwd: workspace, encoding: "utf8" },
-      );
-    assert.equal(invoke().status, 0);
-    const localOnly = join(root, "src_frontend/frontend/LocalTiles.vue");
-    await writeFile(localOnly, "SQLite専用画面");
-    let result = invoke();
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /余剰:.*LocalTiles\.vue/);
-    await unlink(localOnly);
-    const template = join(root, "src/templates/map.html");
-    await writeFile(template, "共通仕様と異なる内容");
-    result = invoke();
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /内容差:.*map\.html/);
-    await unlink(template);
-    result = invoke();
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /欠落:.*map\.html/);
-  } finally {
-    assert.equal(dirname(resolve(root)), resolve(tmpdir()));
-    assert.ok(basename(root).startsWith("frontend-compat-cli-"));
-    await rm(root, { recursive: true, force: true });
+test("移植元の指定が不正な場合は単体検査の成功で代用しない", async (t) => {
+  const root = await temporaryRoot(t);
+  for (const args of [
+    ["--source-root"],
+    ["--source-root", ""],
+    ["--source-root", join(root, "missing")],
+    ["--source-root", workspace],
+  ]) {
+    const result = invoke(...args);
+    assert.equal(result.status, 1, result.stdout);
+    assert.doesNotMatch(result.stdout, /OK/);
   }
 });

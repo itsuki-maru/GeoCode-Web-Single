@@ -58,6 +58,20 @@ python -B scripts/coverage/frontend_report.py --base origin/develop
 
 4構成のVitest、ChromiumのIndexedDBテスト、PRの変更行を集計します。[カバレッジの計測方法](scripts/coverage/README.md)
 
+CI とリリースで使うフロントエンドの検証スクリプトは、SQLite 版単体でテストできます。製品バージョンの整合性、ビルドの出力先と同梱資材を検査します。
+
+```powershell
+node --test tests/frontend-compat.test.mjs tests/build-frontend-assets.test.mjs tests/frontend-vendor-assets.test.mjs
+```
+
+**PostgreSQL 版から移植するときだけ**、[同期手順](src_frontend/scripts/README.md) に従ってコピーした後、SQLite 版のルートで次を実行します。`..` は PostgreSQL 版のルートです。別の配置ではそのパスを指定してください。
+
+```powershell
+node scripts/check-frontend-compat.mjs --source-root ..
+```
+
+両版の `src_frontend/` と `src/templates/` を直接比較します。製品番号や改行の違いは許容し、内容差・欠落・余剰があればパスを表示して非 0 で終了します。同期対象外のスクリプトやコピー先だけに残ったファイルも確認してください。比較コマンドはファイルを変更しません。
+
 Rust 側の検証（テスト用のPowerShellで実行）:
 
 ```powershell

@@ -226,7 +226,7 @@ onMounted(() => {
   text-align: center;
   font-size: 40px;
   margin: -8px -8px 10px -8px;
-  padding: 12px 5px 8px 5px;
+  padding: 5px;
 }
 
 a {
@@ -253,7 +253,7 @@ a {
   gap: 18px;
   z-index: 0;
   position: fixed;
-  top: 2.3%;
+  top: 1%;
   right: 1%;
 }
 
