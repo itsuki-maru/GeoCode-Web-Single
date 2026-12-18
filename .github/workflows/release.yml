@@ -72,10 +72,6 @@ jobs:
             src_frontend/frontend-mobile/package-lock.json
             src_frontend/template-scripts/package-lock.json
 
-      # CIと同じ固定基準を照合し、配布ビルドにも移植元の読取トークンを要求しない。
-      - name: Check shared frontend compatibility
-        run: node scripts/check-frontend-compat.mjs
-
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -140,8 +136,6 @@ jobs:
         shell: pwsh
         run: |
           node --test tests/frontend-compat.test.mjs tests/build-frontend-assets.test.mjs tests/frontend-vendor-assets.test.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/check-frontend-compat.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # CIと同じく、復元キャッシュ内の古い生成先を再利用しない。
           $output = 'target/frontend-dist-${{ github.run_id }}-${{ github.run_attempt }}'

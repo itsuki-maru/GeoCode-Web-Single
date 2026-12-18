@@ -32,13 +32,13 @@ PostgreSQL側のファイル、利用者の設定JSON・本体DB・catalog・完
 
 SQLite用の資材集約は共通ソース外の`scripts/build-frontend-assets.ps1`へ移した。出力はworkspaceの`target`配下に限定し、所有記録がない既存領域、リンクされた領域、既存dist・ソースを削除対象にしない。Rustは`GEOCODE_FRONTEND_DIST`、Tauriは`build.frontendDist`のoverrideで同じ隔離資材を使う。
 
-固定採用基準と全件検査は`tests/fixtures/frontend-compat-baseline.json`、`scripts/check-frontend-compat.mjs`へ追加した。余剰・欠落・内容差・不正基準を非0終了とし、親ディレクトリの最新HEADに依存しない。
+当時は固定した採用基準との全件照合を導入した。その後、[共通フロントの比較方針](FRONTEND_COMPAT_UPDATE_PLAN.md) を変更し、現在は移植時に `scripts/check-frontend-compat.mjs` で両版を直接比較する。
 
 ## C5：自動検証
 
 共通フロントはPC 1,197件・mobile 723件・admin 151件・template-scripts 1,265件、計3,336件が成功した。4系統の型検査・ビルドと隔離資材の集約も成功し、中間`.build`や旧専用画面chunkが残らないことを確認した。
 
-全件互換性検査はPostgreSQL採用版の792ファイルと一致した。互換性checkerと出力保護のNode試験は10件成功、リンク作成権限を必要とする1件はサンドボックスの制約でskipした。CI・releaseのYAML解析も成功した。CIでは固定したPostgreSQLソースを別checkoutし、取得不能なら失敗する。privateの場合の読取専用`FRONTEND_SOURCE_TOKEN`設定はCI文書へ記載した。
+全件互換性検査はPostgreSQL採用版の792ファイルと一致した。互換性checkerと出力保護のNode試験は10件成功、リンク作成権限を必要とする1件はサンドボックスの制約でskipした。CI・releaseのYAML解析も成功した。当時の CI は PostgreSQL 版の取得が前提だった。現在の CI・リリースは SQLite 版単体で実行できる。
 
 Rustは`cargo fmt --all --check`と`cargo check --locked --offline --all-targets`に成功した。全体回帰、最終追加試験、通信試験の再実行を同じ試験単位で集計すると531件成功、6件ignore。ignoreは手動ブラウザfixtureと外部検証資材が必要な既存試験で、実行していない。
 

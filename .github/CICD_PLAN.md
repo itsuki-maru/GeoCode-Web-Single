@@ -55,6 +55,7 @@ PR CI では以下を確認する。
 - 3 系統の Vue フロントエンドの `build-only`
 - 4構成のVitest、ChromiumのIndexedDBテスト、共有TSを含むカバレッジとPR変更行の集計
 - `template-scripts` の型検査とビルド
+- SQLite 版の各パッケージとロックファイル、PC 版のライセンス表示の製品バージョンの整合性
 - Tauri/Rust に埋め込む `dist/` 成果物の生成
 - `cargo fmt --check`
 - `cargo test --locked`
@@ -110,60 +111,22 @@ python -B scripts/coverage/frontend_report.py --base origin/develop
 
 ```powershell
 node --test tests/frontend-compat.test.mjs tests/build-frontend-assets.test.mjs tests/frontend-vendor-assets.test.mjs
-node scripts/check-frontend-compat.mjs
 ./scripts/build-frontend-assets.ps1 -SkipCargoBuild -OutputRoot target/frontend-dist
 $env:GEOCODE_FRONTEND_DIST = (Resolve-Path target/frontend-dist).Path
 $env:TAURI_CONFIG = @{ build = @{ frontendDist = $env:GEOCODE_FRONTEND_DIST } } | ConvertTo-Json -Compress
 ```
 
-共通フロント全体を固定したPostgreSQL基準と比較し、差分や余剰ファイルがあれば失敗させる。3系統のVueと地図テンプレート用ES Modulesは`target/frontend-dist`内だけでビルド・集約し、`GEOCODE_FRONTEND_DIST`でRustへ渡す。`-SkipCargoBuild`でRust release buildを省略する。既存のルート`dist/`や`src_frontend`各`dist/`を消さず、未管理の既存出力・リンクされたパスも上書きしない。
+CI とリリースは SQLite 版単体で検証する。`tests/frontend-compat.test.mjs` は SQLite 版内の製品バージョンを検査し、比較処理のテストには一時ディレクトリを使う。移植元の取得や追加の認証情報は不要である。
+
+3系統のVueと地図テンプレート用ES Modulesは`target/frontend-dist`内だけでビルド・集約し、`GEOCODE_FRONTEND_DIST`でRustへ渡す。Tauriの埋込先も`TAURI_CONFIG`または`--config`で隔離先へ指定する。`-SkipCargoBuild`でRust release buildを省略する。既存のルート`dist/`や`src_frontend`各`dist/`を消さず、未管理の既存出力・リンクされたパスも上書きしない。
 
 CI/releaseでは、出力先を`target/frontend-dist-<run_id>-<run_attempt>`として実行ごとに分け、後続の資材検査・Rust・Tauriには同じ`GEOCODE_FRONTEND_DIST`の絶対パスを渡す。`rust-cache`は保存時に所有マーカーを含む生成ファイルを除去し、空ディレクトリを残すため、固定の生成先を再利用すると次回の所有確認で停止する。既存キャッシュの削除や未管理ディレクトリの上書きは行わず、新しい出力先で回避する。
 
 隔離ビルドでも、共通frontendの`build-only`が行うvendor生成を省略しない。SQLite専用helperでLeaflet・markercluster・XSS・markedと必要なCSS/PNGの12ファイルを同じ隔離先に生成する。HTML/CSSから参照される資材の実HTTP配信は`local_manifest`試験でも検査し、既存distにだけ存在する資材で成功しないことを確認する。
 
-通常のCI/releaseは、リポジトリに保存した`tests/fixtures/frontend-compat-baseline.json`との照合を必須とする。非公開の移植元リポジトリを取得せず、`FRONTEND_SOURCE_TOKEN`等の追加Secretも要求しない。これにより、移植元へのアクセス権がない環境やforkのPRでも同じ固定基準を検査できる。内容差・欠落・余剰は引き続き失敗とし、CIで基準を自動更新しない。Tauri自身の埋込先も`TAURI_CONFIG`または`--config`で隔離先へ指定する。
+### PostgreSQL 版からフロントを移植した場合のみ
 
-フロントを移植して採用版を更新した際は、移植元の変更とSQLite側の内容をレビューした後、固定基準も同じコミットへ明示的に更新する。現在の採用版は、現在位置共有マップのグループ表示を含むPostgreSQL版のコミット `51d660e2544a26d8da43caf1af3518d44049f81e` で、共通フロント873ファイルを記録している。製品バージョンと改行の正規化規則は変更しない。
-
-更新例は次のとおり。移植元の専用コピーは採用コミットのHEADと一致し、共通フロントに未コミット変更がない状態を用意する。`--write-baseline`は指定した移植元のファイルを記録するため、コミット番号だけを渡して内容の確認を省略しない。
-
-```powershell
-$sourceRoot = 'C:/src/GeoCode-Web-audit'
-$sourceRef = git -C $sourceRoot rev-parse HEAD
-if ($LASTEXITCODE -ne 0 -or $sourceRef -ne '51d660e2544a26d8da43caf1af3518d44049f81e') {
-    throw '移植元の専用コピーを採用コミットへ用意してください。'
-}
-$sourceChanges = git -C $sourceRoot status --porcelain -- src_frontend src/templates
-if ($LASTEXITCODE -ne 0 -or $sourceChanges) {
-    throw '移植元の共通フロントに未コミット変更があります。'
-}
-node scripts/check-frontend-compat.mjs --write-baseline --source-root $sourceRoot --source-ref $sourceRef
-if ($LASTEXITCODE -ne 0) { throw '採用基準の更新に失敗しました。' }
-node scripts/check-frontend-compat.mjs --source-root $sourceRoot
-if ($LASTEXITCODE -ne 0) { throw '移植元との直接照合に失敗しました。' }
-node scripts/check-frontend-compat.mjs
-if ($LASTEXITCODE -ne 0) { throw '固定基準との照合に失敗しました。' }
-node --test tests/frontend-compat.test.mjs tests/build-frontend-assets.test.mjs tests/frontend-vendor-assets.test.mjs
-if ($LASTEXITCODE -ne 0) { throw 'フロント検証スクリプトのテストに失敗しました。' }
-```
-
-基準を更新した際は`tests/frontend-compat.test.mjs`内の採用コミットの検証も同じ値へ更新し、基準JSON・テスト・更新理由を合わせてレビューする。差分ファイルを除外したり、CIで基準を自動生成したりして検査を通さない。
-
-移植元との直接照合は、移植・基準更新時、または基準の出自を再確認する際に明示的に行う。移植元を読める認証済み環境で、採用コミットの専用作業コピーを用意する。現在の保存基準を監査する例は次のとおり。既存の作業中コピーを強制的に切り替えない。
-
-```powershell
-$sourceRoot = 'C:/src/GeoCode-Web-audit'
-$baseline = Get-Content tests/fixtures/frontend-compat-baseline.json -Raw | ConvertFrom-Json
-$sourceRef = git -C $sourceRoot rev-parse HEAD
-if ($LASTEXITCODE -ne 0 -or $sourceRef -ne $baseline.source_ref) {
-    throw '移植元の専用コピーを採用コミットへ用意してください。'
-}
-node scripts/check-frontend-compat.mjs --source-root $sourceRoot
-if ($LASTEXITCODE -ne 0) { throw '移植元との直接照合に失敗しました。' }
-```
-
-直接照合を要求した場合は、取得・照合失敗を成功扱いにしない。採用コミットや基準を更新する際は、移植元の内容と変更差分をレビューする。通常CIの固定基準検査と、この明示的な直接照合は別の検証として扱う。
+同期後に SQLite 版のルートで `node scripts/check-frontend-compat.mjs --source-root ..` を実行し、両版の保存済みファイルを直接比較する。移植元のコミット番号やファイルごとのハッシュ一覧は管理しない。[移植時の確認手順](../CONTRIBUTING.md) と [比較対象・検証方針](../docs/plans/FRONTEND_COMPAT_UPDATE_PLAN.md) を参照する。
 
 ### Rust フォーマット確認
 

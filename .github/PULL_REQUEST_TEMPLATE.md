@@ -22,8 +22,8 @@
 - [ ] `npm run test:run --prefix src_frontend/frontend`
 - [ ] `npm test --prefix src_frontend/template-scripts`
 - [ ] `npm run build --prefix src_frontend/template-scripts`
-- [ ] `node --test tests/frontend-compat.test.mjs tests/build-frontend-assets.test.mjs`
-- [ ] `node scripts/check-frontend-compat.mjs`
+- [ ] `node --test tests/frontend-compat.test.mjs tests/build-frontend-assets.test.mjs tests/frontend-vendor-assets.test.mjs`
+- [ ] PostgreSQL 版からフロントを移植した場合のみ、同期後に `node scripts/check-frontend-compat.mjs --source-root ..` で両版の差分を確認
 - [ ] `./scripts/build-frontend-assets.ps1 -SkipCargoBuild -OutputRoot target/frontend-dist`
 
 ## 補足

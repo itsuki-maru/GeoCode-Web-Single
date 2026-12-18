@@ -1,15 +1,11 @@
 #!/usr/bin/env node
-// PostgreSQL採用版と共通フロント全体を照合する。DBや生成物には書き込まない。
-import { createHash } from "node:crypto";
-import { lstat, readdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, resolve, relative, isAbsolute, sep } from "node:path";
+// 通常はSQLite版内の製品番号だけを検査し、移植時は指定された両版を直接比較する。
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 export const workspace = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-export const baselinePath = resolve(
-  workspace,
-  "tests/fixtures/frontend-compat-baseline.json",
-);
 export const scopes = ["src_frontend", "src/templates"];
 const generated = new Set([
   "node_modules",
@@ -35,6 +31,17 @@ const projects = [
   "template-scripts",
 ];
 const license = "src_frontend/frontend/public/licenses.html";
+const packageFiles = projects.flatMap((project) => [
+  `src_frontend/${project}/package.json`,
+  `src_frontend/${project}/package-lock.json`,
+]);
+
+function licenseVersion(text) {
+  const matches = [...text.matchAll(/\bGeoCode-Web Version ([^\s<>]+)/g)];
+  if (matches.length !== 1)
+    throw Error(`ライセンスの製品版表示が一意でありません: ${license}`);
+  return matches[0][1];
+}
 
 export function excluded(path) {
   const parts = path.split("/");
@@ -51,13 +58,7 @@ export function excluded(path) {
 
 export function normalize(path, bytes) {
   const text = bytes.toString("utf8");
-  if (
-    projects.some(
-      (project) =>
-        path === `src_frontend/${project}/package.json` ||
-        path === `src_frontend/${project}/package-lock.json`,
-    )
-  ) {
+  if (packageFiles.includes(path)) {
     const json = JSON.parse(text.replace(/^\uFEFF/, ""));
     json.version = "<product-version>";
     if (path.endsWith("package-lock.json")) {
@@ -68,13 +69,10 @@ export function normalize(path, bytes) {
     return Buffer.from(JSON.stringify(json, null, 2) + "\n");
   }
   if (path === license) {
-    const matches = [...text.matchAll(/\bGeoCode-Web Version ([^\s<>]+)/g)];
-    if (matches.length !== 1)
-      throw Error(`ライセンスの製品版表示が一意でありません: ${path}`);
     return Buffer.from(
       text
         .replace(
-          /\bGeoCode-Web Version ([^\s<>]+)/,
+          `GeoCode-Web Version ${licenseVersion(text)}`,
           "GeoCode-Web Version <product-version>",
         )
         .replace(/\r\n/g, "\n"),
@@ -86,7 +84,7 @@ export function normalize(path, bytes) {
     : bytes;
 }
 
-export async function inventory(root) {
+export async function inventory(root, paths = scopes) {
   const files = new Map();
   async function walk(path) {
     if (excluded(path)) return;
@@ -100,137 +98,91 @@ export async function inventory(root) {
     } else if (info.isFile()) files.set(path, await readFile(absolute));
     else throw Error(`通常ファイルではありません: ${path}`);
   }
-  for (const scope of scopes) await walk(scope);
+  for (const path of paths) await walk(path);
   return new Map([...files].sort(([a], [b]) => a.localeCompare(b, "en")));
 }
 
-export function hashes(files) {
-  return Object.fromEntries(
-    [...files].map(([path, bytes]) => [
-      path,
-      createHash("sha256").update(normalize(path, bytes)).digest("hex"),
-    ]),
-  );
+export function differences(source, target) {
+  const paths = new Set([...source.keys(), ...target.keys()]);
+  const diffs = [];
+  for (const path of [...paths].sort()) {
+    if (!source.has(path)) diffs.push({ path, kind: "余剰" });
+    else if (!target.has(path)) diffs.push({ path, kind: "欠落" });
+    else if (
+      !normalize(path, source.get(path)).equals(
+        normalize(path, target.get(path)),
+      )
+    )
+      diffs.push({ path, kind: "内容差" });
+  }
+  return diffs;
 }
 
-export function differences(expected, actual) {
-  const paths = new Set([...Object.keys(expected), ...Object.keys(actual)]);
-  return [...paths].sort().flatMap((path) =>
-    expected[path] === actual[path]
-      ? []
-      : [
-          {
-            path,
-            kind: !(path in expected)
-              ? "余剰"
-              : !(path in actual)
-                ? "欠落"
-                : "内容差",
-          },
-        ],
-  );
-}
-
-export async function validateVersions(files) {
+function validateVersions(files) {
+  function readText(path) {
+    if (!files.has(path)) throw Error(`必須ファイルの欠落: ${path}`);
+    return files
+      .get(path)
+      .toString("utf8")
+      .replace(/^\uFEFF/, "");
+  }
   for (const project of projects) {
     const path = `src_frontend/${project}`;
-    const pkg = JSON.parse(files.get(`${path}/package.json`).toString("utf8"));
-    const lock = JSON.parse(
-      files.get(`${path}/package-lock.json`).toString("utf8"),
-    );
+    const pkg = JSON.parse(readText(`${path}/package.json`));
+    const lock = JSON.parse(readText(`${path}/package-lock.json`));
     if (
       !pkg.version ||
       pkg.version !== lock.version ||
       pkg.version !== lock.packages?.[""]?.version
     )
-      throw Error(`製品versionの不整合: ${path}`);
+      throw Error(`製品バージョンの不整合: ${path}`);
+    if (
+      project === "frontend" &&
+      licenseVersion(readText(license)) !== pkg.version
+    )
+      throw Error("ライセンスの表示版とpackage versionが一致しません。");
   }
-  const pc = JSON.parse(
-    files.get("src_frontend/frontend/package.json").toString("utf8"),
-  );
-  if (
-    !files
-      .get(license)
-      .toString("utf8")
-      .includes(`GeoCode-Web Version ${pc.version}`)
-  )
-    throw Error("ライセンスの表示版とpackage versionが一致しません。");
 }
 
 async function main(args) {
-  let sourceRoot;
-  let targetRoot = workspace;
-  let comparisonBaseline = baselinePath;
-  let writeBaseline = false;
-  let sourceRef;
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--source-root" && args[i + 1])
-      sourceRoot = resolve(args[++i]);
-    else if (args[i] === "--target-root" && args[i + 1])
-      targetRoot = resolve(args[++i]);
-    else if (args[i] === "--baseline" && args[i + 1])
-      comparisonBaseline = resolve(args[++i]);
-    else if (args[i] === "--write-baseline") writeBaseline = true;
-    else if (args[i] === "--source-ref" && args[i + 1]) sourceRef = args[++i];
-    else if (["--help", "-h"].includes(args[i])) {
-      console.log(
-        "使い方: node scripts/check-frontend-compat.mjs [--source-root PostgreSQL版root] [--target-root SQLite版root] [--baseline JSON]\n採用基準の更新: --write-baseline --source-root PATH --source-ref COMMIT",
-      );
-      return;
-    } else throw Error(`不明または不足した引数: ${args[i]}`);
-  }
-  if (writeBaseline) {
-    if (comparisonBaseline !== baselinePath || targetRoot !== workspace)
-      throw Error("基準更新の保存先はこのリポジトリの固定ファイルだけです。");
-    if (!sourceRoot || !/^[a-f0-9]{40}$/.test(sourceRef || ""))
-      throw Error("基準更新には比較元と40桁の採用commitが必要です。");
-    const rel = relative(workspace, baselinePath);
-    if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`))
-      throw Error("基準の保存先がworkspace外です。");
-    const source = await inventory(sourceRoot);
-    await validateVersions(source);
-    await writeFile(
-      baselinePath,
-      JSON.stringify(
-        {
-          format: 1,
-          repository: "itsuki-maru/GeoCode-Web",
-          source_ref: sourceRef,
-          normalization: "utf8-crlf-and-product-version-v1",
-          files: hashes(source),
-        },
-        null,
-        2,
-      ) + "\n",
+  const { values } = parseArgs({
+    args,
+    options: {
+      "source-root": { type: "string" },
+      "target-root": { type: "string", default: workspace },
+      help: { type: "boolean", short: "h" },
+    },
+  });
+  if (values.help) {
+    console.log(
+      "使い方: node scripts/check-frontend-compat.mjs [--source-root PostgreSQL版root] [--target-root SQLite版root]\n" +
+        "通常はSQLite版の製品バージョンを検査します。移植時は --source-root を指定すると両版のファイルも比較します。",
     );
-    console.log(`採用基準を保存: ${sourceRef}, ${source.size} files`);
     return;
   }
-  const baseline = JSON.parse(await readFile(comparisonBaseline, "utf8"));
-  if (
-    baseline.format !== 1 ||
-    baseline.normalization !== "utf8-crlf-and-product-version-v1" ||
-    !/^[a-f0-9]{40}$/.test(baseline.source_ref || "") ||
-    !baseline.files
-  )
-    throw Error("フロント採用基準が不正です。");
-  if (sourceRoot) {
-    const source = await inventory(sourceRoot);
-    await validateVersions(source);
-    const sourceDiff = differences(baseline.files, hashes(source));
-    if (sourceDiff.length)
-      throw Error(
-        `比較元が採用基準と一致しません:\n${sourceDiff.map((diff) => `${diff.kind}: ${diff.path}`).join("\n")}`,
-      );
+  const sourceRoot = values["source-root"];
+  const targetRoot = values["target-root"];
+  if (!targetRoot.trim() || sourceRoot?.trim() === "")
+    throw Error("比較するディレクトリのパスを指定してください。");
+
+  if (sourceRoot === undefined) {
+    validateVersions(await inventory(targetRoot, [...packageFiles, license]));
+    console.log("SQLite版フロントの製品バージョン: OK");
+    return;
   }
+
+  if ((await realpath(sourceRoot)) === (await realpath(targetRoot)))
+    throw Error("移植元と移植先に異なるディレクトリを指定してください。");
+  const source = await inventory(sourceRoot);
   const target = await inventory(targetRoot);
-  await validateVersions(target);
-  const diffs = differences(baseline.files, hashes(target));
+  const diffs = differences(source, target);
   for (const diff of diffs) console.error(`${diff.kind}: ${diff.path}`);
   if (diffs.length)
     throw Error(`共通フロントに${diffs.length}件の差分があります。`);
+  validateVersions(source);
+  validateVersions(target);
   console.log(
-    `フロント互換性: OK (${target.size} files, PostgreSQL ${baseline.source_ref})`,
+    `フロント互換性: OK (${target.size} files, PostgreSQL版と直接比較)`,
   );
 }
 

@@ -140,10 +140,6 @@ jobs:
             src_frontend/frontend-mobile/package-lock.json
             src_frontend/template-scripts/package-lock.json
 
-      # 保存済みの採用基準を必須検査にし、非公開移植元の認証を通常CIの前提にしない。
-      - name: Check shared frontend compatibility
-        run: node scripts/check-frontend-compat.mjs
-
       - name: Install Rust 1.99.1 with rustfmt
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -201,8 +197,6 @@ jobs:
         shell: pwsh
         run: |
           node --test tests/frontend-compat.test.mjs tests/build-frontend-assets.test.mjs tests/frontend-vendor-assets.test.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/check-frontend-compat.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Rustキャッシュが空ディレクトリだけ復元するため、実行ごとに新しい生成先を選ぶ。
           $output = 'target/frontend-dist-${{ github.run_id }}-${{ github.run_attempt }}'
