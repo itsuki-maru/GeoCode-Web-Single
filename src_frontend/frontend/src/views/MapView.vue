@@ -30,7 +30,6 @@ import { authCheckUrl, getMasterLayerIdUrl, exportJsonUrl, disableTokenUrl } fro
 import { baseUrl, assetsUrl } from "@/setting";
 import apiClient from "@/axiosClient";
 import { useApplicationInitStore } from "@/stores/appInits";
-import { useWindowSize } from "@/composables/useWindowSize";
 import { isMP4 } from "@/composables/useFileTypeCheck";
 import { getShapeCenter } from "@/composables/useShapeCenter";
 import { useMapObjectTableVisibility } from "@/composables/useMapObjectTableVisibility";
@@ -106,8 +105,6 @@ const shapeStore = useShapeStore();
 mapobjStore.clearMapObject();
 shapeStore.clearShapeList();
 
-// --- 画面サイズ ---
-const { divHeight } = useWindowSize();
 const { isMapObjectTableOpen, toggleMapObjectTable } = useMapObjectTableVisibility();
 
 // --- 選択中レイヤの管理 ---
@@ -1035,6 +1032,9 @@ const imagePreviewModal = ref(false);
 const imagePreviewFilename = ref("");
 const imagePreviewId = ref("");
 const imagePreviewReadOnly = ref(false);
+const fullScreenPreviewOpen = computed(
+  () => isOpenFullScreenMapModal.value && imagePreviewModal.value && imagePreviewReadOnly.value,
+);
 
 // アップロード先 URL の表示モーダル（HTTP）
 const isUploadedMessageModal = ref(false);
@@ -1223,7 +1223,12 @@ const closeShareList = (): void => {
 };
 
 const openCurrentMapSharing = (snapshot: ShareMapSnapshot): void => {
-  if (!isOpenFullScreenMapModal.value || shareStep.value !== "closed" || isMessageModal.value)
+  if (
+    !isOpenFullScreenMapModal.value ||
+    fullScreenPreviewOpen.value ||
+    shareStep.value !== "closed" ||
+    isMessageModal.value
+  )
     return;
   // 一覧・設定・発行結果を行き来する間は、共有ボタン押下時の複製を共用する。
   shareSnapshot.value = JSON.parse(JSON.stringify(snapshot));
@@ -1353,6 +1358,7 @@ const mapToolbarRef = ref<InstanceType<typeof MapToolbar> | null>(null);
 const mapObjectQueryFormData = ref<QueryForm>({ query1: "", query2: "" });
 
 const openMapPrint = (): void => {
+  if (fullScreenPreviewOpen.value) return;
   if (isOpenFullScreenMapModal.value) {
     if (shareStep.value === "closed" && !isMessageModal.value) fullScreenMapRef.value?.openPrint();
     return;
@@ -1377,6 +1383,10 @@ const handleKeyDown = (event: KeyboardEvent) => {
   ) {
     event.preventDefault();
     if (!event.repeat) openMapPrint();
+    return;
+  }
+  if (fullScreenPreviewOpen.value) {
+    if (event.ctrlKey && event.key === "6") event.preventDefault();
     return;
   }
   if (event.ctrlKey && event.key === "1") {
@@ -1619,7 +1629,6 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
           ref="mapIframeRef"
           :srcUrl="srcUrl"
           :inputPolicies="layerInputPolicies"
-          :height="divHeight"
           :allowedOrigins="allowedOriginsRef"
           @mapReloadRequested="onMapReloadRequested"
           @mapObjectChanged="onMapObjectChanged"
@@ -1636,7 +1645,6 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
       <div id="map-object-table-panel" v-show="isMapObjectTableOpen" class="info-draw">
         <MapObjectTable
           :active="isMapObjectTableOpen"
-          :height="divHeight"
           :activeLayer="activeLayer"
           @editObject="openEditModal"
           @focusObject="focusObject"
@@ -1775,8 +1783,11 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
     ref="fullScreenMapRef"
     :loadLayer="loadFullScreenLayer"
     :isOpen="isOpenFullScreenMapModal"
-    :close-blocked="isMessageModal || (!!shareSnapshot && shareStep !== 'closed')"
+    :close-blocked="
+      fullScreenPreviewOpen || isMessageModal || (!!shareSnapshot && shareStep !== 'closed')
+    "
     @close="isOpenFullScreenMapModal = false"
+    @previewImage="openReadOnlyPreview"
     @share="openCurrentMapSharing"
   />
 
@@ -1870,15 +1881,6 @@ iframe {
   margin-top: 1%;
 }
 
-.map-contents .iframe-area {
-  height: 100%;
-}
-
-.map-contents #map-iframe,
-.map-contents .table-area {
-  max-height: 100%;
-}
-
 .map-fetch-time {
   align-self: end;
   margin: 0;
@@ -1895,6 +1897,7 @@ iframe {
 
 .map-and-info-zone {
   display: flex;
+  min-height: 0;
 }
 
 .map-draw {

@@ -23,7 +23,6 @@ type MapObjectSnapshot = {
 
 const props = defineProps<{
   srcUrl: string;
-  height: number;
   allowedOrigins: string;
   inputPolicies?: Record<string, boolean>;
 }>();
@@ -546,7 +545,6 @@ defineExpose({
       frameborder="0"
       id="map-iframe"
       allow="geolocation"
-      :style="{ height: height + 'vh' }"
       @load="handleIframeLoad"
     ></iframe>
   </div>
@@ -555,6 +553,7 @@ defineExpose({
 <style scoped>
 .iframe-area {
   width: 100%;
+  height: 100%;
   overflow: hidden;
   line-height: 0;
 }
@@ -562,6 +561,7 @@ defineExpose({
 iframe {
   display: block;
   width: 100%;
+  height: 100%;
   border: 0;
 }
 </style>

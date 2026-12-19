@@ -11,7 +11,7 @@ describe("MapIframe", () => {
   it("絞り込みも対応する地図の完了通知まで待ち、古い通知では完了しない", async () => {
     const wrapper = mount(MapIframe, {
       attachTo: document.body,
-      props: { srcUrl: "/map", allowedOrigins: window.location.origin, height: 80 },
+      props: { srcUrl: "/map", allowedOrigins: window.location.origin },
     });
     const frame = wrapper.get("iframe").element as HTMLIFrameElement;
     const post = vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
@@ -41,7 +41,7 @@ describe("MapIframe", () => {
   it("色分けは現在の地図の対応するACKだけで完了する", async () => {
     const wrapper = mount(MapIframe, {
       attachTo: document.body,
-      props: { srcUrl: "/map", allowedOrigins: window.location.origin, height: 80 },
+      props: { srcUrl: "/map", allowedOrigins: window.location.origin },
     });
     const frame = wrapper.get("iframe").element as HTMLIFrameElement;
     const post = vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
@@ -80,7 +80,7 @@ describe("MapIframe", () => {
   });
   it("waits for a selected-layer URL before creating the frame and reports when it loads", async () => {
     const wrapper = mount(MapIframe, {
-      props: { srcUrl: "", allowedOrigins: window.location.origin, height: 80 },
+      props: { srcUrl: "", allowedOrigins: window.location.origin },
     });
     expect(wrapper.find("iframe").exists()).toBe(false);
     const srcUrl = "/map?layer=selected&is_master=false";
@@ -94,7 +94,6 @@ describe("MapIframe", () => {
       attachTo: document.body,
       props: {
         srcUrl: "/map",
-        height: 80,
         allowedOrigins: window.location.origin,
       },
     });
@@ -114,7 +113,6 @@ describe("MapIframe", () => {
     const wrapper = mount(MapIframe, {
       props: {
         srcUrl: "/map?layer=master&is_master=true",
-        height: 80,
         allowedOrigins: window.location.origin,
       },
     });
@@ -128,7 +126,6 @@ describe("MapIframe", () => {
       attachTo: document.body,
       props: {
         srcUrl: "/map?layer=master&is_master=true",
-        height: 80,
         allowedOrigins: window.location.origin,
       },
     });
@@ -157,7 +154,6 @@ describe("MapIframe", () => {
       attachTo: document.body,
       props: {
         srcUrl,
-        height: 80,
         allowedOrigins: window.location.origin,
       },
     });
@@ -175,7 +171,6 @@ describe("MapIframe", () => {
       attachTo: document.body,
       props: {
         srcUrl: "/map?layer=master&is_master=true",
-        height: 80,
         allowedOrigins: window.location.origin,
       },
     });
@@ -211,7 +206,6 @@ describe("MapIframe", () => {
       attachTo: document.body,
       props: {
         srcUrl: "/map?layer=master&is_master=true",
-        height: 80,
         allowedOrigins: window.location.origin,
       },
     });
@@ -250,7 +244,6 @@ describe("MapIframe", () => {
       attachTo: document.body,
       props: {
         srcUrl: "/map?layer=master&is_master=true",
-        height: 80,
         allowedOrigins: window.location.origin,
       },
     });
@@ -273,7 +266,6 @@ describe("MapIframe", () => {
       attachTo: document.body,
       props: {
         srcUrl: "/map?layer=selected&is_master=false",
-        height: 80,
         allowedOrigins: window.location.origin,
         inputPolicies: { selected: true, other: false },
       },
@@ -302,7 +294,7 @@ describe("MapIframe", () => {
   it("制限設定を省略した既存の呼び出しでは設定を送信しない", async () => {
     const wrapper = mount(MapIframe, {
       attachTo: document.body,
-      props: { srcUrl: "/map", height: 80, allowedOrigins: window.location.origin },
+      props: { srcUrl: "/map", allowedOrigins: window.location.origin },
     });
     const frame = wrapper.get("iframe").element as HTMLIFrameElement;
     const postMessage = vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
@@ -316,7 +308,7 @@ describe("地図フレーム通信の失敗と再送", () => {
   const open = (suffix = "") => {
     const wrapper = mount(MapIframe, {
       attachTo: document.body,
-      props: { srcUrl: "/map" + suffix, allowedOrigins: window.location.origin, height: 80 },
+      props: { srcUrl: "/map" + suffix, allowedOrigins: window.location.origin },
     });
     const frame = wrapper.get("iframe").element as HTMLIFrameElement;
     const post = vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});

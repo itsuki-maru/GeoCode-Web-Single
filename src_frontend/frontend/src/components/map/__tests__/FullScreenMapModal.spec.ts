@@ -18,6 +18,47 @@ const sendMessage = (source: Window | null, origin: string, data: unknown) =>
   window.dispatchEvent(new MessageEvent("message", { source, origin, data }));
 const send = (source: Window | null, origin: string, snapshot: unknown) =>
   sendMessage(source, origin, { type: "shareMapSnapshot", snapshot });
+const previewRequest = {
+  type: "callParentFunction",
+  message: "/static/images/photo.png?size=full#image",
+};
+
+it("表示中の全画面地図から届いた画像パスだけをクエリとフラグメント付きで親へ渡す", () => {
+  wrapper = mount(FullScreenMapModal, { props: { isOpen: true }, attachTo: document.body });
+  const frame = wrapper.get("iframe").element;
+  frame.focus();
+  sendMessage(window, mapOrigin, previewRequest);
+  sendMessage(frame.contentWindow, "https://untrusted.test", previewRequest);
+  for (const message of [
+    [previewRequest.message],
+    "/private/photo.png",
+    "/static/images/../private/photo.png",
+    "/static/images/",
+    "/images/html/photo.png",
+    "https://untrusted.test/static/images/photo.png",
+  ]) {
+    sendMessage(frame.contentWindow, mapOrigin, { ...previewRequest, message });
+  }
+  expect(wrapper.emitted("previewImage")).toBeUndefined();
+  expect(document.activeElement).toBe(frame);
+
+  sendMessage(frame.contentWindow, mapOrigin, previewRequest);
+  expect(wrapper.emitted("previewImage")).toEqual([[previewRequest.message]]);
+  expect(document.activeElement).not.toBe(frame);
+  expect(wrapper.emitted("close")).toBeUndefined();
+});
+
+it("全画面地図を閉じた後や再表示前のiframeから届いた画像プレビュー要求を無視する", async () => {
+  wrapper = mount(FullScreenMapModal, { props: { isOpen: true }, attachTo: document.body });
+  const oldSource = wrapper.get("iframe").element.contentWindow;
+  await wrapper.setProps({ isOpen: false });
+  sendMessage(oldSource, mapOrigin, previewRequest);
+  await wrapper.setProps({ isOpen: true });
+  sendMessage(oldSource, mapOrigin, previewRequest);
+  expect(wrapper.emitted("previewImage")).toBeUndefined();
+  sendMessage(wrapper.get("iframe").element.contentWindow, mapOrigin, previewRequest);
+  expect(wrapper.emitted("previewImage")).toEqual([[previewRequest.message]]);
+});
 
 it("表示中の全画面地図の認証更新だけを親で処理する", async () => {
   wrapper = mount(FullScreenMapModal, {
@@ -153,6 +194,24 @@ describe("全画面地図の終了操作", () => {
     );
     return { modal, iframe, source, post, sessionId, button: modal.get("button") };
   };
+
+  it("親または地図内のモーダルが開いている間は画像プレビューを重ねない", async () => {
+    const { modal, source, sessionId } = await setup();
+    const overlay = modal.get(".overlay-fullscreen-map");
+    await modal.setProps({ closeBlocked: true });
+    expect(overlay.attributes("inert")).toBeDefined();
+    sendMessage(source, mapOrigin, previewRequest);
+    await modal.setProps({ closeBlocked: false });
+    expect(overlay.attributes("inert")).toBeUndefined();
+    const state = { type: "readOnlyFullscreenCloseState", sessionId };
+    sendMessage(source, mapOrigin, { ...state, modalOpen: true });
+    sendMessage(source, mapOrigin, previewRequest);
+    expect(modal.emitted("previewImage")).toBeUndefined();
+
+    sendMessage(source, mapOrigin, { ...state, modalOpen: false });
+    sendMessage(source, mapOrigin, previewRequest);
+    expect(modal.emitted("previewImage")).toEqual([[previewRequest.message]]);
+  });
 
   it("現在の地図からの通知で終了ボタンを隠し、終了要求を止める", async () => {
     const { modal, source, post, sessionId, button } = await setup();

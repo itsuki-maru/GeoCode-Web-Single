@@ -60,7 +60,7 @@ createApp({
   setup: () => () => h("div", [options.parentRetained ? h(parentParts[0].default, {
     ref: parentFrame,
     srcUrl: "/profile/parent-map?data_source=parent&is_master=true",
-    height: 100,
+    style: { height: "100vh" },
     allowedOrigins: location.origin,
     onMapDataRequested: initializeParent,
     onMapObjectWriteRequested: (_request, reply) => reply({ status: 403, data: {} }),

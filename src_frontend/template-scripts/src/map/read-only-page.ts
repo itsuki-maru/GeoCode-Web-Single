@@ -42,6 +42,7 @@ import {
   setupDetailsLazyImages,
 } from "./common/content";
 import { installMapContentActions } from "./common/content-actions";
+import { createTemporaryImagePreview } from "./common/temporary-image-preview";
 import { installMjpegCameras } from "./common/mjpeg-camera";
 import { createReadOnlyLayerGroupRuntime } from "./common/layer-groups";
 import { installMapMarkdownExtensions } from "./common/markdown-extensions";
@@ -259,7 +260,7 @@ export function initializeReadOnlyMapPage(
   const xssOptions = installMapMarkdownRenderer({
     printing: isPrint,
     enablePwaDownloads: isAnother && !isSnapshotPrint,
-    imageMode: isMobile ? "html-preview" : "direct-preview",
+    imageMode: isMobileAnswerMap ? "html-preview" : "direct-preview",
     isLocalhost,
     isPdf: isPDF,
     marked,
@@ -522,10 +523,17 @@ export function initializeReadOnlyMapPage(
     setupDetailsLazyImages: (root) => setupDetailsLazyImages(root, renderContentMarkdown),
   });
   if (!isSnapshotPrint) {
-    installMapContentActions({
+    // 一時共有地図は親の Vue 画面がないため、地図と同じページで画像を開く。
+    const imagePreview = isTemporary ? createTemporaryImagePreview(() => map.stop()) : undefined;
+    const removeContentActions = installMapContentActions({
       downloadFile: isAnother ? downloadMapContentFile : undefined,
-      previewImage: (path) =>
-        window.parent.postMessage({ message: path, type: "callParentFunction" }, "*"),
+      previewImage:
+        imagePreview?.open ??
+        ((path) => window.parent.postMessage({ message: path, type: "callParentFunction" }, "*")),
+    });
+    map.once("unload", () => {
+      removeContentActions();
+      imagePreview?.dispose();
     });
   }
 
@@ -1651,7 +1659,7 @@ export function initializeReadOnlyMapPage(
       preparingPrint = true;
       try {
         if (basemapController.isPending()) await basemapController.whenReady();
-        if (mapDisposed) return;
+        if (mapDisposed || document.querySelector("dialog[open]")) return;
         requireCaptureReady("印刷");
         const snapshot = createReadOnlyPrintSnapshot(
           {

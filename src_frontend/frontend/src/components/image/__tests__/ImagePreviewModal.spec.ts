@@ -1,7 +1,8 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { markTokenRotationError } from "../../../../../template-scripts/src/auth/authErrors";
-const deps = vi.hoisted(() => ({ remove: vi.fn(), deleteImage: vi.fn() }));
+const deps = vi.hoisted(() => ({ remove: vi.fn(), deleteImage: vi.fn(), panzoom: vi.fn() }));
+vi.mock("@panzoom/panzoom", () => ({ default: deps.panzoom }));
 vi.mock("@/axiosClient", () => ({
   default: { delete: deps.remove, isAxiosError: (e: any) => !!e?.isAxiosError },
 }));
@@ -29,35 +30,140 @@ async function confirmDelete(wrapper: ReturnType<typeof render>) {
     .trigger("click");
   await flushPromises();
 }
-describe("media preview and deletion", () => {
-  it("switches between image and video previews as the selection changes", async () => {
-    const wrapper = render();
-    expect(wrapper.get("img").attributes("src")).toBe("https://media.test/static/images/photo.png");
-    await wrapper.setProps({ imageFilename: "clip.MP4" });
-    expect(wrapper.find("img").exists()).toBe(false);
-    expect(wrapper.get("video").attributes("src")).toBe(
-      "https://media.test/static/images/clip.MP4",
+
+describe("画像プレビューのパン・ズーム", () => {
+  const marker = { readOnly: true, imageFilename: "/static/images/photo.png", imageId: "" };
+  const previews = [
+    { name: "マーカー", props: marker, video: "/static/images/clip.MP4" },
+    { name: "ファイル一覧", props: {}, video: "clip.MP4" },
+  ];
+  async function loadImage(wrapper: ReturnType<typeof render>) {
+    const image = wrapper.get("img");
+    const instance = {
+      zoomWithWheel: vi.fn(),
+      getPan: vi.fn(() => ({ x: 120, y: -50 })),
+      pan: vi.fn(),
+      destroy: vi.fn(),
+    };
+    deps.panzoom.mockReturnValueOnce(instance);
+    await image.trigger("load");
+    return { ...instance, image: image.element, viewport: image.element.parentElement! };
+  }
+  const wheel = (target: Element) =>
+    target.dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -100 }),
     );
-    await wrapper.setProps({ imageFilename: "" });
-    expect(wrapper.find("video, img").exists()).toBe(false);
+
+  it.each(previews)(
+    "$name の画像を1〜5倍でズームでき、再表示しても操作が重複しない",
+    async ({ props }) => {
+      const wrapper = render(props);
+      expect(deps.panzoom).not.toHaveBeenCalled();
+      const first = await loadImage(wrapper);
+      expect(first.image.draggable).toBe(false);
+      expect(deps.panzoom).toHaveBeenCalledExactlyOnceWith(
+        first.image,
+        expect.objectContaining({ contain: "outside", minScale: 1, maxScale: 5 }),
+      );
+      wheel(first.image);
+      expect(first.zoomWithWheel).toHaveBeenCalledExactlyOnceWith(expect.any(WheelEvent));
+
+      await wrapper.setProps({ isOpen: false });
+      expect(first.destroy).toHaveBeenCalledOnce();
+      wheel(first.viewport);
+      expect(first.zoomWithWheel).toHaveBeenCalledOnce();
+
+      await wrapper.setProps({ isOpen: true });
+      const reopened = await loadImage(wrapper);
+      expect(reopened.image).not.toBe(first.image);
+      expect(deps.panzoom).toHaveBeenCalledTimes(2);
+      wheel(reopened.image);
+      expect(reopened.zoomWithWheel).toHaveBeenCalledOnce();
+      expect(first.zoomWithWheel).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("枠外までドラッグでき、ウィンドウのサイズ変更時は移動範囲を再計算する", async () => {
+    const wrapper = render(marker);
+    const preview = await loadImage(wrapper);
+    preview.image.setPointerCapture = vi.fn();
+    preview.image.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 5 }));
+    expect(preview.image.setPointerCapture).toHaveBeenCalledWith(5);
+
+    window.dispatchEvent(new Event("resize"));
+    expect(preview.pan).toHaveBeenCalledExactlyOnceWith(120, -50);
+    await wrapper.setProps({ isOpen: false });
+    window.dispatchEvent(new Event("resize"));
+    expect(preview.pan).toHaveBeenCalledOnce();
   });
+
+  it("画像の切り替えとモーダルの破棄で操作を解除する", async () => {
+    const wrapper = render(marker);
+    const first = await loadImage(wrapper);
+    await wrapper.setProps({ imageFilename: "/static/images/next.png" });
+    expect(first.destroy).toHaveBeenCalledOnce();
+    const second = await loadImage(wrapper);
+    wheel(second.image);
+    expect(first.zoomWithWheel).not.toHaveBeenCalled();
+    expect(second.zoomWithWheel).toHaveBeenCalledOnce();
+
+    wrapper.unmount();
+    expect(second.destroy).toHaveBeenCalledOnce();
+    wheel(second.viewport);
+    expect(second.zoomWithWheel).toHaveBeenCalledOnce();
+  });
+
+  it.each(previews)(
+    "$name で動画に切り替えるとズームを解除して再生コントロールを表示する",
+    async ({ props, video }) => {
+      const wrapper = render(props);
+      expect(wrapper.get("img").attributes("src")).toBe(
+        "https://media.test/static/images/photo.png",
+      );
+      const preview = await loadImage(wrapper);
+      await wrapper.setProps({ imageFilename: video });
+      expect(preview.destroy).toHaveBeenCalledOnce();
+      expect(deps.panzoom).toHaveBeenCalledOnce();
+      expect(wrapper.find("img").exists()).toBe(false);
+      expect(wrapper.get("video").attributes("controls")).toBeDefined();
+      expect(wrapper.get("video").attributes("src")).toBe(
+        "https://media.test/static/images/clip.MP4",
+      );
+      await wrapper.setProps({ imageFilename: "" });
+      expect(wrapper.find("video, img").exists()).toBe(false);
+    },
+  );
+
+  it("ファイル一覧でズーム後も削除と閉じるボタンを使える", async () => {
+    const wrapper = render();
+    const preview = await loadImage(wrapper);
+    wheel(preview.image);
+    const buttons = wrapper.findAll(".preview-content button");
+    expect(buttons.map((button) => button.text())).toEqual(["削除", "閉じる"]);
+    await buttons[0]!.trigger("click");
+    const confirm = wrapper.getComponent(Confirm);
+    expect(confirm.props("isOpen")).toBe(true);
+    expect(deps.remove).not.toHaveBeenCalled();
+    await confirm
+      .findAll("button")
+      .find((b) => b.text() === "閉じる")!
+      .trigger("click");
+    expect(confirm.props("isOpen")).toBe(false);
+    expect(wrapper.emitted("close")).toBeUndefined();
+    expect(preview.destroy).not.toHaveBeenCalled();
+
+    await buttons[1]!.trigger("click");
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    expect(deps.remove).not.toHaveBeenCalled();
+  });
+});
+
+describe("media preview and deletion", () => {
   it("offers no destructive controls for a read-only preview", () => {
     const wrapper = render({ readOnly: true, imageFilename: "/public/photo.png" });
     expect(wrapper.get("img").attributes("src")).toBe("https://media.test/public/photo.png");
     expect(wrapper.find(".preview-content button").exists()).toBe(false);
     expect(deps.remove).not.toHaveBeenCalled();
-  });
-  it("does not delete before confirmation, and cancellation leaves the preview open", async () => {
-    const wrapper = render();
-    await wrapper.get(".preview-content button").trigger("click");
-    expect(deps.remove).not.toHaveBeenCalled();
-    await wrapper
-      .getComponent(Confirm)
-      .findAll("button")
-      .find((b) => b.text() === "閉じる")!
-      .trigger("click");
-    expect(wrapper.getComponent(Confirm).props("isOpen")).toBe(false);
-    expect(wrapper.emitted("close")).toBeUndefined();
   });
   it("removes the store entry only after the server confirms deletion", async () => {
     let resolve!: (value: any) => void;

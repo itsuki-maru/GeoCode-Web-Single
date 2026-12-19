@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import BaseModal from "@/components/common/BaseModal.vue";
 import ConfirmModal from "@/components/common/ConfirmModal.vue";
+import ZoomableImage from "./ZoomableImage.vue";
 import { isMP4 } from "@/composables/useFileTypeCheck";
 import { useImageStore } from "@/stores/images";
 import { imageDeleteUrl } from "@/router/urls";
@@ -70,14 +71,9 @@ const onDelete = async (): Promise<void> => {
 <template>
   <BaseModal :isOpen="isOpen" :zIndex="readOnly ? 15 : 2" @close="emit('close')">
     <div class="preview-content">
-      <div class="image-preview">
-        <video
-          v-if="imageUrl && isMP4(imageFilename)"
-          controls
-          :src="imageUrl"
-          id="img-preview"
-        ></video>
-        <img v-else-if="imageUrl" :src="imageUrl" id="img-preview" alt="プレビュー" />
+      <div v-if="imageUrl" class="image-preview">
+        <video v-if="isMP4(imageFilename)" controls :src="imageUrl" id="img-preview"></video>
+        <ZoomableImage v-else-if="isOpen" :key="imageUrl" :src="imageUrl" />
       </div>
       <div class="btn-zone" v-if="!readOnly">
         <button @click.prevent="showDeleteConfirm = true">削除</button>

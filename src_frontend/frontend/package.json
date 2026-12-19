@@ -16,6 +16,7 @@
     "format": "prettier --write src/"
   },
   "dependencies": {
+    "@panzoom/panzoom": "4.6.2",
     "ace-builds": "^1.45.2",
     "axios": "^1.21.0",
     "htmlparser2": "10.0.0",

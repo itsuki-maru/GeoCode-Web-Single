@@ -100,6 +100,7 @@ Tera変数の正本とJSON埋め込み処理は [テンプレート仕様](../..
 - **位置共有**: `/live-api/maps/{publicId}/positions` を取得して位置表示を更新する。公開レイヤ・タイルと位置情報を扱う専用entryで、通常地図bootstrapとは別構成。
 - **公開フォーム**: フォーム定義から入力UIを構築し、画像縮小などを行い、指定されたsubmissionPathへFormDataをPOSTする。マーカー・図形で共有する。
 - **画像プレビュー**: Teraが設定した対象を表示し、Panzoom等で操作する。
+  - 一時共有地図ではPC・モバイルとも、マーカー本文と図形メモの画像を[ページ内のダイアログ](src/map/common/temporary-image-preview.ts)で開く。同一オリジンの `/static/images/{filename}` から元画像を取得し、Panzoomで1〜5倍の拡大・縮小と移動を行う。印刷用の地図にはこの操作を登録しない。
 
 細かな図形種別、制限値、共有期限、印刷用紙、ナウキャストの仕様は [ルート仕様書](../../SPECIFICATION.md) を参照する。
 
@@ -277,7 +278,7 @@ npm run build
 
 接続テストはPCディレクトリで `npm run test:template-js` を実行する。型チェック抑止箇所を変更した際は、単体テストだけでなくentryとvendorを組み合わせるテストを確認する。ブラウザAPIや実印刷の実機確認とは区別する。
 
-共有処理だけを検証する場合は、このディレクトリで `npm test -- tests/share-snapshot.spec.ts tests/read-only-lazy-objects.spec.ts` を実行する。親のVue連携は [PC UIの検証手順](../frontend/SPECIFICATION.md#7-開発配布テスト)、サーバー側の保存・認可・期限・パスワードとHTML埋め込みは [テンプレートの検証手順](../../src/templates/SPECIFICATION.md#6-検証と変更時の注意) を併せて確認する。実装変更後は `npm run build` と統合配置を行い、共有の専用entryだけでなく共有chunkも更新する。
+共有処理だけを検証する場合は、このディレクトリで `npm test -- tests/share-snapshot.spec.ts tests/read-only-lazy-objects.spec.ts tests/temporary-image-preview.spec.ts` を実行する。親のVue連携は [PC UIの検証手順](../frontend/SPECIFICATION.md#7-開発配布テスト)、サーバー側の保存・認可・期限・パスワードとHTML埋め込みは [テンプレートの検証手順](../../src/templates/SPECIFICATION.md#6-検証と変更時の注意) を併せて確認する。実装変更後は `npm run build` と統合配置を行い、共有の専用entryだけでなく共有chunkも更新する。
 
 ## MJPEGカメラ
 

@@ -406,6 +406,32 @@ async function checkPcToolbar(page, width) {
   assert.ok(left.rightStayed, "左列をスクロールするときは右側の操作位置を維持する");
   assert.equal(right.scrolled, width === 390, `${width}px幅での右列のスクロール`);
 }
+
+async function checkPcMapLayout(page, tableOpen) {
+  const layout = await page.locator(".map-fetch-time").evaluate((label) => {
+    const footer = label.getBoundingClientRect();
+    const area = document.querySelector(".map-and-info-zone").getBoundingClientRect();
+    const frame = document.querySelector("#map-iframe").getBoundingClientRect();
+    const table = document.querySelector(".table-area")?.getBoundingClientRect();
+    const fillsHeight = (rect) =>
+      rect.height > 0 &&
+      Math.abs(rect.top - area.top) <= 1 &&
+      Math.abs(rect.bottom - area.bottom) <= 1;
+    return {
+      frameFits: fillsHeight(frame) && frame.bottom <= footer.top,
+      tableFits: table ? fillsHeight(table) : null,
+      footerFits:
+        Math.abs(footer.left - frame.left) <= 1 &&
+        footer.bottom <= innerHeight &&
+        innerHeight - footer.bottom <= 16,
+    };
+  });
+  const { width, height } = page.viewportSize();
+  assert.ok(layout.frameFits, `${width}×${height} 地図が最終取得欄の手前まで広がる`);
+  assert.equal(layout.tableFits, tableOpen ? true : null, `${width}×${height} 一覧の表示と高さ`);
+  assert.ok(layout.footerFits, `${width}×${height} 最終取得欄が画面左下に収まる`);
+}
+
 async function measure(page, step, group) {
   actions = [];
   await page.evaluate(() => {
@@ -627,20 +653,19 @@ try {
                 animations: "disabled",
               });
               if (!mobile) {
+                const toggle = page.locator(".map-object-table-toggle");
+                await page.setViewportSize({ width: 1920, height: 1080 });
+                await checkPcMapLayout(page, true);
+                await toggle.click();
+                await checkPcMapLayout(page, false);
+                await page.setViewportSize({ width: 1024, height: 1366 });
+                await checkPcMapLayout(page, false);
+                await toggle.click();
+                await checkPcMapLayout(page, true);
                 for (const width of [390, 1024, 1400, 1401, 1280]) {
                   await page.setViewportSize({ width, height: 800 });
                   await checkPcToolbar(page, width);
-                  const footerFits = await page.locator(".map-fetch-time").evaluate((label) => {
-                    const footer = label.getBoundingClientRect();
-                    const frame = document.querySelector("#map-iframe").getBoundingClientRect();
-                    return (
-                      Math.abs(footer.left - frame.left) <= 1 &&
-                      footer.top >= frame.bottom - 1 &&
-                      footer.bottom <= innerHeight &&
-                      innerHeight - footer.bottom <= 16
-                    );
-                  });
-                  assert.ok(footerFits, `Fetch time outside the bottom-left margin at ${width}px`);
+                  await checkPcMapLayout(page, true);
                   await page.screenshot({
                     path: resolve(output, `pc-${width}-toolbar.png`),
                     animations: "disabled",

@@ -107,7 +107,7 @@ onMounted(() => void initialize());
 <template>
   <MapIframe
     ref="frame"
-    :height="100"
+    style="height: 100vh"
     :srcUrl="'/scripts/mobile-map-analysis-preview.html?data_source=parent'"
     :allowedOrigins="origin"
     @mapDataRequested="initialize"
