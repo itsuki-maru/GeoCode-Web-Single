@@ -6,10 +6,9 @@ import { useMapObjectTableRows } from "@/composables/useMapObjectTableRows";
 import { useVirtualTable, TABLE_ROW_HEIGHT } from "@/composables/useVirtualTable";
 import type { TableRow } from "@/composables/map-object-table-index";
 
-const props = withDefaults(
-  defineProps<{ height: number; activeLayer: string; active?: boolean }>(),
-  { active: true },
-);
+const props = withDefaults(defineProps<{ activeLayer: string; active?: boolean }>(), {
+  active: true,
+});
 const emit = defineEmits<{
   editObject: [type: "marker" | "shape", id: string];
   focusObject: [type: "marker" | "shape", id: string, lat: number, lng: number];
@@ -45,7 +44,7 @@ const focusRow = (row: TableRow): void => {
     tabindex="0"
     role="region"
     aria-label="地図オブジェクト一覧"
-    :style="{ height: height + 'vh', '--map-table-row-height': TABLE_ROW_HEIGHT + 'px' }"
+    :style="{ '--map-table-row-height': TABLE_ROW_HEIGHT + 'px' }"
     @scroll.passive="onScroll"
   >
     <div class="table_sticky">
@@ -107,6 +106,7 @@ const focusRow = (row: TableRow): void => {
 
 <style scoped>
 .table-area {
+  height: 100%;
   overflow-anchor: none;
   overflow: auto;
 }

@@ -42,7 +42,7 @@ async function table(active = true) {
     props: {
       active,
       activeLayer: "a",
-      ...(MOBILE ? { mapObjectQueryFormData: { query1: "", query2: "" } } : { height: 70 }),
+      ...(MOBILE ? { mapObjectQueryFormData: { query1: "", query2: "" } } : {}),
     },
   });
   await nextTick();

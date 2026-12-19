@@ -17,7 +17,6 @@ function setup() {
     props: {
       srcUrl: "/map?layer=one&is_master=false&data_source=parent",
       allowedOrigins: window.location.origin,
-      height: 80,
     },
   });
   wrappers.push(wrapper as never);

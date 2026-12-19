@@ -108,16 +108,14 @@ window.runTableBenchmark = async ({
     ...(window.TABLE_STAGE === "after" ? { active: active.value } : {}),
     ...(mobile
       ? { mapObjectQueryFormData: { query1: "", query2: "" } }
-      : {
-          height: 76,
-          ...(window.TABLE_STAGE === "before"
-            ? {
-                markerList: markers.mapObjectList,
-                shapeList: shapes.shapeList,
-                filteredShapeIds: markers.filteredShapeIds,
-              }
-            : {}),
-        }),
+      : window.TABLE_STAGE === "before"
+        ? {
+            height: 76,
+            markerList: markers.mapObjectList,
+            shapeList: shapes.shapeList,
+            filteredShapeIds: markers.filteredShapeIds,
+          }
+        : { style: { height: "76vh" } }),
   });
   if (mode !== "data")
     createApp({ setup: () => () => h(mode === "index" ? IndexOnly : Table, props()) })

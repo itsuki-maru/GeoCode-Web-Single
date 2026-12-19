@@ -17,6 +17,12 @@ import { installAnswerFilter } from "../src/map/answer-filter";
 import { readMapBootstrap } from "../src/map/bootstrap";
 import { setMapCacheHours } from "../src/map/common/map-cache-duration";
 
+const temporaryImage = vi.hoisted(() => ({ open: vi.fn(), dispose: vi.fn() }));
+const createTemporaryPreview = vi.hoisted(() => vi.fn(() => temporaryImage));
+vi.mock("../src/map/common/temporary-image-preview", () => ({
+  createTemporaryImagePreview: createTemporaryPreview,
+}));
+
 // 地図の表示経路を実行し、AI通信は行わない。
 const chat = vi.hoisted(() => ({
   apply: vi.fn(),
@@ -352,6 +358,41 @@ describe("lazy groups in the actual read-only map runtime", () => {
     expect(legend.hidden).toBe(true);
   });
 
+  it.each(["temporary-map", "temporary-map-mobile", "map-anather"] as const)(
+    "%s のマーカー画像は一時共有ならページ内で開き、全画面なら親に通知する",
+    (page) => {
+      const path = "/static/images/photo.png";
+      window.__GEOCODE_MAP_BOOTSTRAP__ = {
+        ...(window.__GEOCODE_MAP_BOOTSTRAP__ as AnotherMapBootstrap),
+        page,
+        isMaster: false,
+        isChecked: true,
+        isMapUiHidden: false,
+        markers: { "m-a": { ...marker("a"), detail: `![写真](${path})` } },
+        shapes: page === "map-anather" ? [] : {},
+      };
+      runtime = initializeReadOnlyMapPage(page);
+      runtime.markers["marker-m-a"].getPopup().setLatLng([35.68, 139.76]).openOn(runtime.map);
+      const image = document.querySelector<HTMLImageElement>(
+        ".leaflet-popup img.marker-preview-image",
+      )!;
+      expect(image.getAttribute("src")).toBe(`${path}?thumb=true`);
+      const post = vi.spyOn(window.parent, "postMessage").mockImplementation(() => {});
+      temporaryImage.open.mockClear();
+      image.click();
+      if (page === "map-anather") {
+        expect(post).toHaveBeenCalledExactlyOnceWith(
+          { type: "callParentFunction", message: path },
+          "*",
+        );
+        expect(temporaryImage.open).not.toHaveBeenCalled();
+      } else {
+        expect(temporaryImage.open).toHaveBeenCalledExactlyOnceWith(path);
+        expect(post).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it.each([12, 15])("共有地図は保存された解除状態に閲覧時の下限 %i を適用する", (minZoom) => {
     const base = window.__GEOCODE_MAP_BOOTSTRAP__ as AnotherMapBootstrap;
     const state = {
@@ -595,12 +636,16 @@ describe("lazy groups in the actual read-only map runtime", () => {
       expect(JSON.stringify(snapshot)).not.toMatch(/m-b|s-b|除外分類/);
 
       // 元画面のbootstrapに除外地物が残っていても、印刷側は転送済みの集合だけを描画する。
+      temporaryImage.dispose.mockClear();
       runtime.map.remove();
       runtime = undefined;
+      expect(temporaryImage.dispose).toHaveBeenCalledOnce();
+      createTemporaryPreview.mockClear();
       preview = createReadOnlySnapshotPrintPreview(snapshot, () => {}, {
         requestId: "test-print",
         parentOrigin: location.origin,
       });
+      expect(createTemporaryPreview).not.toHaveBeenCalled();
       if (snapshotShare) {
         const bootstrap = (window as any).__GEOCODE_MAP_BOOTSTRAP__;
         // 印刷側は引数のbootstrapを使用するため、元画面のsnapshotも変更しない。

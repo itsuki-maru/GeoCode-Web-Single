@@ -17,7 +17,7 @@ const coloring = {
 async function setup() {
   const mounted = mount(MapIframe, {
     attachTo: document.body,
-    props: { srcUrl: "/map?layer=one", height: 80, allowedOrigins: window.location.origin },
+    props: { srcUrl: "/map?layer=one", allowedOrigins: window.location.origin },
   });
   wrapper = mounted;
   const iframe = mounted.get("iframe");

@@ -85,7 +85,7 @@ const tileFrame = vi.fn();
 const reloadFrame = vi.fn();
 const frame = defineComponent({
   name: "MapIframe",
-  props: ["srcUrl", "height", "allowedOrigins", "inputPolicies"],
+  props: ["srcUrl", "allowedOrigins", "inputPolicies"],
   emits: [
     "mapLoaded",
     "printMap",
@@ -2456,6 +2456,48 @@ describe("ショートカットとツールバーの操作", () => {
     await flushPromises();
     expect(openPrint).toHaveBeenCalledTimes(2);
     expect(wrapper!.findComponent({ name: "PrintMapModal" }).exists()).toBe(true);
+  });
+  it("全画面地図の画像を読み取り専用で開き、閉じるまで地図の終了・印刷・共有を止める", async () => {
+    const requestClose = vi.fn();
+    const openPrint = vi.fn();
+    await operationsReady({
+      FullScreenMapModal: operationStub("FullScreenMapModal", ["isOpen", "closeBlocked"], {
+        requestClose,
+        openPrint,
+      }),
+    });
+    operationComponent("MapToolbar").vm.$emit("fullScreenMap");
+    await flushPromises();
+    const fullScreen = operationComponent("FullScreenMapModal");
+    const path = "/static/images/photo.png";
+    fullScreen.vm.$emit("previewImage", path);
+    await flushPromises();
+    const preview = operationComponent("ImagePreviewModal");
+    expect(preview.props()).toMatchObject({
+      isOpen: true,
+      imageFilename: path,
+      imageId: "",
+      readOnly: true,
+    });
+    expect(fullScreen.props()).toMatchObject({ isOpen: true, closeBlocked: true });
+    expect(press("6", { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(press("p", { ctrlKey: true }).defaultPrevented).toBe(true);
+    frameComponent().vm.$emit("printMap");
+    fullScreen.vm.$emit("share", shareSnapshotFixture());
+    await flushPromises();
+    expect(operationComponent("OnetimeListModal").props("isOpen")).toBe(false);
+    expect(requestClose).not.toHaveBeenCalled();
+    expect(openPrint).not.toHaveBeenCalled();
+    expect(wrapper!.findComponent({ name: "PrintMapModal" }).exists()).toBe(false);
+
+    preview.vm.$emit("close");
+    await flushPromises();
+    expect(preview.props("isOpen")).toBe(false);
+    expect(fullScreen.props()).toMatchObject({ isOpen: true, closeBlocked: false });
+    press("p", { ctrlKey: true });
+    press("6", { ctrlKey: true });
+    expect(openPrint).toHaveBeenCalledOnce();
+    expect(requestClose).toHaveBeenCalledOnce();
   });
   it("Ctrl+6による全画面地図の終了は地図側へ要求し、応答後に閉じる", async () => {
     const requestClose = vi.fn();

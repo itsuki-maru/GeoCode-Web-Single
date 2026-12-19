@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { mapAnatherLayerUrl } from "@/router/urls";
 import { refreshForMap } from "@/axiosClient";
+import { resolveSameOriginContentUrl } from "../../../../template-scripts/src/map/common/content-actions";
 import { replyToMapRefresh } from "../../../../template-scripts/src/map/common/map-refresh";
 import type { MapObjectData, ShapeData } from "@/interface";
 import {
@@ -21,6 +22,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: [];
+  previewImage: [path: string];
   share: [snapshot: ShareMapSnapshot];
 }>();
 
@@ -124,6 +126,15 @@ const handleMessage = (event: MessageEvent): void => {
       void replyWithLayer(data.layerId, data.accountId, port);
     return;
   }
+  if (data?.type === "callParentFunction") {
+    if (props.closeBlocked || childModalOpen.value) return;
+    const url = resolveSameOriginContentUrl(data.message, event.origin);
+    if (!url || !/^\/static\/images\/[^/]+$/.test(url.pathname)) return;
+    // inert だけでは iframe 内にフォーカスが残り、地図側の印刷キーが反応する。
+    iframe.blur();
+    emit("previewImage", `${url.pathname}${url.search}${url.hash}`);
+    return;
+  }
   if (data?.type === "shareMapSnapshot" && isShareMapSnapshot(data.snapshot)) {
     emit("share", data.snapshot);
     return;
@@ -165,7 +176,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="overlay-fullscreen-map" v-if="isOpen">
+  <div class="overlay-fullscreen-map" v-if="isOpen" :inert="closeBlocked || undefined">
     <iframe
       ref="mapIframe"
       class="content-fullscreen-map"
