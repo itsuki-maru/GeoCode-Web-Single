@@ -32,7 +32,8 @@ use crate::handler::admin::{
     unlock_account_handler, update_map_display_settings, update_users_handler,
 };
 use crate::handler::assets::{
-    image_preview_html_get_handler, serve_image_file, serve_marker_icon_file, serve_static_file,
+    glb_viewer_html_get_handler, image_preview_html_get_handler, serve_image_file,
+    serve_marker_icon_file, serve_static_file, spz_viewer_html_get_handler,
 };
 use crate::handler::external_site::{
     get_external_site_url_handler, update_external_site_url_handler,
@@ -650,6 +651,8 @@ pub fn build_router_with_local_services(
 
     // アクセストークンを持たない場合においても内部サービスへ接続
     let flex_secured_routes = Router::new()
+        .route("/images/spz/{image_name}", get(spz_viewer_html_get_handler))
+        .route("/images/glb/{image_name}", get(glb_viewer_html_get_handler))
         .route("/static/images/{image_name}", get(serve_image_file))
         .route(
             "/static/marker-icons/{icon_name}",

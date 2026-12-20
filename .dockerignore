@@ -6,6 +6,9 @@
 /src_frontend/frontend/src/third_party_licenses
 /src_frontend/frontend-mobile/node_modules/
 /src_frontend/frontend-mobile/dist/
+/src_frontend/template-scripts/prototypes/
+**/*.[sS][pP][zZ]
+**/*.[gG][lL][bB]
 dumpfile
 /target
 /src/uploads/*.png

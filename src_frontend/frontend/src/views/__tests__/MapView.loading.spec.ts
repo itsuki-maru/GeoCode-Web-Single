@@ -88,6 +88,9 @@ const frame = defineComponent({
   props: ["srcUrl", "allowedOrigins", "inputPolicies"],
   emits: [
     "mapLoaded",
+    "previewSpz",
+    "previewGlb",
+    "previewImage",
     "printMap",
     "mapObjectChanged",
     "mapReloadRequested",
@@ -1464,6 +1467,10 @@ describe("table visibility without reloading the map", () => {
 });
 
 const OPERATIONS_MOBILE = false;
+const formats = ["spz", "glb"] as const;
+const savedModel = (format: string) => `01913080-e977-7abc-8def-0123456789ab.${format}`;
+const modelLink = (format: string) =>
+  `[3D空間を開く（現場）](/images/${format}/${savedModel(format)})`;
 
 // 実際の Pinia ストアと再現可能なテストデータを使い、親子間の取り決めを検証する。
 const insertMarkdown = vi.fn();
@@ -1672,6 +1679,142 @@ describe("地図画面のレイヤ・編集・共有操作", () => {
     );
   });
 
+  it("3D空間の登録を取り消した後は通常のファイル追加に戻れる", async () => {
+    await operationsReady();
+    operationComponent("MapObjectTable").vm.$emit("editObject", "marker", "a");
+    await flushPromises();
+    const editor = operationComponent("MapObjectEditModal");
+    const upload = operationComponent("ImageUploadModal");
+    editor.vm.$emit("openModelUpload");
+    await flushPromises();
+    expect(upload.props()).toMatchObject({
+      isOpen: true,
+      modelMode: true,
+      isEditingMapObject: true,
+    });
+    upload.vm.$emit("close");
+    await flushPromises();
+    expect(upload.props("isOpen")).toBe(false);
+    editor.vm.$emit("openImageUpload");
+    await flushPromises();
+    expect(upload.props()).toMatchObject({ isOpen: true, modelMode: false });
+    expect(insertMarkdown).not.toHaveBeenCalled();
+  });
+
+  it.each(formats)(
+    "編集中に%sを登録するとリンクを一度だけ挿入し登録画面を閉じる",
+    async (format) => {
+      await operationsReady();
+      operationComponent("MapObjectTable").vm.$emit("editObject", "marker", "a");
+      await flushPromises();
+      operationComponent("MapObjectEditModal").vm.$emit("openModelUpload");
+      await flushPromises();
+      const upload = operationComponent("ImageUploadModal");
+      expect(upload.props("isOpen")).toBe(true);
+      upload.vm.$emit("uploaded", modelLink(format), savedModel(format));
+      await flushPromises();
+      expect(insertMarkdown).toHaveBeenCalledExactlyOnceWith(modelLink(format));
+      expect(upload.props("isOpen")).toBe(false);
+      expect(operationComponent("MapObjectEditModal").props("isOpen")).toBe(true);
+    },
+  );
+
+  it.each(formats)("編集中だけファイル一覧から%sのリンクを挿入し、一覧を閉じる", async (format) => {
+    await operationsReady();
+    const list = operationComponent("ImageListModal");
+    expect(list.props("isEditingMapObject")).toBe(false);
+    list.vm.$emit("insert", modelLink(format));
+    await flushPromises();
+    expect(insertMarkdown).not.toHaveBeenCalled();
+    operationComponent("MapObjectTable").vm.$emit("editObject", "shape", "a");
+    await flushPromises();
+    operationComponent("MapObjectEditModal").vm.$emit("openImageList");
+    await flushPromises();
+    expect(list.props()).toMatchObject({ isOpen: true, isEditingMapObject: true });
+    list.vm.$emit("insert", modelLink(format));
+    await flushPromises();
+    expect(insertMarkdown).toHaveBeenCalledExactlyOnceWith(modelLink(format));
+    expect(list.props("isOpen")).toBe(false);
+  });
+
+  it("地図の写真が前面にある間は3D空間の通知を受け付けない", async () => {
+    await operationsReady();
+    const map = frameComponent();
+    map.vm.$emit("previewImage", "/static/images/photo.png");
+    await flushPromises();
+    map.vm.$emit("previewGlb", savedModel("glb"));
+    map.vm.$emit("previewSpz", savedModel("spz"));
+    await flushPromises();
+    expect(operationComponent("ImagePreviewModal").props("isOpen")).toBe(true);
+    expect(wrapper!.findComponent({ name: "ModelPreviewModal" }).exists()).toBe(false);
+  });
+
+  it.each(formats)("地図の%sを閉じると同じ地図に戻り、利用者の切替でも破棄する", async (format) => {
+    const event = format === "spz" ? "previewSpz" : "previewGlb";
+    const otherEvent = format === "spz" ? "previewGlb" : "previewSpz";
+    const filename = savedModel(format);
+    await operationsReady();
+    const map = frameComponent();
+    const url = map.props("srcUrl");
+    const viewer = () => wrapper!.findComponent({ name: "ModelPreviewModal" });
+    map.vm.$emit(event, `/images/${format}/${filename}`);
+    map.vm.$emit(otherEvent, filename);
+    await flushPromises();
+    expect(viewer().exists()).toBe(false);
+    map.vm.$emit(event, filename);
+    map.vm.$emit(event, filename);
+    map.vm.$emit(otherEvent, savedModel(format === "spz" ? "glb" : "spz"));
+    await flushPromises();
+    expect(viewer().props("filename")).toBe(filename);
+    expect(wrapper!.findAllComponents({ name: "ModelPreviewModal" })).toHaveLength(1);
+    expect(operationComponent("ImageListModal").props("isOpen")).toBe(false);
+    map.vm.$emit("previewImage", "/static/images/photo.png");
+    map.vm.$emit("printMap");
+    await flushPromises();
+    expect(operationComponent("ImagePreviewModal").props("isOpen")).toBe(false);
+    expect(wrapper!.findComponent({ name: "PrintMapModal" }).exists()).toBe(false);
+    viewer().vm.$emit("close");
+    await flushPromises();
+    expect(viewer().exists()).toBe(false);
+    expect(frameComponent().vm).toBe(map.vm);
+    expect(frameComponent().props("srcUrl")).toBe(url);
+    map.vm.$emit(event, filename);
+    await flushPromises();
+    expect(viewer().exists()).toBe(true);
+    useAuthStore().setAccount("other-account");
+    await flushPromises();
+    expect(viewer().exists()).toBe(false);
+  });
+
+  it.each(formats)(
+    "UUIDの保存名を持つ%sだけを3Dビューアで開き、閉じると一覧に戻る",
+    async (format) => {
+      const saved = savedModel(format);
+      await operationsReady();
+      operationComponent("MapObjectTable").vm.$emit("editObject", "marker", "a");
+      await flushPromises();
+      operationComponent("MapObjectEditModal").vm.$emit("openImageList");
+      await flushPromises();
+      const list = operationComponent("ImageListModal");
+      const viewer = () => wrapper!.findComponent({ name: "ModelPreviewModal" });
+      for (const name of [`現場.${format}`, `../${saved}`, saved.toUpperCase()]) {
+        list.vm.$emit("preview", name, "model-id");
+        await flushPromises();
+        expect(viewer().exists()).toBe(false);
+        expect(operationMessage()).toContain("保存名");
+        expect(operationComponent("ImagePreviewModal").props("isOpen")).toBe(false);
+      }
+      list.vm.$emit("preview", saved, "model-id");
+      await flushPromises();
+      expect(viewer().props("filename")).toBe(saved);
+      expect(operationComponent("ImagePreviewModal").props("isOpen")).toBe(false);
+      viewer().vm.$emit("close");
+      await flushPromises();
+      expect(viewer().exists()).toBe(false);
+      expect(list.props("isOpen")).toBe(true);
+    },
+  );
+
   it("画像一覧から正しいファイルとIDをプレビューへ渡す", async () => {
     await operationsReady();
     operationComponent("ImageListModal").vm.$emit("preview", "photo.png", "image-id");
@@ -1679,6 +1822,7 @@ describe("地図画面のレイヤ・編集・共有操作", () => {
     const modal = operationComponent("ImagePreviewModal");
     expect(modal.props("isOpen")).toBe(true);
     expect(modal.props("imageId")).toBe("image-id");
+    expect(wrapper!.findComponent({ name: "ModelPreviewModal" }).exists()).toBe(false);
     expect(modal.props(OPERATIONS_MOBILE ? "imageSrc" : "imageFilename")).toBe("photo.png");
     modal.vm.$emit("close");
     await flushPromises();
@@ -2396,6 +2540,25 @@ describe("通知の検証とアップロード状態の連携", () => {
     expect(ack.mock.calls.every(([success]) => success)).toBe(true);
     expect(frameComponent().props("srcUrl")).toContain("layer=b");
   });
+  it.each(formats)(
+    "%sのコピーを拒否されたら、リンク全体を手動コピー用に選択する",
+    async (format) => {
+      await operationsReady({}, true);
+      const filename = savedModel(format);
+      const link = `[3D空間を開く](/images/${format}/${filename})`;
+      const writeText = vi.fn().mockRejectedValue(new Error("denied"));
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+      operationComponent("ImageUploadModal").vm.$emit("showUploadedUrl", link, filename);
+      await flushPromises();
+      await wrapper!.get(".content-uploaded-message code").trigger("click");
+      await flushPromises();
+      expect(writeText).toHaveBeenCalledWith(link);
+      expect(window.getSelection()?.toString()).toBe(link);
+      expect(operationMessage()).not.toContain("コピーしました");
+      window.getSelection()?.removeAllRanges();
+    },
+  );
+
   it("進捗を表示モーダルへ反映し、公開したアップロードリンクをコピーできる", async () => {
     await operationsReady({}, true);
     const progress = {
@@ -2457,48 +2620,64 @@ describe("ショートカットとツールバーの操作", () => {
     expect(openPrint).toHaveBeenCalledTimes(2);
     expect(wrapper!.findComponent({ name: "PrintMapModal" }).exists()).toBe(true);
   });
-  it("全画面地図の画像を読み取り専用で開き、閉じるまで地図の終了・印刷・共有を止める", async () => {
-    const requestClose = vi.fn();
-    const openPrint = vi.fn();
-    await operationsReady({
-      FullScreenMapModal: operationStub("FullScreenMapModal", ["isOpen", "closeBlocked"], {
-        requestClose,
-        openPrint,
-      }),
-    });
-    operationComponent("MapToolbar").vm.$emit("fullScreenMap");
-    await flushPromises();
-    const fullScreen = operationComponent("FullScreenMapModal");
-    const path = "/static/images/photo.png";
-    fullScreen.vm.$emit("previewImage", path);
-    await flushPromises();
-    const preview = operationComponent("ImagePreviewModal");
-    expect(preview.props()).toMatchObject({
-      isOpen: true,
-      imageFilename: path,
-      imageId: "",
-      readOnly: true,
-    });
-    expect(fullScreen.props()).toMatchObject({ isOpen: true, closeBlocked: true });
-    expect(press("6", { ctrlKey: true }).defaultPrevented).toBe(true);
-    expect(press("p", { ctrlKey: true }).defaultPrevented).toBe(true);
-    frameComponent().vm.$emit("printMap");
-    fullScreen.vm.$emit("share", shareSnapshotFixture());
-    await flushPromises();
-    expect(operationComponent("OnetimeListModal").props("isOpen")).toBe(false);
-    expect(requestClose).not.toHaveBeenCalled();
-    expect(openPrint).not.toHaveBeenCalled();
-    expect(wrapper!.findComponent({ name: "PrintMapModal" }).exists()).toBe(false);
+  it.each(["画像", ...formats])(
+    "全画面地図の%sを開き、閉じるまで地図の終了・印刷・共有を止める",
+    async (media) => {
+      const requestClose = vi.fn();
+      const openPrint = vi.fn();
+      await operationsReady({
+        FullScreenMapModal: operationStub("FullScreenMapModal", ["isOpen", "closeBlocked"], {
+          requestClose,
+          openPrint,
+        }),
+      });
+      operationComponent("MapToolbar").vm.$emit("fullScreenMap");
+      await flushPromises();
+      const fullScreen = operationComponent("FullScreenMapModal");
+      const model = media !== "画像";
+      const event =
+        media === "glb" ? "previewGlb" : media === "spz" ? "previewSpz" : "previewImage";
+      const path = model ? savedModel(media) : "/static/images/photo.png";
+      if (model) {
+        frameComponent().vm.$emit(event, path);
+        await flushPromises();
+        expect(wrapper!.findComponent({ name: "ModelPreviewModal" }).exists()).toBe(false);
+      }
+      fullScreen.vm.$emit(event, path);
+      await flushPromises();
+      const preview = operationComponent(model ? "ModelPreviewModal" : "ImagePreviewModal");
+      if (model) expect(preview.props("filename")).toBe(path);
+      else
+        expect(preview.props()).toMatchObject({
+          isOpen: true,
+          imageFilename: path,
+          imageId: "",
+          readOnly: true,
+        });
+      expect(fullScreen.props()).toMatchObject({ isOpen: true, closeBlocked: true });
+      expect(press("6", { ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(press("p", { ctrlKey: true }).defaultPrevented).toBe(true);
+      press("3", { ctrlKey: true });
+      frameComponent().vm.$emit("printMap");
+      fullScreen.vm.$emit("share", shareSnapshotFixture());
+      await flushPromises();
+      expect(operationComponent("ImageListModal").props("isOpen")).toBe(false);
+      expect(operationComponent("OnetimeListModal").props("isOpen")).toBe(false);
+      expect(requestClose).not.toHaveBeenCalled();
+      expect(openPrint).not.toHaveBeenCalled();
+      expect(wrapper!.findComponent({ name: "PrintMapModal" }).exists()).toBe(false);
 
-    preview.vm.$emit("close");
-    await flushPromises();
-    expect(preview.props("isOpen")).toBe(false);
-    expect(fullScreen.props()).toMatchObject({ isOpen: true, closeBlocked: false });
-    press("p", { ctrlKey: true });
-    press("6", { ctrlKey: true });
-    expect(openPrint).toHaveBeenCalledOnce();
-    expect(requestClose).toHaveBeenCalledOnce();
-  });
+      preview.vm.$emit("close");
+      await flushPromises();
+      if (model) expect(wrapper!.findComponent({ name: "ModelPreviewModal" }).exists()).toBe(false);
+      else expect(preview.props("isOpen")).toBe(false);
+      expect(fullScreen.props()).toMatchObject({ isOpen: true, closeBlocked: false });
+      press("p", { ctrlKey: true });
+      press("6", { ctrlKey: true });
+      expect(openPrint).toHaveBeenCalledOnce();
+      expect(requestClose).toHaveBeenCalledOnce();
+    },
+  );
   it("Ctrl+6による全画面地図の終了は地図側へ要求し、応答後に閉じる", async () => {
     const requestClose = vi.fn();
     await operationsReady({
@@ -2534,6 +2713,37 @@ describe("ショートカットとツールバーの操作", () => {
     await flushPromises();
     expect(operationComponent(name).props("isOpen")).toBe(false);
   });
+  it("登録中の画面を閉じたりリンク挿入前に背後の編集内容を保存したりしない", async () => {
+    const save = vi.fn();
+    await operationsReady({
+      MapObjectEditModal: operationStub("MapObjectEditModal", ["isOpen", "targetId"], {
+        updateMapObject: save,
+      }),
+    });
+    operationComponent("MapObjectTable").vm.$emit("editObject", "marker", "a");
+    await flushPromises();
+    operationComponent("MapObjectEditModal").vm.$emit("openModelUpload");
+    await flushPromises();
+    const upload = operationComponent("ImageUploadModal");
+    const list = operationComponent("ImageListModal");
+    upload.vm.$emit("uploadProgressChange", { isOpen: true, phase: "uploading" });
+    for (const key of ["2", "3", "m"]) press(key, { ctrlKey: true });
+    await flushPromises();
+    expect(upload.props("isOpen")).toBe(true);
+    expect(list.props("isOpen")).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+    upload.vm.$emit("uploadProgressChange", { isOpen: false });
+    upload.vm.$emit("close");
+    press("3", { ctrlKey: true });
+    press("m", { ctrlKey: true });
+    await flushPromises();
+    expect(list.props("isOpen")).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    list.vm.$emit("close");
+    press("m", { ctrlKey: true });
+    expect(save).toHaveBeenCalledOnce();
+  });
+
   it("共有設定と編集中の保存を要求し、検索リセットと一覧表示を連携する", async () => {
     const save = vi.fn(),
       reset = vi.fn();

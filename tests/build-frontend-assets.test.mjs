@@ -30,6 +30,41 @@ function marker(output, owner = workspace) {
   writeFileSync(join(output, '.geocode-frontend-output.json'), JSON.stringify({ kind: 'geocode-web-single-frontend-output', workspace: owner }));
 }
 
+test('3Dビューア両形式のHTML・JS・CSSと一覧アイコンの欠落を検出する', { skip: !available }, () => {
+  const base = fixture();
+  try {
+    marker(base);
+    mkdirSync(join(base, 'templates'));
+    mkdirSync(join(base, 'assets'));
+    const entries = ['assets/3d_24.png'];
+    for (const kind of ['glb', 'spz']) {
+      const name = `${kind}-viewer.html`;
+      const html = readFileSync(join(workspace, 'src/templates', name), 'utf8');
+      entries.push(`templates/${name}`);
+      for (const ext of ['js', 'css']) {
+        const asset = `assets/template-${kind}-viewer.${ext}`;
+        assert.ok(html.includes('/' + asset));
+        entries.push(asset);
+      }
+    }
+    // 1回のPowerShell起動で各ファイルの欠落と、すべて揃った場合を確認する。
+    const result = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', `
+      . ./scripts/build-frontend-assets.ps1 -OutputRoot $env:TEST_VIEWER_OUTPUT -ValidateOnly
+      foreach ($name in $env:TEST_VIEWER_FILES.Split(';')) {
+        try { Assert-ViewerAssets $env:TEST_VIEWER_OUTPUT }
+        catch { Write-Output $_.Exception.Message }
+        Set-Content -LiteralPath (Join-Path $env:TEST_VIEWER_OUTPUT $name) -Value '資材'
+      }
+      Assert-ViewerAssets $env:TEST_VIEWER_OUTPUT
+    `], {
+      cwd: workspace, encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, TEST_VIEWER_OUTPUT: base, TEST_VIEWER_FILES: entries.join(';') },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    for (const entry of entries) assert.ok(result.stdout.includes(entry), result.stdout);
+  } finally { cleanup(base); }
+});
+
 test('隔離出力の事前確認はディレクトリや設定を作成しない', { skip: !available }, () => {
   const base = fixture();
   try {

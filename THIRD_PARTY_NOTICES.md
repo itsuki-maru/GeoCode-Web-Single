@@ -20,10 +20,14 @@ The following files are bundled under `src_frontend/*/public` and/or copied into
 | xss / js-xss | `xss.min.js` and npm dependency | MIT |
 | qrcode.js | `qrcode.min.js` | MIT-style license. Keep source attribution and license text available because the minified file does not include a full notice header. |
 | Panzoom | `panzoom.min.js` | MIT |
+| Three.js | GLB・SPZの描画、GLTFLoaderによるGLBの読み込み | MIT |
+| @sparkjsdev/spark | SPZの読み込みと描画 | MIT |
 | Font Awesome Free | `all.min.css` and referenced icon/font assets if distributed | Icons: CC BY 4.0; Fonts: SIL OFL 1.1; Code: MIT |
 | GitHub Markdown CSS or derived GitHub-style CSS | `github.css` | Verify the exact source and license before release. |
 
 ## Frontend npm Dependencies
+
+3Dビューアに組み込むThree.jsとSparkの著作権表示とライセンス本文は、ビルド時に生成する `assets/template-third-party-licenses.txt` に収録する。
 
 The Vue frontends depend on packages such as Vue, Vue Router, Pinia, Axios, Vite, TypeScript, ESLint, Prettier, marked, xss, and related build tooling.
 

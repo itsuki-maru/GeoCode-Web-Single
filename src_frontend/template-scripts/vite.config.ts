@@ -29,7 +29,8 @@ import { renderCameraImage, installMjpegCameras } from "/src/map/common/mjpeg-ca
 import { createTileOverlayManager } from "/src/map/common/tile-overlays.ts";
 import { installMarkerClustering } from "/src/map/common/marker-clustering.ts";
 import { createLayerBulkToggleControl, extractYouTubeId } from "/src/map/common/base.ts";
-import { installMapContentActions, resolveSameOriginContentUrl } from "/src/map/common/content-actions.ts";
+import { installMapContentActions, openMarkerModel, renderModelLink, resolveSameOriginContentUrl } from "/src/map/common/content-actions.ts";
+import { createMapModelPreview } from "/src/map/common/model-preview.ts";
 import { createNestedTokenizer, isLocalhost, isPDF, isValidCoordinate, renderProgressiveMarkdown, renderIframe, setupDetailsLazyImages } from "/src/map/common/content.ts";
 import { createMapObjectFocusController } from "/src/map/common/map-object-focus.ts";
 import { loadLastMapView, observeMapView } from "/src/map/common/map-view-persistence.ts";
@@ -205,13 +206,17 @@ const { openMarkerPopup } = createMarkerPopupRuntime({
   getMarkers: () => markers,
 });
 
-installMapContentActions({
-  downloadFile: (path) => downloadFile(path),
-  previewImage: (path) => callParentImagePreview(path),
-});
 `;
 
 export const editorFocusBridge = `
+const previewModel = createMapModelPreview(map, () => editorParentOrigin);
+const removeContentActions = installMapContentActions({
+  downloadFile: (path) => downloadFile(path),
+  previewImage: (path) => callParentImagePreview(path),
+  previewModel,
+});
+map.once("unload", removeContentActions);
+
 const mapObjectFocusController = createMapObjectFocusController({
   createLatLng: (latitude, longitude) => new L.LatLng(latitude, longitude),
   drawnShapesGroup,
@@ -311,6 +316,12 @@ export default defineConfig({
         "image-preview": fileURLToPath(
           new URL("./src/entries/image-preview.ts", import.meta.url),
         ),
+        "spz-viewer": fileURLToPath(
+          new URL("./src/entries/spz-viewer.ts", import.meta.url),
+        ),
+        "glb-viewer": fileURLToPath(
+          new URL("./src/entries/glb-viewer.ts", import.meta.url),
+        ),
         "live-map": fileURLToPath(
           new URL("./src/entries/live-map.ts", import.meta.url),
         ),
@@ -333,7 +344,11 @@ export default defineConfig({
         ),
       },
       output: {
-        assetFileNames: "template-[name]-[hash][extname]",
+        // Tera から専用画面の CSS を直接参照する。
+        assetFileNames: (asset) => {
+          const viewer = asset.names.find(name => name === "spz-viewer.css" || name === "glb-viewer.css");
+          return viewer ? `template-${viewer}` : "template-[name]-[hash][extname]";
+        },
         chunkFileNames: "template-[name]-[hash].js",
         entryFileNames: "template-[name].js",
       },

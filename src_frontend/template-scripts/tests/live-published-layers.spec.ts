@@ -281,6 +281,36 @@ it("updates a single cluster across groups without including shapes or live acco
 });
 
 
+it.each(["glb", "spz"])("公開ライブ地図のマーカーと図形メモは %s を別タブ用のリンクで表示する", async (format) => {
+  const r = setup();
+  const path = `/images/${format}/0193e3d2-f100-7203-b850-aa219080a1c2.${format}`;
+  const detail = `[3D空間を開く](${path})`;
+  addPublishedLayerControl(r.leaflet, r.map, {
+    layers: [{ id: "a", layer_name: "A" }],
+    markers: [{ id: "m", layer_id: "a", marker_name: "入口", latitude: 35, longitude: 139, detail }],
+    shapes: [{
+      id: "c", layer_id: "a", shape_type: "circle", name: "建物",
+      geojson: { geometry: { coordinates: [139, 35] }, properties: { radius: 100, memo: detail } },
+    }],
+  }, false);
+  expect(r.objects).toHaveLength(2);
+  for (const object of r.objects) {
+    const popup = openPublishedPopup(object);
+    try {
+      const link = await vi.waitFor(() => {
+        const anchor = popup.element.querySelector("a");
+        expect(anchor?.getAttribute("href")).toBe(path);
+        return anchor!;
+      });
+      expect(link.target).toBe("_blank");
+      expect(link.rel).toBe("noopener noreferrer");
+      expect(document.querySelector("dialog, iframe")).toBeNull();
+    } finally {
+      popup.close();
+    }
+  }
+});
+
 it("does not open an image preview when a published popup image is clicked", async () => {
   const r = setup();
   const open = vi.spyOn(window, "open").mockImplementation(() => null);

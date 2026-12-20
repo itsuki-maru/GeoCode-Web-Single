@@ -1,6 +1,10 @@
 import { escapeHtml } from "./marker";
 import { releaseDeferredDetails, disposeMapContent, registerProgressiveHtml } from "./content";
-import { installDesktopPopupHeightLimit, updatePopupLayout } from "./popup-layout";
+import {
+  avoidModelPopupOverlap,
+  installDesktopPopupHeightLimit,
+  updatePopupLayout,
+} from "./popup-layout";
 import { createGoogleMapLink, googleMapLocationUrl } from "./google-map-link";
 import { validPoint } from "./route-result";
 
@@ -98,6 +102,10 @@ export function createPopupContentRuntime(options: Options) {
     const content = contents.get(key);
     if (!content) return;
     if (sessions.has(root)) return;
+    // 初期DOMは遅延描画用の空の枠。リンクが実際に現れた時点で重なりを調べる。
+    const restoreControls = /\/images\/(?:spz|glb)\//.test(content.body)
+      ? avoidModelPopupOverlap(options.map, popup.getElement())
+      : undefined;
     const note = root.querySelector<HTMLElement>(".popup-content-note")!;
     const body = root.querySelector<HTMLElement>(".popup-content-body")!;
     const printLabel = root.querySelector<HTMLElement>(".popup-content-print-label");
@@ -168,6 +176,7 @@ export function createPopupContentRuntime(options: Options) {
       dispose: () => {
         if (select) select.onchange = null;
         disposeRouteAction?.();
+        restoreControls?.();
         googleMapLink?.remove();
         restoreActionPadding();
         if (mapContainer) options.map.off?.("resize", onResize);

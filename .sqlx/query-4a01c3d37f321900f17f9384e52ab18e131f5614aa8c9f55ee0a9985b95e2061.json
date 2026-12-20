@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "\n        SELECT i.user_id, u.is_private\n        FROM image_model i\n        JOIN user_model u ON u.id = i.user_id\n        WHERE i.uuid_filename = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "name": "user_id",
+        "ordinal": 0,
+        "type_info": "Text"
+      },
+      {
+        "name": "is_private",
+        "ordinal": 1,
+        "type_info": "Bool"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "4a01c3d37f321900f17f9384e52ab18e131f5614aa8c9f55ee0a9985b95e2061"
+}

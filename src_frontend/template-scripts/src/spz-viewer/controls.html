@@ -1,0 +1,43 @@
+<svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="expand" viewBox="0 0 24 24">
+    <path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5" />
+  </symbol>
+</svg>
+<div id="tools" class="view-only" role="group" aria-label="視点と表示">
+  <button id="minus" aria-label="縮小" title="縮小">
+    <svg viewBox="0 0 24 24"><path d="M5 12h14" /></svg>
+  </button>
+  <button id="plus" aria-label="拡大" title="拡大">
+    <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg>
+  </button>
+  <i></i>
+  <button id="reset" aria-label="視点をリセット" title="視点をリセット (R)">
+    <svg viewBox="0 0 24 24">
+      <use href="#expand" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  </button>
+  <button id="inside" aria-label="空間の中心付近に移動" title="空間の中心付近に移動">
+    <svg viewBox="0 0 24 24">
+      <path d="M1.5 12C7 2.5 17 2.5 22.5 12 17 21.5 7 21.5 1.5 12Z" />
+      <circle cx="12" cy="12" r="3.3" />
+    </svg>
+  </button>
+  <button id="rotate" aria-label="自動回転" title="自動回転" aria-pressed="false">
+    <svg viewBox="0 0 24 24">
+      <path d="M9 7.5C-1 9 0 16 12 16S25 9 15 7.5M9 13l3 3-3 3M12 3v7" />
+    </svg>
+  </button>
+  <button id="flip" aria-label="上下を反転" title="上下を反転" aria-pressed="false">
+    <svg viewBox="0 0 24 24">
+      <path d="M2 12h2m3 0h3m4 0h3m3 0h2M5 8h14L5 2zM5 16h14L5 22z" />
+    </svg>
+  </button>
+  <i></i>
+  <button id="background" aria-label="背景色を変更" title="背景色を変更">
+    <svg viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="8.5" />
+      <path fill="currentColor" d="M12 3.5a8.5 8.5 0 0 0 0 17Z" />
+    </svg>
+  </button>
+</div>

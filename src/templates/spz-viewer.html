@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>3D空間（SPZ）| GeoCode-Web</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/assets/template-spz-viewer.css" />
+    <script type="module" src="/assets/template-spz-viewer.js"></script>
+  </head>
+  <body data-mode="loading" data-spz-filename="{{ filename }}">
+    <main id="viewer" aria-label="3D空間（SPZ）">
+      <button id="close">閉じる</button>
+      <div id="viewport" aria-label="3D表示領域"></div>
+      <section id="loading" role="status">
+        <i aria-hidden="true"></i><span id="stage">3D空間を読み込み中</span>
+      </section>
+      <section id="notice">
+        <h1 id="notice-title"></h1>
+        <p id="error" role="alert"></p>
+        <button id="retry">再読み込み</button>
+      </section>
+      <div id="controls"></div>
+    </main>
+  </body>
+</html>

@@ -1,30 +1,29 @@
 use crate::config::CONFIG;
 use crate::error::AppError;
+use crate::image::glb::validate_glb;
 use crate::image::resize::resizer;
-use crate::image::validator::check_file_extension;
+use crate::image::spz::validate_spz;
+use crate::image::validator::{FileAllowExtension, check_file_extension};
 use crate::model::{
     DeletedImageResponse, ImageData, ImageIdNameDeleted, ImageQuerySearchParams, ReturningId,
     UploadResponseImage,
 };
 use crate::utils::{ensure_dir, vec_to_hashmap};
+use axum::extract::multipart::{Field, MultipartError};
 use axum::{
     Json,
     extract::{Extension, Path, Query},
 };
 use chrono::Utc;
-use futures_util::TryStreamExt as _;
 use image::{ImageFormat, ImageReader};
 use sqlx::query_as;
 use sqlx::sqlite::SqlitePool;
 use std::collections::HashMap;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::path::Path as StdPath;
 use std::path::PathBuf;
-use tokio::{
-    fs::File,
-    io::{AsyncReadExt, AsyncWriteExt},
-};
-use tokio_util::io::StreamReader;
+use tempfile::TempPath;
+use tokio::{fs::File, io::AsyncWriteExt};
 use uuid::Uuid;
 
 const MAX_UPLOAD_FILE_SIZE_BYTES: usize = 100 * 1024 * 1024;
@@ -49,55 +48,98 @@ fn escape_like_query(query: &str) -> String {
     format!("%{}%", escaped)
 }
 
-// 100MB の制限機構
+// SPZ の展開と GLB のメッシュ・テクスチャ検査で同じ実行枠を使う（プロセス単位）。
+static MODEL_VALIDATIONS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+fn validation_permit(
+    extension: &FileAllowExtension,
+) -> Result<Option<tokio::sync::SemaphorePermit<'static>>, AppError> {
+    if !matches!(extension, FileAllowExtension::Spz | FileAllowExtension::Glb) {
+        return Ok(None);
+    }
+    MODEL_VALIDATIONS.try_acquire().map(Some).map_err(|_| {
+        AppError::TooManyRequests(
+            "3D空間のファイルを検査中です。時間をおいて再度お試しください。".into(),
+        )
+    })
+}
+
+fn multipart_error(error: MultipartError) -> AppError {
+    if error.status() == axum::http::StatusCode::PAYLOAD_TOO_LARGE {
+        AppError::PayloadTooLarge("アップロード全体は105 MiB以下にしてください。".into())
+    } else {
+        AppError::BadRequest
+    }
+}
+
+fn storage_error(error: std::io::Error) -> AppError {
+    tracing::error!(%error, "upload storage error");
+    AppError::InternalServerError
+}
+
+struct Upload {
+    original_name: String,
+    extension: FileAllowExtension,
+    path: TempPath,
+}
+
+async fn stage_upload(field: Field<'_>) -> Result<Upload, AppError> {
+    let original_name = field.file_name().ok_or(AppError::BadRequest)?.to_owned();
+    if original_name.chars().count() > 100 || original_name.chars().any(char::is_control) {
+        return Err(AppError::Validation(
+            "ファイル名は制御文字を含めず、100文字以内にしてください。".into(),
+        ));
+    }
+    let ext = StdPath::new(&original_name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .ok_or(AppError::BadRequest)?;
+    let extension = check_file_extension(ext.to_string()).map_err(|_| AppError::BadRequest)?;
+
+    // 同じファイルシステム内で検査後に移動する。切断や後続パートのエラーでも自動削除する。
+    let (file, path) = tempfile::Builder::new()
+        .prefix(".upload-")
+        .suffix(&format!(".{extension}"))
+        .tempfile_in(&CONFIG.upload_file_path)
+        .map_err(storage_error)?
+        .into_parts();
+    let mut file = File::from_std(file);
+    write_field_to_file_with_limit(field, &mut file, MAX_UPLOAD_FILE_SIZE_BYTES).await?;
+    Ok(Upload {
+        original_name,
+        extension,
+        path,
+    })
+}
+
 async fn write_field_to_file_with_limit(
-    field: axum::extract::multipart::Field<'_>,
+    mut field: Field<'_>,
     file: &mut File,
     max_size_bytes: usize,
 ) -> Result<(), AppError> {
-    // フィールドのストリームを読み込む
-    let mut stream =
-        StreamReader::new(field.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e)));
-    let mut total_bytes = 0usize;
-    let mut buffer = [0u8; 8192];
-
-    // ファイルにデータを書き込む
-    loop {
-        let read = stream
-            .read(&mut buffer)
-            .await
-            .map_err(|_| AppError::BadRequest)?;
-        if read == 0 {
-            break;
-        }
-
-        // バイト数をカウントし、100MB を超える場合はエラーを返す
-        total_bytes += read;
-        if total_bytes > max_size_bytes {
+    let mut file = tokio::io::BufWriter::new(file);
+    let mut total = 0;
+    while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
+        total += chunk.len();
+        if total > max_size_bytes {
             return Err(AppError::PayloadTooLarge(
-                "upload file must be 100MB or smaller".to_string(),
+                "ファイルは100 MiB以下にしてください。".into(),
             ));
         }
-
-        // バッファから読み込んだデータをファイルに書き込む
-        file.write_all(&buffer[..read])
-            .await
-            .map_err(|_| AppError::InternalServerError)?;
+        file.write_all(&chunk).await.map_err(storage_error)?;
     }
 
     // 別のハンドルで読み込む前に、Tokio 内部の書き込み完了を待つ。
-    file.flush()
-        .await
-        .map_err(|_| AppError::InternalServerError)
+    file.flush().await.map_err(storage_error)
 }
 
 async fn read_field_with_limit(
-    mut field: axum::extract::multipart::Field<'_>,
+    mut field: Field<'_>,
     max_size_bytes: usize,
     error_message: &'static str,
 ) -> Result<Vec<u8>, AppError> {
     let mut bytes = Vec::new();
-    while let Some(chunk) = field.chunk().await.map_err(|_| AppError::BadRequest)? {
+    while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
         if bytes.len().saturating_add(chunk.len()) > max_size_bytes {
             return Err(AppError::PayloadTooLarge(error_message.to_string()));
         }
@@ -119,19 +161,65 @@ fn decode_uploaded_image(bytes: &[u8]) -> Result<image::DynamicImage, AppError> 
     reader.decode().map_err(|_| AppError::BadRequest)
 }
 
-async fn validate_saved_document(path: &StdPath, extension: &str) -> Result<(), AppError> {
-    let mut file = File::open(path)
-        .await
-        .map_err(|_| AppError::InternalServerError)?;
+// 保存先を決める前に全パートを受け取り、拡張子から判定した種別との整合を確認する。
+async fn receive_upload(
+    mut payload: axum::extract::Multipart,
+) -> Result<(Upload, Option<Vec<u8>>), AppError> {
+    let mut upload = None;
+    let mut kind = None;
+    let mut poster = None;
+
+    while let Some(field) = payload.next_field().await.map_err(multipart_error)? {
+        match field.name() {
+            Some("upload_file") if upload.is_none() => upload = Some(stage_upload(field).await?),
+            Some("asset_kind") if kind.is_none() && field.file_name().is_none() => {
+                let bytes = read_field_with_limit(field, 32, "asset_kind が長すぎます。").await?;
+                kind = Some(String::from_utf8(bytes).map_err(|_| AppError::BadRequest)?);
+            },
+            Some("poster_file") if poster.is_none() => {
+                poster = Some(
+                    read_field_with_limit(
+                        field,
+                        MAX_POSTER_FILE_SIZE_BYTES,
+                        "video poster must be 5MB or smaller",
+                    )
+                    .await?,
+                );
+            },
+            Some("upload_file" | "asset_kind" | "poster_file") => return Err(AppError::BadRequest),
+            _ if field.file_name().is_some() => return Err(AppError::BadRequest),
+            _ => {},
+        }
+    }
+
+    let upload = upload.ok_or(AppError::BadRequest)?;
+    // 従来のクライアントは種別を省略する場合や、PDFを file として送る場合がある。
+    let valid = match upload.extension {
+        FileAllowExtension::Spz => kind.as_deref() == Some("spz") && poster.is_none(),
+        FileAllowExtension::Glb => kind.as_deref() == Some("glb") && poster.is_none(),
+        FileAllowExtension::Mp4 | FileAllowExtension::MP4 => {
+            matches!(kind.as_deref(), None | Some("video"))
+        },
+        FileAllowExtension::Pdf => {
+            matches!(kind.as_deref(), None | Some("file" | "pdf")) && poster.is_none()
+        },
+        _ => matches!(kind.as_deref(), None | Some("image")) && poster.is_none(),
+    };
+    if !valid {
+        return Err(AppError::Validation(
+            "ファイル種別・拡張子・ポスターの組み合わせが正しくありません。".into(),
+        ));
+    }
+    Ok((upload, poster))
+}
+
+fn validate_saved_document(path: &StdPath, extension: &FileAllowExtension) -> Result<(), AppError> {
+    let mut file = std::fs::File::open(path).map_err(storage_error)?;
     let mut header = [0u8; 16];
-    let read = file
-        .read(&mut header)
-        .await
-        .map_err(|_| AppError::BadRequest)?;
-    let header = &header[..read];
+    let read = file.read(&mut header).map_err(storage_error)?;
     let valid = match extension {
-        "pdf" => header.starts_with(b"%PDF-"),
-        "mp4" => header.len() >= 12 && &header[4..8] == b"ftyp",
+        FileAllowExtension::Pdf => header[..read].starts_with(b"%PDF-"),
+        FileAllowExtension::Mp4 | FileAllowExtension::MP4 => read >= 12 && &header[4..8] == b"ftyp",
         _ => false,
     };
     if valid {
@@ -140,6 +228,79 @@ async fn validate_saved_document(path: &StdPath, extension: &str) -> Result<(), 
         Err(AppError::BadRequest)
     }
 }
+
+struct SavedUpload {
+    original_name: String,
+    saved_name: String,
+    file: TempPath,
+    thumbnail: Option<TempPath>,
+}
+
+fn prepare_upload(upload: Upload, poster: Option<Vec<u8>>) -> Result<SavedUpload, AppError> {
+    let Upload {
+        original_name,
+        extension,
+        path,
+    } = upload;
+    let uuid = Uuid::now_v7();
+    let saved_name = format!("{uuid}.{extension}");
+    let directory = std::path::absolute(&CONFIG.upload_file_path)
+        .map_err(storage_error)?
+        .join(&saved_name[..5]);
+    let thumb_dir = directory.join("thumb");
+    let thumbnail = match extension {
+        FileAllowExtension::Spz => {
+            validate_spz(&path)?;
+            None
+        },
+        FileAllowExtension::Glb => {
+            validate_glb(&path)?;
+            None
+        },
+        FileAllowExtension::Pdf | FileAllowExtension::Mp4 | FileAllowExtension::MP4 => {
+            validate_saved_document(&path, &extension)?;
+            if let Some(bytes) = poster {
+                let image = decode_uploaded_image(&bytes)?.thumbnail(450, 450);
+                std::fs::create_dir_all(&thumb_dir).map_err(storage_error)?;
+                let thumb = TempPath::try_from_path(thumb_dir.join(format!("{uuid}.jpg")))
+                    .map_err(storage_error)?;
+                image
+                    .save_with_format(&thumb, ImageFormat::Jpeg)
+                    .map_err(|_| AppError::InternalServerError)?;
+                Some(thumb)
+            } else {
+                None
+            }
+        },
+        _ => {
+            let image = decode_uploaded_image(&std::fs::read(&path).map_err(storage_error)?)?;
+            std::fs::create_dir_all(&thumb_dir).map_err(storage_error)?;
+            let thumb =
+                TempPath::try_from_path(thumb_dir.join(&saved_name)).map_err(storage_error)?;
+            resizer(&path.to_path_buf(), thumb_dir, 450, &saved_name)
+                .map_err(|_| AppError::InternalServerError)?;
+            // 元画像の EXIF を参照したサムネイル作成後、再エンコードしてメタデータを除去する。
+            image
+                .save(&path)
+                .map_err(|_| AppError::InternalServerError)?;
+            Some(thumb)
+        },
+    };
+
+    std::fs::create_dir_all(&directory).map_err(storage_error)?;
+    let target = directory.join(&saved_name);
+    path.persist_noclobber(&target)
+        .map_err(|error| storage_error(error.error))?;
+    // DB 登録成功までは確定名のファイルも仮扱いにする。
+    let file = TempPath::try_from_path(target).map_err(storage_error)?;
+    Ok(SavedUpload {
+        original_name,
+        saved_name,
+        file,
+        thumbnail,
+    })
+}
+
 // 件数を指定して画像を取得する。
 pub async fn get_enable_images_limit_handler(
     Extension(user_id): Extension<String>,
@@ -260,218 +421,27 @@ pub async fn get_enable_images_handler(
     Ok(Json(images_hash_map))
 }
 
-// 画像をアップロードする。
+// 画像・動画・PDF・3D空間を登録する。
 pub async fn upload_image_handler(
     Extension(user_id): Extension<String>,
     Extension(pool): Extension<SqlitePool>,
-    mut payload: axum::extract::Multipart,
+    payload: axum::extract::Multipart,
 ) -> Result<Json<UploadResponseImage>, AppError> {
-    // 現在時刻を取得
+    ensure_dir(StdPath::new(&CONFIG.upload_file_path))
+        .await
+        .map_err(storage_error)?;
+    let (upload, poster) = receive_upload(payload).await?;
+    let permit = validation_permit(&upload.extension)?;
+    // リクエストが中断されても検査タスクが終了するまで同時実行枠を保持する。
+    let mut saved = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        prepare_upload(upload, poster)
+    })
+    .await
+    .map_err(|_| AppError::InternalServerError)??;
     let now = Utc::now().naive_utc();
-
-    // 新規ID
     let new_image_id = Uuid::now_v7().to_string();
-    let upload_uuid = Uuid::now_v7();
-    let mut original_filename = String::new();
-    let mut unique_filename = String::new();
-    let mut asset_kind = String::new();
-    let mut poster_bytes: Option<Vec<u8>> = None;
-    let mut upload_saved = false;
 
-    // UUID文字列から先頭5文字を取得
-    let sub_dir = &upload_uuid.to_string()[0..5];
-
-    // 保存先とするディレクトリパスを作成
-    let dir_path = PathBuf::from(CONFIG.upload_file_path.clone()).join(sub_dir);
-
-    ensure_dir(&dir_path)
-        .await
-        .map_err(|_| AppError::InternalServerError)?;
-
-    let thumb_dir = PathBuf::from(&dir_path).join("thumb");
-    ensure_dir(&thumb_dir)
-        .await
-        .map_err(|_| AppError::InternalServerError)?;
-
-    while let Some(field) = payload
-        .next_field()
-        .await
-        .map_err(|_e| AppError::BadRequest)?
-    {
-        let field_name = field.name().unwrap_or_default().to_string();
-
-        if field_name == "asset_kind" {
-            asset_kind = field
-                .text()
-                .await
-                .map_err(|_| AppError::BadRequest)?
-                .to_string();
-            continue;
-        }
-
-        if field_name == "poster_file" {
-            poster_bytes = Some(
-                read_field_with_limit(
-                    field,
-                    MAX_POSTER_FILE_SIZE_BYTES,
-                    "video poster must be 5MB or smaller",
-                )
-                .await?,
-            );
-            continue;
-        }
-
-        if field_name != "upload_file" {
-            continue;
-        }
-
-        // アップロードされたファイル名を取得
-        let original_name = field.file_name().unwrap_or("file").to_string();
-
-        let file_name_path = StdPath::new(&original_name);
-        let ext = match file_name_path.extension() {
-            Some(ext) => ext.to_string_lossy(),
-            None => return Err(AppError::BadRequest),
-        };
-
-        // 拡張子によるファイル検査
-        let valid_ext = match check_file_extension(ext.to_string()) {
-            Ok(valid_ext) => valid_ext,
-            Err(_) => return Err(AppError::BadRequest),
-        };
-
-        let normalized_ext = valid_ext.to_string().to_ascii_lowercase();
-        let is_image = matches!(
-            normalized_ext.as_str(),
-            "png" | "jpg" | "jpeg" | "gif" | "webp"
-        );
-
-        // 画像ファイルの場合EXIF情報などを除去して保存
-        if is_image {
-            let temp_file_path = format!(
-                "{}/temp_{}.{}",
-                CONFIG.upload_file_path, upload_uuid, valid_ext
-            );
-            let thumbnail_filename = format!("{}.{}", upload_uuid, valid_ext);
-            let mut temp_file = File::create(&temp_file_path)
-                .await
-                .map_err(|_| AppError::BadRequest)?;
-
-            if let Err(error) =
-                write_field_to_file_with_limit(field, &mut temp_file, MAX_UPLOAD_FILE_SIZE_BYTES)
-                    .await
-            {
-                let _ = tokio::fs::remove_file(&temp_file_path).await;
-                return Err(error);
-            }
-            drop(temp_file);
-
-            let temp_file_data = tokio::fs::read(&temp_file_path)
-                .await
-                .map_err(|_| AppError::InternalServerError)?;
-
-            let img = decode_uploaded_image(&temp_file_data)?;
-
-            let format = ImageFormat::from_path(&temp_file_path)
-                .map_err(|_| AppError::InternalServerError)?;
-
-            let final_file_path = format!(
-                "{}/{}.{}",
-                dir_path.to_string_lossy(),
-                upload_uuid,
-                valid_ext
-            );
-            let mut final_file = File::create(&final_file_path)
-                .await
-                .map_err(|_| AppError::InternalServerError)?;
-
-            let mut output_data = Vec::new();
-            img.write_to(&mut Cursor::new(&mut output_data), format)
-                .map_err(|_| AppError::InternalServerError)?;
-
-            final_file
-                .write_all(&output_data)
-                .await
-                .map_err(|_| AppError::InternalServerError)?;
-            final_file
-                .flush()
-                .await
-                .map_err(|_| AppError::InternalServerError)?;
-            drop(final_file);
-
-            let thumb_target = PathBuf::from(&temp_file_path);
-            if let Err(_) = resizer(&thumb_target, thumb_dir.clone(), 450, &thumbnail_filename) {
-                tokio::fs::remove_file(&temp_file_path)
-                    .await
-                    .map_err(|_| AppError::InternalServerError)?;
-                tokio::fs::remove_file(&final_file_path)
-                    .await
-                    .map_err(|_| AppError::InternalServerError)?;
-                return Err(AppError::InternalServerError);
-            }
-
-            tokio::fs::remove_file(&temp_file_path)
-                .await
-                .map_err(|_| AppError::InternalServerError)?;
-        } else {
-            let file_path = format!(
-                "{}/{}.{}",
-                dir_path.to_string_lossy(),
-                upload_uuid,
-                valid_ext
-            );
-            let mut file = File::create(&file_path)
-                .await
-                .map_err(|_| AppError::BadRequest)?;
-
-            if let Err(error) =
-                write_field_to_file_with_limit(field, &mut file, MAX_UPLOAD_FILE_SIZE_BYTES).await
-            {
-                let _ = tokio::fs::remove_file(&file_path).await;
-                return Err(error);
-            }
-            drop(file);
-            if let Err(error) =
-                validate_saved_document(StdPath::new(&file_path), &normalized_ext).await
-            {
-                let _ = tokio::fs::remove_file(&file_path).await;
-                return Err(error);
-            }
-        }
-
-        unique_filename = format!("{}.{}", upload_uuid, ext);
-        original_filename = original_name;
-        upload_saved = true;
-    }
-
-    if !upload_saved {
-        return Err(AppError::BadRequest);
-    }
-
-    if asset_kind == "video" {
-        if let Some(bytes) = poster_bytes {
-            let poster = decode_uploaded_image(&bytes)?.thumbnail(450, 450);
-            let mut encoded = Vec::new();
-            poster
-                .write_to(&mut Cursor::new(&mut encoded), ImageFormat::Jpeg)
-                .map_err(|_| AppError::BadRequest)?;
-            let poster_path = thumb_dir.join(format!("{}.jpg", upload_uuid));
-            let mut poster_file = File::create(&poster_path)
-                .await
-                .map_err(|_| AppError::InternalServerError)?;
-            poster_file
-                .write_all(&encoded)
-                .await
-                .map_err(|_| AppError::InternalServerError)?;
-            poster_file
-                .flush()
-                .await
-                .map_err(|_| AppError::InternalServerError)?;
-        }
-    }
-
-    let new_id = new_image_id.clone();
-    let uuid_filename = unique_filename.clone();
     query_as!(
         ReturningId,
         r#"
@@ -484,33 +454,34 @@ pub async fn upload_image_handler(
         ) VALUES ($1, $2, $3, $4, $5)
         RETURNING id
         "#,
-        new_id,
+        new_image_id,
         user_id,
-        original_filename,
-        uuid_filename,
+        saved.original_name,
+        saved.saved_name,
         now,
     )
     .fetch_one(&pool)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, "database error.");
-        AppError::Sqlx(e)
-    })?;
+    .await?;
 
+    saved.file.disable_cleanup(true);
+    if let Some(thumb) = &mut saved.thumbnail {
+        thumb.disable_cleanup(true);
+    }
     Ok(Json(UploadResponseImage {
         new_image_id,
         user_id,
-        filename: original_filename,
-        uuid_filename: unique_filename,
+        filename: saved.original_name,
+        uuid_filename: saved.saved_name,
     }))
 }
 
-// 画像を削除する。
+// 所有者のファイルだけを削除する。
 pub async fn delete_image_handler(
     Extension(user_id): Extension<String>,
     Extension(pool): Extension<SqlitePool>,
     Path(image_id): Path<String>,
 ) -> Result<Json<DeletedImageResponse>, AppError> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let deleted_image = query_as!(
         ImageIdNameDeleted,
         r#"
@@ -521,74 +492,72 @@ pub async fn delete_image_handler(
         image_id,
         user_id
     )
-    .fetch_one(&pool)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = %e, "database error.");
-        AppError::Sqlx(e)
-    })?;
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AppError::NotFound)?;
 
-    let sub_dir = &deleted_image.uuid_filename[0..5];
-    let dir_path = PathBuf::from(CONFIG.upload_file_path.clone()).join(sub_dir);
-
-    // ファイル名から拡張子を除いた部分を取得する
-    let stem = StdPath::new(&deleted_image.uuid_filename)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .ok_or(AppError::InternalServerError)?;
-
-    // 削除対象のファイルパス
-    let file_path = format!(
-        "{}/{}",
-        dir_path.to_string_lossy(),
-        &deleted_image.uuid_filename
-    );
-
-    // サムネイルファイルパス
-    let thumb_file_path = format!(
-        "{}/{}/{}",
-        dir_path.to_string_lossy(),
-        "thumb",
-        deleted_image.uuid_filename.clone()
-    );
-
-    // ポスター画像ファイルパス
-    let poster_file_path = format!("{}/{}/{}.jpg", dir_path.to_string_lossy(), "thumb", stem);
-
-    // ファイルを削除する
-    match std::fs::remove_file(file_path) {
-        Ok(_) => {
-            // 画像ファイルのサムネイルがあれば削除
-            if PathBuf::from(&thumb_file_path).exists() {
-                match std::fs::remove_file(thumb_file_path) {
-                    Ok(_) => {},
-                    Err(_) => {},
-                }
-            } else {
-                // サムネイル画像がなければ（PDFや動画の場合を想定）何もしない
-            }
-            if PathBuf::from(&poster_file_path).exists() {
-                let _ = std::fs::remove_file(poster_file_path);
-            }
-            return Ok(Json(DeletedImageResponse {
-                id: deleted_image.id,
-                message: "Delete Ok.".to_string(),
-            }));
-        },
-        Err(_) => return Err(AppError::InternalServerError),
+    let name = &deleted_image.uuid_filename;
+    let prefix = name.get(..5).ok_or(AppError::InternalServerError)?;
+    if name.contains(['/', '\\', ':']) {
+        return Err(AppError::InternalServerError);
     }
+    let dir = PathBuf::from(&CONFIG.upload_file_path).join(prefix);
+    // 実体がない場合も一覧から削除できる。権限エラー等で削除できない場合は DB を戻す。
+    if let Err(error) = tokio::fs::remove_file(dir.join(name)).await {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(storage_error(error));
+        }
+    }
+    tx.commit().await?;
+
+    if !name.ends_with(".spz") && !name.ends_with(".glb") {
+        let thumb = dir.join("thumb").join(name);
+        let _ = tokio::fs::remove_file(&thumb).await;
+        if name.to_ascii_lowercase().ends_with(".mp4") {
+            let _ = tokio::fs::remove_file(thumb.with_extension("jpg")).await;
+        }
+    }
+    Ok(Json(DeletedImageResponse {
+        id: deleted_image.id,
+        message: "Delete Ok.".to_string(),
+    }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::write_field_to_file_with_limit;
+    use super::{FileAllowExtension, validation_permit, write_field_to_file_with_limit};
     use axum::{
         body::Body,
         extract::{FromRequest, Multipart},
-        http::{Request, header::CONTENT_TYPE},
+        http::{Request, StatusCode, header::CONTENT_TYPE},
+        response::IntoResponse,
     };
     use std::{io::Cursor, task::Poll};
     use tokio::{fs::File, io::AsyncWriteExt};
+
+    #[test]
+    fn glb_and_spz_share_two_validation_slots_without_blocking_photos() {
+        let spz = validation_permit(&FileAllowExtension::Spz).unwrap();
+        let _glb = validation_permit(&FileAllowExtension::Glb).unwrap();
+        for ext in [FileAllowExtension::Spz, FileAllowExtension::Glb] {
+            let error = validation_permit(&ext).unwrap_err();
+            assert_eq!(
+                error.into_response().status(),
+                StatusCode::TOO_MANY_REQUESTS
+            );
+        }
+        assert!(
+            validation_permit(&FileAllowExtension::Png)
+                .unwrap()
+                .is_none()
+        );
+        drop(spz);
+        assert!(
+            validation_permit(&FileAllowExtension::Glb)
+                .unwrap()
+                .is_some()
+        );
+    }
 
     #[test]
     fn multipart_write_waits_until_uploaded_bytes_are_readable() {

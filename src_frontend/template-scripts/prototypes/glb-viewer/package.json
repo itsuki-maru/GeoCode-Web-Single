@@ -1,0 +1,16 @@
+{
+  "name": "geocode-glb-viewer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "npm run build && node serve.mjs",
+    "lan": "npm run build && node serve.mjs --lan",
+    "type-check": "tsc --noEmit",
+    "test": "npm --prefix ../.. test -- tests/glb-inspect.spec.ts",
+    "test:browser": "npm run build && node tests/browser.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

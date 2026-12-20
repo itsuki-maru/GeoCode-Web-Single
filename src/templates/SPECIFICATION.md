@@ -20,6 +20,8 @@
 | `live-map-password.html` | 同URL、位置共有パスワード入力 | 同上 |
 | `marker-form.html` | GET `/forms/{public_id}` または `/shape-forms/{public_id}` | [marker_forms.rs](../handler/marker_forms.rs) |
 | `image-preview.html` | GET `/images/html/{image_name}` | [assets.rs](../handler/assets.rs) |
+| `spz-viewer.html` | GET `/images/spz/{image_name}` | [assets.rs](../handler/assets.rs) |
+| `glb-viewer.html` | GET `/images/glb/{image_name}` | [assets.rs](../handler/assets.rs) |
 | `notfound.html` | 共有・フォーム等を表示できない場合 | onetime_url / live_map / marker_forms |
 
 URL表記は **map-another**、ファイル・entry表記は **map-anather**。現行の名称を維持して参照する。
@@ -44,6 +46,7 @@ URL表記は **map-another**、ファイル・entry表記は **map-anather**。�
 | 位置共有パスワード | `publicId`、`isCheckOverlay`、`errorMessage` |
 | 公開入力フォーム | `form_title`、`form_description`、`form_schema`、`submission_path`、`is_password_protected` |
 | 画像プレビュー | `url`（`/static/images/{image_name}`） |
+| 3D空間ビューア | `filename`（形式に応じて小文字の `<UUID>.spz` または `<UUID>.glb` の保存名） |
 | 見つからない画面 | `viewport_content`、`statuscode`、`message` |
 
 地図は `window.__GEOCODE_MAP_BOOTSTRAP__`、位置共有は `window.__GEOCODE_LIVE_MAP_BOOTSTRAP__`、フォームは `window.__GEOCODE_MARKER_FORM__` を生成する。通常・別画面の図形は配列、一時共有はオブジェクトという違いがある。
@@ -78,6 +81,10 @@ PCの全画面地図を表示する `map-anather.html` は `shareParentOrigins` 
 | live-map | `/assets/template-live-map.js` |
 | marker-form | `/assets/template-marker-form.js` |
 | image-preview | `/assets/template-image-preview.js` |
+| spz-viewer | `/assets/template-spz-viewer.js`、`/assets/template-spz-viewer.css` |
+| glb-viewer | `/assets/template-glb-viewer.js`、`/assets/template-glb-viewer.css` |
+
+3D空間ビューアは保存名から同一オリジンの `/static/images/{image_name}` を読み込む。SPZ・GLBともに専用HTMLと本体の各要求で所有者・公開設定を判定し、`Cache-Control: private, no-store` を付ける。[セキュリティミドルウェア](../middleware/security.rs)は正常な専用HTML応答の識別子に応じてCSPを選ぶ。`SpzViewerDocument` ではWebAssemblyとBlob Worker、`GlbViewerDocument` では埋め込み画像用の `blob:`・`data:` を許可する。
 
 パスワード画面は通常のHTMLフォームを使用する。フォーム送信先は一時共有が `/onetime/{url_id}`、位置共有が `/live/{publicId}/authenticate`。画面状態のクエリを引き継ぐ。マーカー・図形の公開フォームは同じmarker-form HTMLを使用し、渡されたsubmission_pathへスクリプトがPOSTする。
 

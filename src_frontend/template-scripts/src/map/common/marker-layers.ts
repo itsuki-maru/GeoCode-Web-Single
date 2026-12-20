@@ -1,4 +1,5 @@
 import { bindDeferredPopupLayout } from "./content";
+import { openMarkerModel } from "./content-actions";
 
 interface ReadOnlyLayerRecord {
   id: string;
@@ -53,6 +54,7 @@ interface LeafletNamespace {
 }
 
 interface HydrateMarkerOptions {
+  previewModel?: (filename: string) => void;
   renderPopup?: (record: ReadOnlyMarkerRecord) => string;
   onMarkerCreated?: (marker: MarkerLayer, record: ReadOnlyMarkerRecord) => void;
   clusterGroups: Record<string, LayerGroup>;
@@ -105,6 +107,7 @@ interface CreateMarkerLayerControlOptions {
 }
 
 export function hydrateReadOnlyMarkers({
+  previewModel,
   renderPopup,
   onMarkerCreated,
   clusterGroups,
@@ -131,7 +134,7 @@ export function hydrateReadOnlyMarkers({
     layerNames[layerRecord.id] ??= layerRecord.layer_name;
   });
 
-  Object.values(markerRecords).forEach((markerData) => {
+  Object.entries(markerRecords).forEach(([key, markerData]) => {
     const markerGroup = createMarkerGroupForLayer(markerData.layer_id);
     if (!markerGroup) return;
 
@@ -142,6 +145,12 @@ export function hydrateReadOnlyMarkers({
       )
       .bindPopup(escapeHtml(markerData.marker_name));
     enableMarkerIconFallback?.(marker, markerData.layer_id, layerRecords);
+    if (previewModel) {
+      marker.on("click", (event?: { originalEvent?: Event }) => {
+        const detail = markerRecords[key]?.detail;
+        if (event && detail) openMarkerModel(event, detail, previewModel);
+      });
+    }
     let stopLayout = () => {};
     marker.on("popupopen", (event?: { popup?: Parameters<typeof bindDeferredPopupLayout>[0] }) => {
       stopLayout();

@@ -1,0 +1,178 @@
+import { inspectSpzUpload } from "../spz-viewer/media";
+import { inspectGlbUpload, modelFormat } from "./model";
+
+interface Poster {
+  blob: Blob;
+  fileName: string;
+}
+
+type ModelSelection =
+  | { file: File; kind: "spz"; version: number; numSplats: number }
+  | { file: File; kind: "glb"; triangles: number; textures: number };
+
+type Selection =
+  | ModelSelection
+  | { file: File; kind: "image"; resized: Blob }
+  | { file: File; kind: "video"; poster?: Poster }
+  | { file: File; kind: "pdf" };
+
+export function isModelSelection(selection: Selection | null): selection is ModelSelection {
+  return selection?.kind === "spz" || selection?.kind === "glb";
+}
+
+export function initialUploadState() {
+  return {
+    selection: null as Selection | null,
+    inspecting: false,
+    isPrivate: undefined as boolean | undefined,
+    checkingPrivacy: false,
+    uploading: false,
+    error: "",
+  };
+}
+
+export function formatUploadSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+}
+
+export function uploadPayload(selection: Selection) {
+  const payload = new FormData();
+  if (selection.kind === "image") {
+    payload.append("upload_file", selection.resized, selection.file.name);
+  } else {
+    payload.append("upload_file", selection.file);
+  }
+  payload.append("asset_kind", selection.kind);
+  if (selection.kind === "video" && selection.poster) {
+    payload.append("poster_file", selection.poster.blob, selection.poster.fileName);
+  }
+  return payload;
+}
+
+export function modelUploadError(error: unknown) {
+  const response = (error as { response?: { status: number; data?: { error?: unknown } } })
+    ?.response;
+  const detail = response?.data?.error;
+  if (response && typeof detail === "string" && [400, 413, 429].includes(response.status)) {
+    return detail.replace(/^(validation error|payload too large|too many requests): /, "");
+  }
+  if (response?.status === 413) return "ファイルがアップロード容量の上限を超えています。";
+  if (response?.status === 429) return "ほかの3D空間を検査中です。時間をおいてお試しください。";
+  return "3D空間をアップロードできませんでした。通信状況を確認して、もう一度お試しください。";
+}
+
+// Vue に依存しない選択処理。PC・モバイルでファイル選択と公開範囲確認の順序を揃える。
+export function uploadSelection(
+  state: ReturnType<typeof initialUploadState>,
+  deps: {
+    allowedTypes: readonly string[];
+    resize: (file: File) => Promise<Blob>;
+    poster: (file: File) => Promise<Poster>;
+    readPrivacy: () => Promise<unknown>;
+    progress: (fileName?: string, message?: string) => void;
+    notify: (message: string) => void;
+  },
+) {
+  let generation = 0;
+  let preparing = false;
+  function clear() {
+    ++generation;
+    if (preparing) deps.progress();
+    preparing = false;
+    Object.assign(state, initialUploadState());
+  }
+
+  // 選び直しや画面を閉じた後の応答は破棄する。取得失敗を非公開として扱わない。
+  async function checkPrivacy() {
+    if (state.checkingPrivacy || !isModelSelection(state.selection)) return false;
+    const id = generation;
+    const previous = state.isPrivate;
+    state.checkingPrivacy = true;
+    state.error = "";
+    let value: unknown;
+    try {
+      value = await deps.readPrivacy();
+    } catch {
+      value = undefined;
+    }
+    if (id !== generation) return false;
+    state.checkingPrivacy = false;
+    state.isPrivate = typeof value === "boolean" ? value : undefined;
+    if (state.isPrivate === undefined) return false;
+    if (previous !== undefined && previous !== state.isPrivate) {
+      state.error =
+        "公開範囲が変更されました。現在の設定を確認してから、もう一度アップロードしてください。";
+      return false;
+    }
+    return true;
+  }
+
+  async function select(file: File, modelOnly: boolean) {
+    if (state.uploading) return;
+    clear();
+    const id = generation;
+    const kind = modelFormat(file.name);
+    if (modelOnly && !kind)
+      return deps.notify("拡張子が .spz または .glb のファイルを選んでください。");
+    if (!kind && !deps.allowedTypes.includes(file.type)) {
+      return deps.notify("許可されていない形式のファイルです。");
+    }
+    if (!kind && file.size > 100 * 1024 ** 2) {
+      return deps.notify("100MBを超えるファイルはアップロードできません。");
+    }
+
+    if (kind) {
+      state.inspecting = true;
+      try {
+        const selected: ModelSelection =
+          kind === "glb"
+            ? { kind, file, ...(await inspectGlbUpload(file)) }
+            : { kind, file, ...(await inspectSpzUpload(file)) };
+        if (id !== generation) return;
+        state.selection = selected;
+      } catch (error) {
+        if (id !== generation) return;
+        state.error =
+          error instanceof Error ? error.message : "3D空間のファイルを読み取れませんでした。";
+        return;
+      } finally {
+        if (id === generation) state.inspecting = false;
+      }
+      await checkPrivacy();
+      return;
+    }
+    if (file.type === "application/pdf") {
+      state.selection = { kind: "pdf", file };
+      return;
+    }
+    const video = file.type === "video/mp4";
+    preparing = true;
+    deps.progress(
+      file.name,
+      video ? "動画のposter画像を生成しています。" : "画像をアップロード用に最適化しています。",
+    );
+    try {
+      const selected: Selection = video
+        ? { kind: "video", file, poster: await deps.poster(file) }
+        : { kind: "image", file, resized: await deps.resize(file) };
+      if (id === generation) state.selection = selected;
+    } catch {
+      if (id !== generation) return;
+      if (video) {
+        state.selection = { kind: "video", file };
+        deps.notify("動画のposter画像生成に失敗したため、動画のみアップロードします。");
+      } else {
+        deps.notify("画像を読み取れませんでした。");
+      }
+    } finally {
+      if (id === generation) {
+        preparing = false;
+        deps.progress();
+      }
+    }
+  }
+
+  return { select, clear, checkPrivacy };
+}

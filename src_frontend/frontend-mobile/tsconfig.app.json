@@ -5,6 +5,7 @@
     "src/**/*",
     "src/**/*.vue",
     "../template-scripts/src/auth/*",
+    "../template-scripts/src/media/*.vue",
     "../template-scripts/src/map/common/advanced-map-search.ts"
   ],
   "exclude": [

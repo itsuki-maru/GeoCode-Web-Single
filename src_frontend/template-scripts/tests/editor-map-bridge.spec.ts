@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+// @ts-expect-error Leafletのブラウザー実装には型定義が同梱されていない。
+import L from "leaflet";
+import { openMarkerModel } from "../src/map/common/content-actions";
+import { modelMarkdown } from "../src/media/model";
 
 const source = readFileSync("src/map/editor/map-editor-final.ts", "utf8").split(
   "// 埋め込み表示の PC 版",
@@ -45,6 +49,69 @@ function setup(referrer = "https://example.test/app") {
 afterEach(() => vi.useRealTimers());
 
 describe("editor data bridge lifecycle", () => {
+  it.each(["map-editor-base.ts", "map-editor-mobile-base.ts"])(
+    "%s の初期マーカーと差分のマーカーはクリックごとに最新の本文を1回だけ判定する",
+    (filename) => {
+      const { context, records } = setup();
+      const previewModel = vi.fn();
+      Object.assign(context, {
+        L,
+        markersClusterGroup: L.featureGroup(),
+        layersFromAxum: {},
+        markerOptionsForLayer: () => ({}),
+        syncMarkerInputRestriction: vi.fn(),
+        popupContent: { render: ({ body }: { body: string }) => body },
+        escapeHtml: String,
+        renderMapMarkdown: String,
+        setupDetailsLazyImages: vi.fn(),
+        markerId: "0",
+        openMarkerModel,
+        previewModel,
+      });
+      const spz = "019370ab-5054-7e40-9ba2-3c76cd38acca.spz";
+      const glb = "019370ab-5054-7e40-9ba2-3c76cd38accb.glb";
+      const initial = { id: "a", latitude: 35, longitude: 139, detail: modelMarkdown(spz, "入口") };
+      records.a = initial;
+      const editor = readFileSync(`src/map/editor/${filename}`, "utf8");
+      runInContext(
+        editor.slice(
+          editor.indexOf("for (const key in markersFromAxum)"),
+          editor.indexOf("// クラスターをレイヤーに追加"),
+        ),
+        context,
+      );
+      context.applyMarkerUpdateFromParent({
+        object: { ...initial, id: "b", detail: modelMarkdown(glb, "入口") },
+      });
+      for (const [id, saved, other] of [
+        ["a", spz, glb],
+        ["b", glb, spz],
+      ]) {
+        const marker = context.markers["marker-" + id];
+        const event = { originalEvent: { type: "click", isTrusted: true } };
+        marker.fire("popupopen");
+        marker.fire("click");
+        marker.fire("click", { originalEvent: new MouseEvent("click") });
+        expect(previewModel).not.toHaveBeenCalled();
+        marker.fire("click", event);
+        expect(previewModel).toHaveBeenCalledExactlyOnceWith(saved);
+        previewModel.mockClear();
+        const updated = modelMarkdown(other, "差し替え");
+        context.applyMarkerUpdateFromParent({ object: { ...initial, id, detail: updated } });
+        expect(marker.getPopup().getContent()).toBe(updated);
+        expect(previewModel).not.toHaveBeenCalled();
+        marker.fire("click", event);
+        expect(previewModel).toHaveBeenCalledExactlyOnceWith(other);
+        previewModel.mockClear();
+        context.applyMarkerUpdateFromParent({
+          object: { ...initial, id, detail: "本文\n" + updated },
+        });
+        marker.fire("click", event);
+        expect(previewModel).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it("retries only the same delta when ACK is lost, without repeating server writes", () => {
     vi.useFakeTimers();
     const { context, postMessage } = setup();

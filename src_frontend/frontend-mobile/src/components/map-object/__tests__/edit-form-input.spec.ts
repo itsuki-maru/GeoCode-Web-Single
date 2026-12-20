@@ -335,6 +335,7 @@ describe("レイヤの自由記述制限", () => {
       await flushPromises();
       expect(textarea.value).toBe(original);
       expect(w.emitted("openImageUpload")).toBeUndefined();
+      expect(w.find('button[title="3D空間を追加"]').exists()).toBe(false);
       if (kind === "shape")
         expect(w.get('input[type="color"]').attributes()).toHaveProperty("disabled");
       await w.get('input[type="text"]').setValue("名称だけ変更");
@@ -452,6 +453,7 @@ describe("登録由来の本文と自由記述の分離", () => {
     const { w } = await setup();
     expect((w.get("textarea").element as HTMLTextAreaElement).readOnly).toBe(true);
     expect(w.text()).toContain("対応確認が必要");
+    expect(w.find('button[title="3D空間を追加"]').exists()).toBe(false);
     (w.vm as any).insertUploadedMarkdown("変更");
     await flushPromises();
     expect((w.get("textarea").element as HTMLTextAreaElement).value).toBe("本文");
@@ -474,6 +476,34 @@ describe("通常編集の保存・削除・Markdown挿入", () => {
     expect(w.emitted("openImageUpload")).toHaveLength(1);
     w.unmount();
   });
+  it.each(["spz", "glb"])(
+    "%sを指定した位置に挿入し、マーカー保存後に開き直してもリンクを保つ",
+    async (format) => {
+      const { w } = await setup();
+      const text = w.get<HTMLTextAreaElement>("textarea");
+      await text.setValue("前後");
+      text.element.setSelectionRange(1, 1);
+      await button(w, "3D空間").trigger("click");
+      expect(w.emitted("openModelUpload")).toEqual([[]]);
+      expect(w.emitted("openImageUpload")).toBeUndefined();
+      const link = `[3D空間を開く（玄関）](/images/${format}/01913080-e977-7abc-8def-0123456789ab.${format})`;
+      w.vm.insertUploadedMarkdown(link);
+      await flushPromises();
+      expect(text.element.value).toBe(`前${link}後`);
+      expect(text.element.selectionStart).toBe(1 + link.length);
+      expect(apiClient.put).not.toHaveBeenCalled();
+      await button(w, "変更を保存").trigger("click");
+      await flushPromises();
+      expect(vi.mocked(apiClient.put).mock.calls.at(-1)?.[1]).toMatchObject({
+        detail: `前${link}後`,
+      });
+      await w.setProps({ isOpen: false });
+      await w.setProps({ isOpen: true });
+      await flushPromises();
+      expect(w.get<HTMLTextAreaElement>("textarea").element.value).toBe(`前${link}後`);
+      w.unmount();
+    },
+  );
   it("名前・所属レイヤがない更新を送信しない", async () => {
     const { w } = await setup();
     await w.get('input[type="text"]').setValue(" ");
@@ -598,6 +628,7 @@ describe("本文取得失敗と編集中の権限変更", () => {
       expect(w.text()).toContain("本文・メモを確認できませんでした");
       expect(button(w, "変更を保存").attributes("disabled")).toBeDefined();
       expect(w.get('button[title="ファイルの追加"]').attributes("disabled")).toBeDefined();
+      expect(w.find('button[title="3D空間を追加"]').exists()).toBe(false);
       await (w.vm as any).updateMapObject();
       expect(apiClient.put).not.toHaveBeenCalled();
       expect(w.emitted("close")).toBeUndefined();

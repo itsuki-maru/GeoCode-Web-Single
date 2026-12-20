@@ -8,6 +8,61 @@ afterEach(() => {
 });
 
 describe("MapIframe", () => {
+  it.each([
+    ["openSpzViewer", "spz", "previewSpz", "glb"],
+    ["openGlbViewer", "glb", "previewGlb", "spz"],
+  ])(
+    "表示中の地図の%sで通知と形式が一致する保存名だけを親に渡す",
+    async (type, format, preview, otherFormat) => {
+      const origin = "https://map.example.test";
+      const other = "https://other.example.test";
+      const wrapper = mount(MapIframe, {
+        attachTo: document.body,
+        props: { srcUrl: origin + "/map", allowedOrigins: [origin, other].join(",") },
+      });
+      const frame = wrapper.get("iframe").element;
+      const id = "01913080-e977-7abc-8def-0123456789ab";
+      const filename = `${id}.${format}`;
+      const send = (source: Window | null, from = origin, name: unknown = filename) =>
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            source,
+            origin: from,
+            data: { type, filename: name },
+          }),
+        );
+      send(window);
+      send(frame.contentWindow, other);
+      for (const name of [
+        [filename],
+        null,
+        "現場." + format,
+        filename.toUpperCase(),
+        `${id}.${otherFormat}`,
+        "../" + filename,
+        filename + "?x",
+        `/images/${format}/${filename}`,
+      ]) {
+        send(frame.contentWindow, origin, name);
+      }
+      const stale = frame.contentWindow;
+      await wrapper.setProps({ srcUrl: origin + "/map?layer=next" });
+      send(stale);
+      expect(wrapper.emitted("previewSpz")).toBeUndefined();
+      expect(wrapper.emitted("previewGlb")).toBeUndefined();
+      const current = wrapper.get("iframe").element.contentWindow;
+      send(current);
+      expect(wrapper.emitted(preview)).toEqual([[filename]]);
+      expect(wrapper.emitted("previewImage")).toBeUndefined();
+      await wrapper.setProps({ allowedOrigins: other });
+      const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+      send(current);
+      warning.mockRestore();
+      expect(wrapper.emitted(preview)).toHaveLength(1);
+      wrapper.unmount();
+    },
+  );
+
   it("waits for a selected-layer URL before creating the frame and reports when it loads", async () => {
     const wrapper = mount(MapIframe, {
       props: { srcUrl: "", allowedOrigins: window.location.origin },

@@ -156,6 +156,13 @@ function requestParentMapObjectWrite(url, options) {
   });
 }
 
+// 検索移動や再描画でも発生する popupopen では起動しない。
+// 各マーカーの作成時に一度だけ登録し、クリック時に編集後の本文を参照する。
+function handleEditorMarkerClick(event) {
+  const detail = markersFromAxum[event.target.id]?.detail;
+  if (detail) openMarkerModel(event, detail, previewModel);
+}
+
 function applyMarkerUpdateFromParent(payload) {
   const supplied = payload?.object;
   const markerId = String(supplied?.id || payload?.id || "");
@@ -186,6 +193,7 @@ function applyMarkerUpdateFromParent(payload) {
       markerOptionsForLayer(nextRecord.layer_id, layersFromAxum, { draggable: false }),
     );
     marker.id = markerId;
+    marker.on("click", handleEditorMarkerClick);
     marker.on("dragend", (event) => {
       const position = event.target.getLatLng();
       updateServer(markerId, position.lat, position.lng);

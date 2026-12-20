@@ -1,6 +1,6 @@
 use axum::{
     body::Body,
-    extract::{Extension, Path, Query},
+    extract::{Extension, OriginalUri, Path, Query},
     http::{
         HeaderMap, HeaderValue, Method, Request, Response, StatusCode,
         header::{CACHE_CONTROL, CONTENT_TYPE},
@@ -17,9 +17,11 @@ use tokio::sync::Mutex;
 use tokio_util::codec::{BytesCodec, FramedRead};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
+use uuid::Uuid;
 
 use crate::config::CONFIG;
 use crate::error::AppError;
+use crate::middleware::security::{GlbViewerDocument, SpzViewerDocument};
 use crate::model::ThumbnailQueryParams;
 
 use crate::StaticAsset as Asset;
@@ -58,6 +60,172 @@ pub async fn serve_static_file(Path(uri): Path<String>) -> Result<Response<Body>
     }
 }
 
+// 専用画面と本体で同じ所有者・公開設定を確認する。SQLite の利用者IDは TEXT で保存される。
+async fn check_media_access(
+    pool: &SqlitePool,
+    user_id: &str,
+    filename: &str,
+    missing: AppError,
+) -> Result<(), AppError> {
+    struct MediaOwner {
+        user_id: String,
+        is_private: bool,
+    }
+
+    let owner = query_as!(
+        MediaOwner,
+        r#"
+        SELECT i.user_id, u.is_private
+        FROM image_model i
+        JOIN user_model u ON u.id = i.user_id
+        WHERE i.uuid_filename = $1
+        "#,
+        filename,
+    )
+    .fetch_optional(pool)
+    .await?
+    .ok_or(missing)?;
+    if owner.user_id != user_id && owner.is_private {
+        return Err(AppError::NotFound);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum ModelFormat {
+    Spz,
+    Glb,
+}
+
+impl ModelFormat {
+    // 大文字の拡張子を含めて通常の画像ルートから分離し、本体の認可時には正規の保存名に限定する。
+    fn from_filename(filename: &str) -> Option<Self> {
+        match filename.rsplit_once('.')?.1 {
+            ext if ext.eq_ignore_ascii_case("spz") => Some(Self::Spz),
+            ext if ext.eq_ignore_ascii_case("glb") => Some(Self::Glb),
+            _ => None,
+        }
+    }
+
+    fn content_type(self) -> &'static str {
+        match self {
+            Self::Spz => "application/octet-stream",
+            Self::Glb => "model/gltf-binary",
+        }
+    }
+}
+
+// 形式、保存名、閲覧権限、ファイルの存在を HTML・本体のどちらの要求でも確認する。
+async fn authorized_model_path(
+    pool: &SqlitePool,
+    user_id: &str,
+    filename: &str,
+    format: ModelFormat,
+) -> Result<PathBuf, AppError> {
+    let suffix = match format {
+        ModelFormat::Spz => ".spz",
+        ModelFormat::Glb => ".glb",
+    };
+    let stem = filename.strip_suffix(suffix).ok_or(AppError::NotFound)?;
+    let id = Uuid::parse_str(stem).map_err(|_| AppError::NotFound)?;
+    if id.to_string() != stem {
+        return Err(AppError::NotFound);
+    }
+    check_media_access(pool, user_id, filename, AppError::NotFound).await?;
+    let path = PathBuf::from(&CONFIG.images_path)
+        .join(&stem[..5])
+        .join(filename);
+    let metadata = tokio::fs::metadata(&path)
+        .await
+        .map_err(|_| AppError::NotFound)?;
+    if !metadata.is_file() {
+        return Err(AppError::NotFound);
+    }
+    Ok(path)
+}
+
+// 公開設定の変更や削除を反映するため、部分応答・エラー応答もキャッシュさせない。
+fn model_response(response: impl IntoResponse) -> HttpResponse {
+    ([(CACHE_CONTROL, "private, no-store")], response).into_response()
+}
+
+pub async fn spz_viewer_html_get_handler(
+    Extension(user_id): Extension<String>,
+    Extension(pool): Extension<SqlitePool>,
+    Extension(tera): Extension<Arc<Mutex<Tera>>>,
+    Path(filename): Path<String>,
+    OriginalUri(uri): OriginalUri,
+) -> HttpResponse {
+    viewer_html(ModelFormat::Spz, &user_id, &pool, &tera, &filename, uri).await
+}
+
+pub async fn glb_viewer_html_get_handler(
+    Extension(user_id): Extension<String>,
+    Extension(pool): Extension<SqlitePool>,
+    Extension(tera): Extension<Arc<Mutex<Tera>>>,
+    Path(filename): Path<String>,
+    OriginalUri(uri): OriginalUri,
+) -> HttpResponse {
+    viewer_html(ModelFormat::Glb, &user_id, &pool, &tera, &filename, uri).await
+}
+
+// 専用ルートと保存名の形式を一致させ、取得先の URL は同一オリジンに固定する。
+async fn viewer_html(
+    format: ModelFormat,
+    user_id: &str,
+    pool: &SqlitePool,
+    tera: &Mutex<Tera>,
+    filename: &str,
+    uri: axum::http::Uri,
+) -> HttpResponse {
+    if uri.query().is_some() {
+        return model_response(AppError::NotFound);
+    }
+    if let Err(error) = authorized_model_path(pool, user_id, filename, format).await {
+        return model_response(error);
+    }
+
+    let mut context = Context::new();
+    context.insert("filename", filename);
+    let template = match format {
+        ModelFormat::Spz => "spz-viewer.html",
+        ModelFormat::Glb => "glb-viewer.html",
+    };
+    match tera.lock().await.render(template, &context) {
+        Ok(html) => match format {
+            ModelFormat::Spz => model_response((Extension(SpzViewerDocument), Html(html))),
+            ModelFormat::Glb => model_response((Extension(GlbViewerDocument), Html(html))),
+        },
+        Err(error) => {
+            tracing::error!(%error, template, "failed to render 3D viewer");
+            model_response(AppError::InternalServerError)
+        },
+    }
+}
+
+// 認可後に Range と条件付き要求を処理する。SPZ の圧縮はファイル形式の一部として保持する。
+async fn serve_media_file(
+    path: PathBuf,
+    headers: HeaderMap,
+    content_type: &'static str,
+) -> Result<HttpResponse, AppError> {
+    let mut request = Request::builder()
+        .method(Method::GET)
+        .uri("/")
+        .body(Body::empty())
+        .map_err(|_| AppError::InternalServerError)?;
+    *request.headers_mut() = headers;
+    let response = ServeFile::new(path)
+        .oneshot(request)
+        .await
+        .map_err(|_| AppError::InternalServerError)?;
+    let (mut parts, body) = response.into_parts();
+    parts
+        .headers
+        .insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+    Ok(Response::from_parts(parts, Body::new(body)))
+}
+
 // ユーザーがアップロードした画像を返す。
 pub async fn serve_image_file(
     Extension(user_id): Extension<String>,
@@ -66,63 +234,22 @@ pub async fn serve_image_file(
     Query(params): Query<ThumbnailQueryParams>,
     request_headers: HeaderMap,
 ) -> Result<Response<Body>, AppError> {
+    if let Some(format) = ModelFormat::from_filename(&image_name) {
+        // サムネイルのない3D空間は、一覧で本体の誤取得が起きないようにする。
+        if params.thumb == Some(true) {
+            return Ok(model_response(AppError::NotFound));
+        }
+        let path = match authorized_model_path(&pool, &user_id, &image_name, format).await {
+            Ok(path) => path,
+            Err(error) => return Ok(model_response(error)),
+        };
+        let result = serve_media_file(path, request_headers, format.content_type()).await;
+        return Ok(model_response(result));
+    }
+
     // 指定されたファイル名を検証する（ディレクトリトラバーサル攻撃対策）
     if let Some(safe_file_name) = sanitize_filename(&image_name) {
-        struct ImageOwner {
-            user_id: String,
-        }
-
-        struct IsPrivateUser {
-            is_private: bool,
-        }
-
-        // 非公開ユーザーの画像データでないか検証
-        let query_image_name = image_name.clone();
-        let owner = query_as!(
-            ImageOwner,
-            r#"
-            SELECT user_id
-            FROM image_model
-            WHERE uuid_filename = $1
-            "#,
-            query_image_name,
-        )
-        .fetch_optional(&pool)
-        .await
-        .map_err(|e| {
-            tracing::error!(error = %e, "failed to database access");
-            AppError::Sqlx(e)
-        })?;
-
-        let owner = match owner {
-            Some(owner) => owner,
-            None => return Err(AppError::BadRequest),
-        };
-
-        // 画像のオーナーとアクセスしたユーザーのIDが異なる場合
-        if owner.user_id != user_id {
-            let is_private_user_db = query_as!(
-                IsPrivateUser,
-                r#"
-                SELECT
-                    is_private
-                FROM user_model
-                WHERE id = $1
-                "#,
-                owner.user_id,
-            )
-            .fetch_one(&pool)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, "failed to database access");
-                AppError::Sqlx(e)
-            })?;
-
-            // プライバシー設定がされている場合は NOT FOUND
-            if is_private_user_db.is_private {
-                return Err(AppError::NotFound);
-            }
-        }
+        check_media_access(&pool, &user_id, &image_name, AppError::BadRequest).await?;
 
         // サムネイル用のパス
         let mut thumb_file_path = PathBuf::from(&CONFIG.images_path);
@@ -130,7 +257,7 @@ pub async fn serve_image_file(
         let mut origin_file_path = PathBuf::from(&CONFIG.images_path);
 
         // ファイル名のUUID文字列から先頭5文字を取得
-        let sub_dir = &safe_file_name[0..5];
+        let sub_dir = safe_file_name.get(..5).ok_or(AppError::NotFound)?;
 
         // サブディレクトリを結合
         thumb_file_path.push(sub_dir);
@@ -184,32 +311,12 @@ pub async fn serve_image_file(
             _ => "application/octet-stream", // 不明なファイルタイプ
         };
 
-        // parseに失敗した場合はINTERNAL_SERVER_ERRORを早期リターン
-        let parsed_content_type = content_type
-            .parse()
-            .map_err(|_e| AppError::InternalServerError)?;
-
-        let mut file_request = Request::builder()
-            .method(Method::GET)
-            .uri("/")
-            .body(Body::empty())
-            .map_err(|_| AppError::InternalServerError)?;
-        *file_request.headers_mut() = request_headers;
-
-        // ServeFile でモバイルのメディア再生に必要なバイト範囲指定に対応し、
-        // 全体を返す応答にも Content-Length と Accept-Ranges を付ける。
-        let response = ServeFile::new(read_file)
-            .oneshot(file_request)
-            .await
-            .map_err(|_| AppError::InternalServerError)?;
-        let (mut parts, body) = response.into_parts();
-        parts.headers.insert(
+        let mut response = serve_media_file(read_file, request_headers, content_type).await?;
+        response.headers_mut().insert(
             CACHE_CONTROL,
             HeaderValue::from_static(&CONFIG.cache_control),
         );
-        parts.headers.insert(CONTENT_TYPE, parsed_content_type);
-
-        Ok(Response::from_parts(parts, Body::new(body)))
+        Ok(response)
     // 存在しないファイル
     } else {
         Err(AppError::NotFound)
@@ -274,6 +381,12 @@ pub async fn image_preview_html_get_handler(
     Extension(tera): Extension<Arc<Mutex<Tera>>>,
     Path(image_name): Path<String>,
 ) -> impl IntoResponse {
+    if ModelFormat::from_filename(&image_name).is_some() {
+        return Ok(model_response(AppError::NotFound));
+    }
+    if image_name.contains(['?', '#', '%', '/', '\\']) {
+        return Err(AppError::NotFound);
+    }
     let url = format!("/static/images/{}", image_name);
 
     let mut context = Context::new();

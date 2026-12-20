@@ -1,3 +1,26 @@
+.leaflet-popup-content .md-detail-contents a:is(.markdown-spz-link, .markdown-glb-link) {
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 9px 12px;
+  margin: 3px 0;
+  border: 1px solid #b5cbee;
+  border-radius: 8px;
+  background: #edf4ff;
+  color: #174988;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  touch-action: manipulation;
+}
+.leaflet-popup-content
+  .md-detail-contents
+  a:is(.markdown-spz-link, .markdown-glb-link):is(:hover, :focus-visible) {
+  background: #dceaff;
+  border-color: #285787;
+  text-decoration: underline;
+}
 .geocode-content-popup .popup-content-toolbar {
   margin: 0 18px 10px 0;
   color: #64748b;
@@ -117,6 +140,9 @@
 }
 
 @media screen {
+  .leaflet-top > .leaflet-control.model-popup-overlap {
+    visibility: hidden;
+  }
   .map-mobile-controls .geocode-content-popup .popup-content-toolbar-route {
     margin-right: 6px;
   }

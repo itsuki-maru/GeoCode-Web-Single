@@ -75,6 +75,20 @@ function Invoke-BuildCommand([string]$Command, [string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$Command $($Arguments -join ' ') が失敗しました（exit $LASTEXITCODE）。" }
 }
 
+function Assert-ViewerAssets([string]$Root) {
+    # 画面のHTML・JS・CSSと一覧用のアイコンを、CI・配布ビルド共通の集約先で確認する。
+    $required = @('assets/3d_24.png')
+    foreach ($kind in 'glb', 'spz') {
+        $required += "templates/$kind-viewer.html", "assets/template-$kind-viewer.js", "assets/template-$kind-viewer.css"
+    }
+    foreach ($entry in $required) {
+        $file = Get-Item -LiteralPath (Join-Path $Root $entry) -ErrorAction SilentlyContinue
+        if ($null -eq $file -or $file.PSIsContainer -or $file.Length -eq 0) {
+            throw "3Dビューアの埋込資材がないか空です: $entry"
+        }
+    }
+}
+
 try {
     $candidate = if ([IO.Path]::IsPathRooted($OutputRoot)) { $OutputRoot } else { Join-Path $workspaceRoot $OutputRoot }
     $script:output = (Assert-WorkspacePath $candidate).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
@@ -160,6 +174,7 @@ try {
         if ($template.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "リンクされたテンプレートは使用できません: $($template.FullName)" }
         Copy-Item -LiteralPath $template.FullName -Destination $templates -Force
     }
+    Assert-ViewerAssets $output
     # 中間資材を埋込対象に含めず、古い専用画面chunkも残さない。
     Remove-OwnedOutput $scratch
     Write-Output "フロント埋込資材を生成しました: $output"

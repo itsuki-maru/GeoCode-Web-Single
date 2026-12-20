@@ -23,6 +23,43 @@ const previewRequest = {
   message: "/static/images/photo.png?size=full#image",
 };
 
+const spzRequest = { type: "openSpzViewer", filename: "01913080-e977-7abc-8def-0123456789ab.spz" };
+const glbRequest = { type: "openGlbViewer", filename: "01913080-e977-7abc-8def-0123456789ab.glb" };
+
+it.each([
+  [spzRequest, "previewSpz", glbRequest.filename],
+  [glbRequest, "previewGlb", spzRequest.filename],
+] as const)(
+  "全画面地図で%sの保存名を検証し、閉じる前の地図からの通知を破棄する",
+  async (request, preview, otherFilename) => {
+    wrapper = mount(FullScreenMapModal, { props: { isOpen: true }, attachTo: document.body });
+    const source = wrapper.get("iframe").element.contentWindow;
+    sendMessage(window, mapOrigin, request);
+    sendMessage(source, "https://other.test", request);
+    for (const filename of [
+      [request.filename],
+      null,
+      "現場." + request.filename.slice(-3),
+      otherFilename,
+      request.filename.toUpperCase(),
+      "../" + request.filename,
+      request.filename + "#fragment",
+    ]) {
+      sendMessage(source, mapOrigin, { ...request, filename });
+    }
+    await wrapper.setProps({ isOpen: false });
+    sendMessage(source, mapOrigin, request);
+    await wrapper.setProps({ isOpen: true });
+    sendMessage(source, mapOrigin, request);
+    expect(wrapper.emitted("previewSpz")).toBeUndefined();
+    expect(wrapper.emitted("previewGlb")).toBeUndefined();
+    sendMessage(wrapper.get("iframe").element.contentWindow, mapOrigin, request);
+    expect(wrapper.emitted(preview)).toEqual([[request.filename]]);
+    expect(wrapper.emitted("previewImage")).toBeUndefined();
+    expect(wrapper.emitted("close")).toBeUndefined();
+  },
+);
+
 it("表示中の全画面地図から届いた画像パスだけをクエリとフラグメント付きで親へ渡す", () => {
   wrapper = mount(FullScreenMapModal, { props: { isOpen: true }, attachTo: document.body });
   const frame = wrapper.get("iframe").element;
@@ -195,22 +232,34 @@ describe("全画面地図の終了操作", () => {
     return { modal, iframe, source, post, sessionId, button: modal.get("button") };
   };
 
-  it("親または地図内のモーダルが開いている間は画像プレビューを重ねない", async () => {
+  it("親または地図内のモーダルが開いている間は画像や3D空間を重ねない", async () => {
     const { modal, source, sessionId } = await setup();
     const overlay = modal.get(".overlay-fullscreen-map");
     await modal.setProps({ closeBlocked: true });
     expect(overlay.attributes("inert")).toBeDefined();
     sendMessage(source, mapOrigin, previewRequest);
+    sendMessage(source, mapOrigin, spzRequest);
+    sendMessage(source, mapOrigin, glbRequest);
+    send(source, mapOrigin, shareSnapshotFixture());
+    expect(modal.emitted("share")).toBeUndefined();
     await modal.setProps({ closeBlocked: false });
     expect(overlay.attributes("inert")).toBeUndefined();
     const state = { type: "readOnlyFullscreenCloseState", sessionId };
     sendMessage(source, mapOrigin, { ...state, modalOpen: true });
     sendMessage(source, mapOrigin, previewRequest);
+    sendMessage(source, mapOrigin, spzRequest);
+    sendMessage(source, mapOrigin, glbRequest);
+    expect(modal.emitted("previewSpz")).toBeUndefined();
+    expect(modal.emitted("previewGlb")).toBeUndefined();
     expect(modal.emitted("previewImage")).toBeUndefined();
 
     sendMessage(source, mapOrigin, { ...state, modalOpen: false });
     sendMessage(source, mapOrigin, previewRequest);
     expect(modal.emitted("previewImage")).toEqual([[previewRequest.message]]);
+    sendMessage(source, mapOrigin, spzRequest);
+    expect(modal.emitted("previewSpz")).toEqual([[spzRequest.filename]]);
+    sendMessage(source, mapOrigin, glbRequest);
+    expect(modal.emitted("previewGlb")).toEqual([[glbRequest.filename]]);
   });
 
   it("現在の地図からの通知で終了ボタンを隠し、終了要求を止める", async () => {
@@ -325,7 +374,10 @@ it("表示中の地図iframeだけに印刷開始を要求する", async () => {
     { type: "readOnlyPrintOpen" },
     "http://localhost:3000",
   );
-  await modal.setProps({ isOpen: false });
+  await modal.setProps({ closeBlocked: true });
+  modal.vm.openPrint();
+  expect(post).toHaveBeenCalledTimes(1);
+  await modal.setProps({ isOpen: false, closeBlocked: false });
   modal.vm.openPrint();
   expect(post).toHaveBeenCalledTimes(1);
 });
