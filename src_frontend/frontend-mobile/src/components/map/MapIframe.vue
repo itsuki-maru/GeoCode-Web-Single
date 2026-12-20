@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch, toRaw } from "vue";
 import { refreshForMap } from "@/axiosClient";
+import { modelViewerMessageType } from "../../../../template-scripts/src/media/model";
 import { replyToMapRefresh } from "../../../../template-scripts/src/map/common/map-refresh";
 import type { AnswerColoring } from "../../../../template-scripts/src/map/answer-coloring";
 import type { AiMapView } from "../../../../template-scripts/src/ai/types";
@@ -38,6 +39,8 @@ const emit = defineEmits<{
   loginRedirect: [];
   mapLoaded: [url: string];
   previewImage: [filename: string];
+  previewSpz: [filename: string];
+  previewGlb: [filename: string];
   userLocation: [position: Record<string, number | null>];
   userLocationError: [code: number];
 }>();
@@ -90,13 +93,10 @@ const pendingMapViewRequests = new Map<
   { resolve: (view: AiMapView | null) => void; timer: number }
 >();
 
-const getMapIframe = (): HTMLIFrameElement | null => {
-  const iframe = document.getElementById("map-iframe");
-  return iframe instanceof HTMLIFrameElement ? iframe : null;
-};
+const mapIframe = ref<HTMLIFrameElement | null>(null);
 
 const postMessageToMap = (messageData: Record<string, unknown>): boolean => {
-  const iframe = getMapIframe();
+  const iframe = mapIframe.value;
   if (!iframe?.contentWindow) return false;
   const targetOrigin = new URL(props.srcUrl, window.location.origin).origin;
   try {
@@ -135,7 +135,7 @@ watch(
 );
 
 const reloadMapFrame = (): boolean => {
-  const iframe = getMapIframe();
+  const iframe = mapIframe.value;
   if (!iframe) return false;
   cancelPending();
   iframe.src = props.srcUrl;
@@ -357,7 +357,7 @@ const handleMessage = (event: MessageEvent): void => {
     console.warn("Cross origin:", event.origin);
     return;
   }
-  const iframe = getMapIframe();
+  const iframe = mapIframe.value;
   if (!iframe?.contentWindow || event.source !== iframe.contentWindow) return;
   if (!event.data || typeof event.data !== "object") return;
   if (event.data.type === "mapRuntimeReady") {
@@ -379,6 +379,17 @@ const handleMessage = (event: MessageEvent): void => {
     return;
   }
   if (event.data.runtimeId && event.data.runtimeId !== runtimeId) return;
+  if (event.data.type === "openSpzViewer" || event.data.type === "openGlbViewer") {
+    const { type, filename } = event.data;
+    if (
+      event.origin !== new URL(props.srcUrl, window.location.origin).origin ||
+      modelViewerMessageType(filename) !== type
+    )
+      return;
+    if (type === "openSpzViewer") emit("previewSpz", filename);
+    else emit("previewGlb", filename);
+    return;
+  }
   if (
     [
       "mapColoringApplyResult",
@@ -421,7 +432,7 @@ const handleMessage = (event: MessageEvent): void => {
       port,
       refreshForMap,
       () =>
-        !disposed && !runtimeProbeId && runtimeId === receivedRuntime && getMapIframe() === iframe,
+        !disposed && !runtimeProbeId && runtimeId === receivedRuntime && mapIframe.value === iframe,
     );
     return;
   }
@@ -538,6 +549,7 @@ defineExpose({
   <div class="map-contents">
     <iframe
       v-if="srcUrl"
+      ref="mapIframe"
       :key="srcUrl"
       :src="srcUrl"
       frameborder="0"

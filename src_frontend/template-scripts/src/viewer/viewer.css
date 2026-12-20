@@ -1,0 +1,221 @@
+/* GeoCode-Web の3D空間画面。形式別のスタイルは描画領域と補助表示に限定する。 */
+:root {
+  --panel: whitesmoke;
+  --action: #5f5f5f;
+  --accent: #396cd8;
+  --pad: clamp(12px, 2vw, 24px);
+  --top: max(var(--pad), env(safe-area-inset-top));
+  --right: max(var(--pad), env(safe-area-inset-right));
+  --shadow: 0 2px 2px rgb(0 0 0 / 20%);
+  font:
+    16px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    "Hiragino Sans",
+    "Yu Gothic UI",
+    Meiryo,
+    sans-serif;
+  background: white;
+  color: #333;
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+p {
+  margin: 0;
+}
+body {
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+[hidden],
+body:not([data-mode="view"]) :is(#tools, #axes),
+body:not([data-mode="loading"]) #loading,
+body:not([data-mode="error"], [data-mode="closed"]) #notice,
+body[data-mode="closed"] #close,
+#error:empty {
+  display: none;
+}
+button,
+#tools,
+#loading {
+  display: flex;
+  align-items: center;
+}
+svg {
+  width: 22px;
+  height: 22px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+button {
+  appearance: none;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#close,
+#retry {
+  padding: 0.6em 1.2em;
+  background: var(--action);
+  color: white;
+  box-shadow: var(--shadow);
+}
+button[aria-pressed="true"] {
+  background: #dce8fc;
+  color: #214a9e;
+}
+@media (hover: hover) {
+  button:hover {
+    border-color: var(--accent);
+  }
+  #close:hover,
+  #retry:hover {
+    background: #494949;
+  }
+}
+button:focus-visible,
+canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+button:active {
+  background: #e8e8e8;
+}
+#viewer {
+  position: relative;
+  height: 100%;
+  display: grid;
+  place-content: start end;
+  row-gap: 10px;
+  padding: var(--top) var(--right) 0 0;
+  overflow: hidden;
+  background: #e8e8e8;
+}
+#close {
+  justify-self: end;
+  z-index: 1;
+}
+#controls {
+  display: contents;
+}
+#viewport {
+  position: absolute;
+  inset: 0;
+}
+#viewport canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+  -webkit-touch-callout: none;
+}
+#viewport canvas:active {
+  cursor: grabbing;
+}
+#loading,
+#tools {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--panel);
+  border: 1px solid #ccc;
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+#tools {
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  padding: 5px;
+  gap: 3px;
+}
+#tools i {
+  height: 22px;
+  width: 1px;
+  background: #bbb;
+  margin: 0 4px;
+}
+#loading {
+  top: 44%;
+  padding: 12px 18px;
+  width: max-content;
+  max-width: 90%;
+  gap: 12px;
+}
+#loading i {
+  width: 22px;
+  height: 22px;
+  border: 2px solid #ccc;
+  border-top-color: var(--action);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+#notice {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: 24px;
+  gap: 16px;
+  text-align: center;
+}
+#notice-title {
+  font-size: 20px;
+}
+#error {
+  max-width: 42ch;
+}
+@media (max-width: 640px) {
+  #close {
+    padding-inline: 1em;
+    font-size: 15px;
+  }
+  #tools {
+    gap: 0;
+    padding: 4px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+  #tools button {
+    min-width: min(12.2vw, 44px);
+  }
+  #tools i {
+    margin: 0 2px;
+  }
+}
+@media (max-height: 520px) {
+  :root {
+    --top: max(6px, env(safe-area-inset-top));
+  }
+  #viewer {
+    row-gap: 6px;
+  }
+  #tools {
+    padding-block: 2px;
+    bottom: calc(6px + env(safe-area-inset-bottom));
+  }
+}

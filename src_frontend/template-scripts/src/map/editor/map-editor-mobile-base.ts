@@ -153,6 +153,8 @@ renderer.link = (token) => {
     isDownloadable = isDownload(href);
   }
   const html = originalLinkRenderer(token);
+  const modelLink = renderModelLink(href, html);
+  if (modelLink) return modelLink;
 
   // 外部リンク時の処理
   if (isExternal) {
@@ -478,6 +480,7 @@ for (const key in markersFromAxum) {
     markerIcon.id = `marker-${markersFromAxum[key]["id"]}`;
   }
   marker.id = markersFromAxum[key]["id"];
+  marker.on("click", (event) => handleEditorMarkerClick(event));
   markers[`marker-${markersFromAxum[key]["id"]}`] = marker;
   if (markerId !== "0") {
     openMarkerPopup(markerId);

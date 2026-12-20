@@ -1,0 +1,127 @@
+#privacy,
+#error {
+  display: flex;
+  align-items: center;
+}
+#error {
+  position: absolute;
+  padding: 12px 18px;
+  gap: 12px;
+  width: max-content;
+  border: 1px solid;
+  box-shadow:
+    0 3px 9px #21365909,
+    0 1px 3px #2136590a;
+  border-radius: 14px;
+}
+#error,
+#hint {
+  left: 50%;
+  transform: translateX(-50%);
+}
+#tools {
+  bottom: calc(54px + var(--bottom));
+}
+@media (hover: hover) {
+  #open:hover {
+    background: #124dc4;
+  }
+}
+#open {
+  color: white;
+  background: var(--blue);
+  padding: 0 20px;
+  margin-left: 9px;
+  box-shadow: 0 2px 4px #2358d528;
+}
+
+#sample {
+  pointer-events: auto;
+  margin: 0 -10px 0 -5px;
+}
+
+#privacy,
+#hint {
+  position: absolute;
+  bottom: calc(20px + var(--bottom));
+  color: var(--muted);
+  font-size: 13px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+#privacy {
+  left: max(var(--pad), env(safe-area-inset-left));
+  gap: 6px;
+  font-size: 12px;
+}
+#privacy svg {
+  width: 16px;
+  height: 16px;
+}
+#hint span:last-child {
+  display: none;
+}
+@media (pointer: coarse) {
+  #hint span:first-child {
+    display: none;
+  }
+  #hint span:last-child {
+    display: inline;
+  }
+}
+
+#cancel {
+  color: var(--blue);
+  padding-inline: 8px;
+  background: #eaf1ff;
+}
+#error {
+  bottom: calc(130px + var(--bottom));
+  background: #fff8f4;
+  color: #973715;
+  border-color: #f2bfac;
+  max-width: min(92%, 520px);
+  font-size: 14px;
+}
+#drop {
+  position: fixed;
+  inset: 10px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: #0d50c6;
+  font-weight: bold;
+  background: #eef6fff0;
+  border: 2px dashed #4384ff;
+  border-radius: 18px;
+  font-size: 20px;
+}
+
+@media (max-width: 680px), (max-height: 500px) {
+  #open {
+    padding: 0 12px;
+    gap: 6px;
+    margin-left: 3px;
+  }
+  #privacy {
+    display: none;
+  }
+  #hint {
+    font-size: 12px;
+    bottom: calc(12px + var(--bottom));
+  }
+  #tools {
+    bottom: calc(42px + var(--bottom));
+  }
+}
+@media (max-height: 500px) {
+  #hint {
+    display: none;
+  }
+  #tools {
+    bottom: calc(7px + var(--bottom));
+  }
+  #error {
+    bottom: calc(68px + var(--bottom));
+  }
+}

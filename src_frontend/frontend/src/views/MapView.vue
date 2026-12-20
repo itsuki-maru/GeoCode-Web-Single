@@ -30,7 +30,9 @@ import { authCheckUrl, getMasterLayerIdUrl, exportJsonUrl, disableTokenUrl } fro
 import { baseUrl, assetsUrl } from "@/setting";
 import apiClient from "@/axiosClient";
 import { useApplicationInitStore } from "@/stores/appInits";
-import { isMP4 } from "@/composables/useFileTypeCheck";
+import { isPDF, modelFormat, savedModelFormat } from "@/composables/useFileTypeCheck";
+import type { ModelFormat } from "../../../template-scripts/src/media/model";
+import ModelPreviewModal from "../../../template-scripts/src/media/ModelPreviewModal.vue";
 import { getShapeCenter } from "@/composables/useShapeCenter";
 import { useMapObjectTableVisibility } from "@/composables/useMapObjectTableVisibility";
 import {
@@ -159,6 +161,7 @@ watch(
   () => authStore.accountId,
   (accountId, previousAccountId) => {
     if (!previousAccountId || accountId === previousAccountId) return;
+    modelPreviewName.value = "";
     isOpenFullScreenMapModal.value = false;
     initializedAccountId = "";
     displayedLayerId = "";
@@ -941,6 +944,19 @@ const selectedObjectId = ref("");
 const selectedObjectType = ref<"marker" | "shape">("marker");
 const isNewLayerModal = ref(false);
 const showImageUploadModal = ref(false);
+const modelMode = ref(false);
+const modelPreviewName = ref("");
+
+function openFileUpload(onlyModels = false) {
+  modelMode.value = onlyModels;
+  showImageUploadModal.value = true;
+}
+
+function insertFileLink(markdown: string) {
+  if (!isOpenEditModal.value) return;
+  showImageListModal.value = false;
+  mapObjectEditRef.value?.insertUploadedMarkdown(markdown);
+}
 const showImageListModal = ref(false);
 const showJsonUploadModal = ref(false);
 const jsonImportRequestBusy = ref(false);
@@ -1032,8 +1048,10 @@ const imagePreviewModal = ref(false);
 const imagePreviewFilename = ref("");
 const imagePreviewId = ref("");
 const imagePreviewReadOnly = ref(false);
-const fullScreenPreviewOpen = computed(
-  () => isOpenFullScreenMapModal.value && imagePreviewModal.value && imagePreviewReadOnly.value,
+const mapPreviewOpen = computed(
+  () =>
+    !!modelPreviewName.value ||
+    (isOpenFullScreenMapModal.value && imagePreviewModal.value && imagePreviewReadOnly.value),
 );
 
 // アップロード先 URL の表示モーダル（HTTP）
@@ -1152,7 +1170,12 @@ const confirmLayerDelete = async (): Promise<void> => {
 
 // --- 画像操作 ---
 const openImagePreview = (filename: string, id: string): void => {
-  if (filename.endsWith(".pdf")) {
+  if (modelFormat(filename)) {
+    if (savedModelFormat(filename)) modelPreviewName.value = filename;
+    else showMessage("3D空間の保存名が正しくありません。");
+    return;
+  }
+  if (isPDF(filename)) {
     window.open(`${baseUrl}/static/images/${filename}`, "_blank", "noopener noreferrer");
     return;
   }
@@ -1162,15 +1185,35 @@ const openImagePreview = (filename: string, id: string): void => {
   imagePreviewModal.value = true;
 };
 
+const openMapModel = (format: ModelFormat, filename: string, fullScreen = false): void => {
+  // 通常地図と全画面地図の両方が存在する場合は、前面の地図からの要求だけを処理する。
+  if (
+    isOpenFullScreenMapModal.value !== fullScreen ||
+    modelPreviewName.value ||
+    imagePreviewModal.value ||
+    showImageListModal.value ||
+    showImageUploadModal.value ||
+    isOpenEditModal.value ||
+    isOpenPrintMapModal.value ||
+    shareStep.value !== "closed" ||
+    isMessageModal.value ||
+    savedModelFormat(filename) !== format
+  )
+    return;
+  modelPreviewName.value = filename;
+};
+
 const openReadOnlyPreview = (filename: string): void => {
+  if (modelPreviewName.value) return;
   imagePreviewFilename.value = filename;
   imagePreviewId.value = "";
   imagePreviewReadOnly.value = true;
   imagePreviewModal.value = true;
 };
 
-const onImageUploaded = (markdownLink: string): void => {
+const onImageUploaded = (markdownLink: string, uniqueFileName?: string): void => {
   if (isOpenEditModal.value) {
+    if (uniqueFileName && savedModelFormat(uniqueFileName)) showImageUploadModal.value = false;
     mapObjectEditRef.value?.insertUploadedMarkdown(markdownLink);
   }
 };
@@ -1181,27 +1224,19 @@ const showUploadedUrlModal = (urlStr: string, uniqueFileName: string): void => {
   isUploadedMessageModal.value = true;
 };
 
-function selectTextOrClipboardCopy(elementId: string) {
-  let element = document.getElementById(elementId);
-  if (!element || !element.textContent) return;
+async function selectTextOrClipboardCopy(elementId: string) {
+  const element = document.getElementById(elementId);
+  if (!element?.textContent) return;
   if (isHttpsProtocol.value) {
-    navigator.clipboard.writeText(element.textContent);
-    showMessage("クリップボードにコピーしました。");
-  } else {
-    if (window.getSelection) {
-      let selection = window.getSelection();
-      let range = document.createRange();
-      try {
-        range.selectNodeContents(element);
-      } catch (e) {
-        console.error(e);
-      }
-      if (selection) {
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }
+    try {
+      await navigator.clipboard.writeText(element.textContent);
+      showMessage("クリップボードにコピーしました。");
+      return;
+    } catch {
+      // クリップボードを利用できない場合は手動でコピーできるようにする。
     }
   }
+  window.getSelection()?.selectAllChildren(element);
 }
 
 // --- 一時 URL ---
@@ -1225,7 +1260,7 @@ const closeShareList = (): void => {
 const openCurrentMapSharing = (snapshot: ShareMapSnapshot): void => {
   if (
     !isOpenFullScreenMapModal.value ||
-    fullScreenPreviewOpen.value ||
+    mapPreviewOpen.value ||
     shareStep.value !== "closed" ||
     isMessageModal.value
   )
@@ -1358,7 +1393,7 @@ const mapToolbarRef = ref<InstanceType<typeof MapToolbar> | null>(null);
 const mapObjectQueryFormData = ref<QueryForm>({ query1: "", query2: "" });
 
 const openMapPrint = (): void => {
-  if (fullScreenPreviewOpen.value) return;
+  if (mapPreviewOpen.value) return;
   if (isOpenFullScreenMapModal.value) {
     if (shareStep.value === "closed" && !isMessageModal.value) fullScreenMapRef.value?.openPrint();
     return;
@@ -1368,6 +1403,12 @@ const openMapPrint = (): void => {
 
 // --- キーボードショートカット ---
 const handleKeyDown = (event: KeyboardEvent) => {
+  if (mapPreviewOpen.value) {
+    if ((event.ctrlKey || event.metaKey) && ["p", "6"].includes(event.key.toLowerCase())) {
+      event.preventDefault();
+    }
+    return;
+  }
   if (event.defaultPrevented || document.querySelector(".answer-map-overlay, dialog[open]")) return;
   if (shareSnapshot.value && shareStep.value !== "closed") {
     if (event.key === "Escape" && isMessageModal.value) closeMessage();
@@ -1385,18 +1426,17 @@ const handleKeyDown = (event: KeyboardEvent) => {
     if (!event.repeat) openMapPrint();
     return;
   }
-  if (fullScreenPreviewOpen.value) {
-    if (event.ctrlKey && event.key === "6") event.preventDefault();
-    return;
-  }
   if (event.ctrlKey && event.key === "1") {
     event.preventDefault();
     isNewLayerModal.value = !isNewLayerModal.value;
   } else if (event.ctrlKey && event.key == "2") {
     event.preventDefault();
-    showImageUploadModal.value = !showImageUploadModal.value;
+    if (uploadProgressState.value.isOpen || showImageListModal.value) return;
+    if (showImageUploadModal.value) showImageUploadModal.value = false;
+    else openFileUpload();
   } else if (event.ctrlKey && event.key == "3") {
     event.preventDefault();
+    if (showImageUploadModal.value) return;
     showImageListModal.value = !showImageListModal.value;
   } else if (event.ctrlKey && event.key == "4") {
     event.preventDefault();
@@ -1411,7 +1451,7 @@ const handleKeyDown = (event: KeyboardEvent) => {
     else isOpenFullScreenMapModal.value = true;
   } else if (event.ctrlKey && event.key == "m") {
     event.preventDefault();
-    if (isOpenEditModal.value) {
+    if (isOpenEditModal.value && !showImageUploadModal.value && !showImageListModal.value) {
       mapObjectEditRef.value?.updateMapObject();
     }
   } else if (event.altKey && event.key == "1") {
@@ -1602,7 +1642,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
     :mapObjectQueryFormData="mapObjectQueryFormData"
     ref="mapToolbarRef"
     @newLayer="isNewLayerModal = true"
-    @imageUpload="showImageUploadModal = true"
+    @imageUpload="openFileUpload()"
     @imageList="showImageListModal = true"
     @qrCode="isQRCodeGenModal = true"
     @onetimeSetting="openOnetimeSetting()"
@@ -1638,6 +1678,8 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
           @printMap="openMapPrint"
           @loginRedirect="loginRedirect()"
           @previewImage="openReadOnlyPreview"
+          @previewSpz="openMapModel('spz', $event)"
+          @previewGlb="openMapModel('glb', $event)"
           @userLocation="liveLocationSharingRef?.receivePosition($event)"
           @userLocationError="liveLocationSharingRef?.receiveError()"
         />
@@ -1681,7 +1723,8 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
     @updated="handleMapObjectUpdated"
     @deleted="handleMapObjectDeleted"
     @message="showMessage"
-    @openImageUpload="showImageUploadModal = true"
+    @openImageUpload="openFileUpload()"
+    @openModelUpload="openFileUpload(true)"
     @openImageList="showImageListModal = true"
   />
 
@@ -1721,6 +1764,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
 
   <ImageUploadModal
     :isOpen="showImageUploadModal"
+    :modelMode="modelMode"
     :isEditingMapObject="isOpenEditModal"
     :isHttpsProtocol="isHttpsProtocol"
     @close="showImageUploadModal = false"
@@ -1733,10 +1777,20 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
   <ImageListModal
     :isOpen="showImageListModal"
     :isHttps="isHttpsProtocol"
+    :isEditingMapObject="isOpenEditModal"
+    @insert="insertFileLink"
     @close="showImageListModal = false"
     @preview="openImagePreview"
     @deleteRequest="onImageDeleteRequest"
     @message="showMessage"
+  />
+
+  <ModelPreviewModal
+    v-if="modelPreviewName"
+    :key="modelPreviewName"
+    :filename="modelPreviewName"
+    :baseUrl="baseUrl"
+    @close="modelPreviewName = ''"
   />
 
   <ImagePreviewModal
@@ -1783,11 +1837,11 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
     ref="fullScreenMapRef"
     :loadLayer="loadFullScreenLayer"
     :isOpen="isOpenFullScreenMapModal"
-    :close-blocked="
-      fullScreenPreviewOpen || isMessageModal || (!!shareSnapshot && shareStep !== 'closed')
-    "
+    :close-blocked="mapPreviewOpen || isMessageModal || (!!shareSnapshot && shareStep !== 'closed')"
     @close="isOpenFullScreenMapModal = false"
     @previewImage="openReadOnlyPreview"
+    @previewSpz="openMapModel('spz', $event, true)"
+    @previewGlb="openMapModel('glb', $event, true)"
     @share="openCurrentMapSharing"
   />
 
@@ -2046,6 +2100,9 @@ pre {
 pre code,
 pre tt {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
   background-color: transparent;
   border: none;
 }

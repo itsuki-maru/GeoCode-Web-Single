@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>SPZ Viewer | GeoCode-Web</title>
+    <link rel="icon" href="data:," />
+    <style>
+      /* styles */
+    </style>
+  </head>
+  <body data-mode="home">
+    <canvas id="terrain" aria-hidden="true"></canvas>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 36 36" aria-hidden="true">
+          <path fill="currentColor" stroke="none" d="m18 1 16 9-16 9-16-9z" />
+          <path d="m3 17 15 8.5L33 17M3 24.5 18 33l15-8.5" stroke-width="3" />
+        </svg>
+        <b>GeoCode</b><span>SPZ Viewer</span>
+      </div>
+      <nav aria-label="ビューアの操作">
+        <button
+          id="another"
+          class="view-only"
+          aria-label="別のファイルを開く"
+          title="別のファイルを開く"
+        >
+          <svg><use href="#folder" /></svg><span>開く</span>
+        </button>
+        <button id="guide" aria-label="操作ガイド" title="操作ガイド">
+          <svg><use href="#help" /></svg><span>操作ガイド</span>
+        </button>
+        <button id="fullscreen" aria-label="全画面表示" title="全画面表示" hidden>
+          <svg><use href="#expand" /></svg>
+        </button>
+        <button id="close" class="view-only" aria-label="ファイルを閉じる" title="ファイルを閉じる">
+          <svg><use href="#cross" /></svg>
+        </button>
+      </nav>
+    </header>
+    <main>
+      <input id="file" type="file" hidden />
+      <section id="home">
+        <svg class="cube" viewBox="0 0 100 100" aria-hidden="true">
+          <defs>
+            <pattern id="points" width="8" height="8" patternUnits="userSpaceOnUse">
+              <circle cx="4" cy="4" r="1.45" stroke="none" fill="currentColor" />
+            </pattern>
+            <g id="face"><rect width="40" height="40" fill="url(#points)" stroke-width="1.55" /></g>
+          </defs>
+          <use href="#face" transform="matrix(.91 .51 -.91 .51 50 8)" />
+          <use href="#face" transform="matrix(.91 .51 0 1.05 13.6 28.4)" opacity=".72" />
+          <use href="#face" transform="matrix(-.91 .51 0 1.05 86.4 28.4)" opacity=".46" />
+        </svg>
+        <h1>3D空間を開く</h1>
+        <p class="instruction">
+          Scaniverse の SPZ ファイルを<span class="mouse">ここにドロップ</span
+          ><span class="touch">選択してください</span>
+        </p>
+        <div class="actions">
+          <button id="choose" class="primary">
+            <svg><use href="#folder" /></svg>ファイルを選択
+          </button>
+          <button id="sample">
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M6 4.5a.8.8 0 0 1 1.2-.7l13 7.5a.8.8 0 0 1 0 1.4l-13 7.5a.8.8 0 0 1-1.2-.7Z"
+              /></svg
+            >サンプルを見る
+          </button>
+        </div>
+      </section>
+      <section id="loading" role="status" aria-live="polite">
+        <div class="spinner"></div>
+        <h2 id="stage">読み込み中</h2>
+        <p id="loading-name"></p>
+        <button id="cancel">キャンセル</button>
+      </section>
+      <div id="viewport" aria-label="3D表示領域"></div>
+      <section id="info" class="view-only" aria-live="polite">
+        <h2 id="filename"></h2>
+        <p id="details"></p>
+      </section>
+      <div id="controls"></div>
+      <svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <symbol id="shrink" viewBox="0 0 24 24">
+          <path d="M9 4v5H4m16 0h-5V4M4 15h5v5m6 0v-5h5" />
+        </symbol>
+        <symbol id="folder" viewBox="0 0 24 24">
+          <path
+            d="M3 18V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v2M3 19l2.5-8h17l-2.6 8a1 1 0 0 1-1 .7H4a1 1 0 0 1-1-.7Z"
+          />
+        </symbol>
+        <symbol id="cross" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6" /></symbol>
+        <symbol id="help" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9.2 9a2.8 2.8 0 1 1 4.5 2.3Q12 12.4 12 14M12 17h.01" />
+        </symbol>
+      </svg>
+      <dialog id="manual" aria-labelledby="manual-title">
+        <header>
+          <h2 id="manual-title">操作ガイド</h2>
+          <button id="dismiss" aria-label="ガイドを閉じる">
+            <svg><use href="#cross" /></svg>
+          </button>
+        </header>
+        <table>
+          <thead>
+            <tr>
+              <th>操作</th>
+              <th>マウス</th>
+              <th>タッチ</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>回転</th>
+              <td>左ドラッグ</td>
+              <td>1本指でなぞる</td>
+            </tr>
+            <tr>
+              <th>移動</th>
+              <td>右ドラッグ</td>
+              <td>2本指でなぞる</td>
+            </tr>
+            <tr>
+              <th>拡大・縮小</th>
+              <td>ホイール</td>
+              <td>ピンチ</td>
+            </tr>
+            <tr>
+              <th>注視点の変更</th>
+              <td>ダブルクリック</td>
+              <td>ダブルタップ</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          室内で壁の外側が見えるときは、目のボタンで中心付近に移動できます。元の視点に戻すには左隣のリセットボタンか
+          R キーを使います。
+        </p>
+        <p>目の右側のボタンで、自動回転、上下の反転、背景色の変更ができます。</p>
+      </dialog>
+      <p id="error" role="alert" hidden></p>
+    </main>
+    <footer>
+      <span
+        ><svg viewBox="0 0 24 24">
+          <rect x="5" y="10" width="14" height="11" rx="2" />
+          <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3" /></svg
+        >ファイルは端末内で処理され、外部には送信されません</span
+      >
+    </footer>
+    <div id="drop" hidden>SPZ ファイルをドロップ</div>
+    <script type="module">
+      /* viewer */
+    </script>
+  </body>
+</html>

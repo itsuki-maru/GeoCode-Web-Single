@@ -1,3 +1,5 @@
+import { MODEL_LINK_SELECTOR } from "./content-actions";
+
 interface PopupLayout {
   getElement?(): HTMLElement | null | undefined;
   getContent?(): unknown;
@@ -8,6 +10,42 @@ interface PopupHeightMap {
   getContainer?(): HTMLElement;
   on(event: string, listener: (event: { popup?: PopupLayout }) => void): unknown;
   off?(event: string, listener: (event: { popup?: PopupLayout }) => void): unknown;
+}
+
+// 自動パン後も操作パネルがポップアップの閉じるボタンや3Dリンクを覆う場合がある。
+// 重なるパネルだけを隠す。visibility なら復帰判定に必要な寸法は変わらない。
+export function avoidModelPopupOverlap(map: PopupHeightMap, popup: HTMLElement) {
+  const container = map.getContainer?.();
+  if (!container) return;
+  const controls = Array.from(
+    container.querySelectorAll<HTMLElement>(".leaflet-top > .leaflet-control"),
+  );
+  const update = () => {
+    const bounds = popup.querySelector(MODEL_LINK_SELECTOR) && popup.getBoundingClientRect();
+    for (const control of controls) {
+      const { left, top, right, bottom } = control.getBoundingClientRect();
+      control.classList.toggle(
+        "model-popup-overlap",
+        !!bounds &&
+          left < bounds.right &&
+          right > bounds.left &&
+          top < bounds.bottom &&
+          bottom > bounds.top,
+      );
+    }
+  };
+  const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : undefined;
+  observer?.observe(popup);
+  observer?.observe(container);
+  popup.addEventListener("geocode:contentchange", update);
+  map.on("moveend", update);
+  update();
+  return () => {
+    observer?.disconnect();
+    popup.removeEventListener("geocode:contentchange", update);
+    map.off?.("moveend", update);
+    controls.forEach((control) => control.classList.remove("model-popup-overlap"));
+  };
 }
 
 // 初回 autoPan より前に地図の高さを CSS に渡し、開いているポップアップをリサイズ後も収める。

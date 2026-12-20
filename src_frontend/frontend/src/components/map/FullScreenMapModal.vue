@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { mapAnatherLayerUrl } from "@/router/urls";
 import { refreshForMap } from "@/axiosClient";
+import { modelViewerMessageType } from "../../../../template-scripts/src/media/model";
 import { resolveSameOriginContentUrl } from "../../../../template-scripts/src/map/common/content-actions";
 import { replyToMapRefresh } from "../../../../template-scripts/src/map/common/map-refresh";
 import type { MapObjectData, ShapeData } from "@/interface";
@@ -23,6 +24,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: [];
   previewImage: [path: string];
+  previewSpz: [filename: string];
+  previewGlb: [filename: string];
   share: [snapshot: ShareMapSnapshot];
 }>();
 
@@ -103,7 +106,9 @@ const onFrameLoad = (event: Event): void => {
   else connectCloseBridge();
 };
 
-const openPrint = (): void => sendToMap({ type: "readOnlyPrintOpen" });
+const openPrint = (): void => {
+  if (!props.closeBlocked) sendToMap({ type: "readOnlyPrintOpen" });
+};
 defineExpose({ openPrint, requestClose });
 
 const handleMessage = (event: MessageEvent): void => {
@@ -126,6 +131,13 @@ const handleMessage = (event: MessageEvent): void => {
       void replyWithLayer(data.layerId, data.accountId, port);
     return;
   }
+  if (data?.type === "openSpzViewer" || data?.type === "openGlbViewer") {
+    if (props.closeBlocked || childModalOpen.value) return;
+    if (modelViewerMessageType(data.filename) !== data.type) return;
+    if (data.type === "openSpzViewer") emit("previewSpz", data.filename);
+    else emit("previewGlb", data.filename);
+    return;
+  }
   if (data?.type === "callParentFunction") {
     if (props.closeBlocked || childModalOpen.value) return;
     const url = resolveSameOriginContentUrl(data.message, event.origin);
@@ -135,7 +147,11 @@ const handleMessage = (event: MessageEvent): void => {
     emit("previewImage", `${url.pathname}${url.search}${url.hash}`);
     return;
   }
-  if (data?.type === "shareMapSnapshot" && isShareMapSnapshot(data.snapshot)) {
+  if (
+    !props.closeBlocked &&
+    data?.type === "shareMapSnapshot" &&
+    isShareMapSnapshot(data.snapshot)
+  ) {
     emit("share", data.snapshot);
     return;
   }

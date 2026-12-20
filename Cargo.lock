@@ -2168,6 +2168,7 @@ dependencies = [
  "uuid",
  "webauthn-rs",
  "windows 0.60.0",
+ "zstd",
 ]
 
 [[package]]

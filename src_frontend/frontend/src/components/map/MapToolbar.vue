@@ -108,7 +108,7 @@ defineExpose({ mapObjectQueryFormData, onMapObjectSearch });
       <button
         @click="emit('imageUpload')"
         class="btn-head-image"
-        title="ファイルの追加&#10;画像、動画、PDFファイルに対応しています。&#10;追加したファイルはマーカー情報に組み込むことが可能です。"
+        title="ファイルの追加&#10;画像・動画・PDF・3D空間（SPZ・GLB）を登録できます。"
       >
         <img
           :src="`${assetsUrl}smartphone_line24.png`"
@@ -119,7 +119,7 @@ defineExpose({ mapObjectQueryFormData, onMapObjectSearch });
       <button
         @click="emit('imageList')"
         class="btn-head-image"
-        title="ファイル一覧&#10;追加した画像や動画、PDFを確認したり、検索したりできます。"
+        title="ファイル一覧&#10;登録した画像・動画・PDF・3D空間を検索・プレビューできます。"
       >
         <img :src="`${assetsUrl}documents_line24.png`" class="btn-img" alt="documents_line24.png" />
       </button>

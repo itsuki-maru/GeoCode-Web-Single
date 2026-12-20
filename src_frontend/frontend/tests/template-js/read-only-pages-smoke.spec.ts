@@ -11,6 +11,7 @@ import { isPrintMapState } from "../../../template-scripts/src/map/common/print-
 import { createPopupContentRuntime } from "../../../template-scripts/src/map/common/popup-content";
 import * as baseModule from "../../../template-scripts/src/map/common/base";
 import * as contentActionsModule from "../../../template-scripts/src/map/common/content-actions";
+import { createMapModelPreview } from "../../../template-scripts/src/map/common/model-preview";
 import * as contentModule from "../../../template-scripts/src/map/common/content";
 import { makeSummaryDraggable } from "../../../template-scripts/src/map/common/draggable-summary";
 import { bindFloatingMeasurementLabels } from "../../../template-scripts/src/map/common/floating-measurement-labels";
@@ -411,6 +412,7 @@ function smokeLoadPage(page: SmokePage, options: SmokeLoadOptions = {}) {
     installReadOnlyOverlayHandlers,
     ...baseModule,
     ...contentActionsModule,
+    createMapModelPreview,
     ...contentModule,
     ...mjpegCameraModule,
     ...mapObjectFocusModule,

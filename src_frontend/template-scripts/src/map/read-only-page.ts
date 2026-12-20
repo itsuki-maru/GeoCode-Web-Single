@@ -42,6 +42,7 @@ import {
   setupDetailsLazyImages,
 } from "./common/content";
 import { installMapContentActions } from "./common/content-actions";
+import { createMapModelPreview } from "./common/model-preview";
 import { createTemporaryImagePreview } from "./common/temporary-image-preview";
 import { installMjpegCameras } from "./common/mjpeg-camera";
 import { createReadOnlyLayerGroupRuntime } from "./common/layer-groups";
@@ -522,10 +523,26 @@ export function initializeReadOnlyMapPage(
     sanitizeHtml: (html) => sanitizeMapHtml(html, filterXSS, xssOptions),
     setupDetailsLazyImages: (root) => setupDetailsLazyImages(root, renderContentMarkdown),
   });
+  // 印刷とフォーム登録地図では通常リンクを維持し、自動起動は行わない。
+  const previewModel =
+    isPrint || isSnapshotPrint || isAnswerPreview
+      ? undefined
+      : createMapModelPreview(
+          map,
+          isTemporary
+            ? undefined
+            : () =>
+                resolveShareParentOrigin(
+                  document.referrer,
+                  location.origin,
+                  bootstrap.shareParentOrigins,
+                ),
+        );
   if (!isSnapshotPrint) {
     // 一時共有地図は親の Vue 画面がないため、地図と同じページで画像を開く。
     const imagePreview = isTemporary ? createTemporaryImagePreview(() => map.stop()) : undefined;
     const removeContentActions = installMapContentActions({
+      previewModel,
       downloadFile: isAnother ? downloadMapContentFile : undefined,
       previewImage:
         imagePreview?.open ??
@@ -619,6 +636,7 @@ export function initializeReadOnlyMapPage(
   if (isAnother || hasCapturedView) Object.keys(layers).forEach(groups.createMarkerGroupForLayer);
   const hydrateMarkers = (records) =>
     hydrateReadOnlyMarkers({
+      previewModel,
       renderPopup: popupContent
         ? (record) =>
             popupContent.render({

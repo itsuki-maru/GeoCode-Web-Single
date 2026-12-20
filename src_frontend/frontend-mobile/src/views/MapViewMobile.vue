@@ -23,7 +23,9 @@ import { authCheckUrl, getMasterLayerIdUrl, imageDeleteUrl, disableTokenUrl } fr
 import { baseUrl, assetsUrl } from "@/settingMobile";
 import apiClient from "@/axiosClient";
 import { useApplicationInitStore } from "@/stores/appInits";
-import { isPDF } from "@/composables/useFileTypeCheck";
+import { isPDF, modelFormat, savedModelFormat } from "@/composables/useFileTypeCheck";
+import type { ModelFormat } from "../../../template-scripts/src/media/model";
+import ModelPreviewModal from "../../../template-scripts/src/media/ModelPreviewModal.vue";
 import { getShapeCenter } from "@/composables/useShapeCenter";
 import {
   getLastActiveLayerId,
@@ -139,6 +141,7 @@ watch(
   () => authStore.accountId,
   (accountId, previousAccountId) => {
     if (!previousAccountId || accountId === previousAccountId) return;
+    modelPreviewName.value = "";
     initializedAccountId = "";
     displayedLayerId = "";
     displayedMapUrl = "";
@@ -927,6 +930,19 @@ const isOpenEditModal = ref(false);
 const selectedObjectId = ref("");
 const selectedObjectType = ref<"marker" | "shape">("marker");
 const showImageUploadModal = ref(false);
+const modelMode = ref(false);
+const modelPreviewName = ref("");
+
+function openFileUpload(onlyModels = false) {
+  modelMode.value = onlyModels;
+  showImageUploadModal.value = true;
+}
+
+function insertFileLink(markdown: string) {
+  if (!isOpenEditModal.value) return;
+  showImageListModal.value = false;
+  mapObjectEditModalRef.value?.insertUploadedMarkdown(markdown);
+}
 const showImageListModal = ref(false);
 const imagePreviewModal = ref(false);
 const imagePreviewFilename = ref("");
@@ -1103,8 +1119,14 @@ const handleDeleteMarker = async (id: string): Promise<void> => {
 // --- 画像管理 ---
 const handleImageUploaded = (markdownLink: string, uniqueFileName: string): void => {
   if (isOpenEditModal.value) {
+    const model = savedModelFormat(uniqueFileName);
+    if (model) showImageUploadModal.value = false;
     mapObjectEditModalRef.value?.insertUploadedMarkdown(markdownLink);
-    showMessage("アップロード完了。画像を挿入しました。");
+    showMessage(
+      model
+        ? "3D空間のリンクを挿入しました。変更を保存すると反映されます。"
+        : "アップロード完了。画像を挿入しました。",
+    );
   } else {
     uploadedUrl.value = markdownLink;
     uploadedUniqueFileName.value = `${uniqueFileName}-uploaded`;
@@ -1117,6 +1139,11 @@ const handleUploadProgressChange = (progress: UploadProgressState): void => {
 };
 
 const handleImagePreview = (filename: string, id: string): void => {
+  if (modelFormat(filename)) {
+    if (savedModelFormat(filename)) modelPreviewName.value = filename;
+    else showMessage("3D空間の保存名が正しくありません。");
+    return;
+  }
   if (isPDF(filename)) {
     window.open(`${baseUrl}/static/images/${filename}`, "_blank", "noopener noreferrer");
     return;
@@ -1172,28 +1199,19 @@ const handleImageDeleteCancel = (): void => {
   previewSelectedImageId.value = "";
 };
 
-function selectTextOrClipboardCopy(elementId: string) {
+async function selectTextOrClipboardCopy(elementId: string) {
   const element = document.getElementById(elementId);
-  if (!element || !element.textContent) return;
-
+  if (!element?.textContent) return;
   if (isHttpsProtocol.value) {
-    navigator.clipboard.writeText(element.textContent);
-    showMessage("クリップボードにコピーしました。");
-  } else {
-    if (window.getSelection) {
-      const selection = window.getSelection();
-      const range = document.createRange();
-      try {
-        range.selectNodeContents(element);
-      } catch (e) {
-        console.error(`Error selecting contents of element: ${e}`);
-      }
-      if (selection) {
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }
+    try {
+      await navigator.clipboard.writeText(element.textContent);
+      showMessage("クリップボードにコピーしました。");
+      return;
+    } catch {
+      // クリップボードを利用できない場合は手動でコピーできるようにする。
     }
   }
+  window.getSelection()?.selectAllChildren(element);
 }
 
 // --- レイヤ管理 ---
@@ -1319,7 +1337,24 @@ const handleOnetimeInvalidated = (): void => {
 };
 
 // --- iFrameプレビュー ---
+const openMapModel = (format: ModelFormat, filename: string): void => {
+  if (
+    modelPreviewName.value ||
+    showPreviewImageFromIframe.value ||
+    imagePreviewModal.value ||
+    showImageListModal.value ||
+    showImageUploadModal.value ||
+    isOpenEditModal.value ||
+    shareStep.value !== "closed" ||
+    isMessageModal.value ||
+    savedModelFormat(filename) !== format
+  )
+    return;
+  modelPreviewName.value = filename;
+};
+
 const handlePreviewImageFromIframe = (imageSrc: string): void => {
+  if (modelPreviewName.value) return;
   if (showPreviewImageFromIframe.value) {
     showPreviewImageFromIframe.value = false;
     previewImageFromIframeSrc.value = imageSrc;
@@ -1372,11 +1407,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
   <transition>
     <div class="toolbar-area">
       <div id="function-btn-row" v-show="isOpenToolbar">
-        <button
-          @click="showImageUploadModal = true"
-          class="btn-function-image"
-          title="ファイルの追加"
-        >
+        <button @click="openFileUpload()" class="btn-function-image" title="ファイルの追加">
           <img
             :src="`${assetsUrl}smartphone_line24.png`"
             class="function-img"
@@ -1501,6 +1532,8 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
     @mapLoaded="onMapLoaded"
     @loginRedirect="loginRedirect"
     @previewImage="handlePreviewImageFromIframe"
+    @previewSpz="openMapModel('spz', $event)"
+    @previewGlb="openMapModel('glb', $event)"
     @userLocation="liveLocationSharingRef?.receivePosition($event)"
     @userLocationError="liveLocationSharingRef?.receiveError()"
   />
@@ -1514,7 +1547,8 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
     :isHttpsProtocol="isHttpsProtocol"
     @close="closeEditModal"
     @updated="handleMapObjectUpdated"
-    @openImageUpload="showImageUploadModal = true"
+    @openImageUpload="openFileUpload()"
+    @openModelUpload="openFileUpload(true)"
     @openImageList="showImageListModal = true"
     @message="showMessage"
   />
@@ -1563,6 +1597,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
   <!-- 画像アップロードモーダル -->
   <ImageUploadModal
     :isOpen="showImageUploadModal"
+    :modelMode="modelMode"
     :isEditingMapObject="isOpenEditModal"
     @close="showImageUploadModal = false"
     @uploaded="handleImageUploaded"
@@ -1576,12 +1611,9 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
       <h2 class="modal-h2">メッセージ</h2>
       <div class="input-text-zone" v-if="isHttpsProtocol">
         <p><strong>アップロード完了。</strong></p>
-        <pre
-          :id="uploadedUniqueFileName"
-          class="hidden-code-text"
-        ><code :id="uploadedUniqueFileName">{{ uploadedUrl }}</code></pre>
+        <pre><code :id="uploadedUniqueFileName">{{ uploadedUrl }}</code></pre>
         <button id="link-copy-btn" @click="selectTextOrClipboardCopy(`${uploadedUniqueFileName}`)">
-          画像のリンクを取得
+          リンクをコピー
         </button>
       </div>
       <div class="input-text-zone" v-else>
@@ -1610,14 +1642,23 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
   <ImageListModal
     :isOpen="showImageListModal"
     :isHttps="isHttpsProtocol"
+    :isEditingMapObject="isOpenEditModal"
+    @insert="insertFileLink"
     @close="showImageListModal = false"
     @preview="handleImagePreview"
     @delete="handleImageDeleteRequest"
-    @copyPath="() => {}"
     @message="showMessage"
   />
 
   <!-- 画像プレビューモーダル -->
+  <ModelPreviewModal
+    v-if="modelPreviewName"
+    :key="modelPreviewName"
+    :filename="modelPreviewName"
+    :baseUrl="baseUrl"
+    @close="modelPreviewName = ''"
+  />
+
   <ImagePreviewModal
     :isOpen="imagePreviewModal"
     :imageSrc="imagePreviewFilename"
@@ -1978,6 +2019,9 @@ pre {
 pre code,
 pre tt {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
   background-color: transparent;
   border: none;
 }
@@ -1993,10 +2037,6 @@ pre tt {
   border: 1px;
   border-radius: 8px;
   margin: 5px 5px 10px 5px;
-}
-
-.hidden-code-text {
-  display: none;
 }
 
 table {

@@ -1,5 +1,7 @@
 #[allow(dead_code)]
 mod common;
+#[path = "common/glb.rs"]
+mod glb;
 
 use axum::{
     Json, Router,
@@ -449,6 +451,18 @@ async fn owner_can_enable_form_and_public_user_can_only_append() {
     )
     .await;
     assert_eq!(invalid_date, StatusCode::BAD_REQUEST);
+    // メディア登録で有効な GLB でも、公開フォームの PNG 画像欄には登録できない。
+    let disguised_glb = post_form(
+        &app,
+        &public_id,
+        json!({
+            "password": "secret123",
+            "values": { "comment": "画像形式の検証", "reported_on": "2026-08-01" }
+        }),
+        Some(&glb::triangle_glb(|_| {})),
+    )
+    .await;
+    assert_eq!(disguised_glb, StatusCode::BAD_REQUEST);
     let image_count_after_invalid: i64 = sqlx::query_scalar(
         r#"
         SELECT

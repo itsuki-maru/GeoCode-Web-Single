@@ -2,7 +2,7 @@
 
 ## 1. 対象
 
-Tera HTMLから読み込むTypeScript/ES Modulesを管理する。Vueアプリではなく、Leaflet地図、公開入力フォーム、画像プレビューをDOM上で動作させる。
+Tera HTMLから読み込むTypeScript/ES Modulesを管理する。Leaflet地図、公開入力フォーム、画像プレビュー、3D空間ビューアをDOM上で動作させる。
 
 関連: [全体構成・配布](../SPECIFICATION.md)、[TeraのデータとURL](../../src/templates/SPECIFICATION.md)、[PC UI](../frontend/SPECIFICATION.md)、[モバイル UI](../frontend-mobile/SPECIFICATION.md)、[機能詳細](../../SPECIFICATION.md)。
 
@@ -21,11 +21,18 @@ template-scripts/
 │   │   └── print/           印刷プレビュー・CSS
 │   ├── live-map/            公開レイヤ、タイル、操作UI
 │   ├── marker-form/         フォーム型・初期化・画像縮小
+│   ├── media/               PC・モバイルで共用する登録画面・ファイル一覧・3Dリンク生成
+│   ├── spz-viewer/          SPZの検査・参照・取得・描画
+│   ├── glb-viewer/          GLBの検査・取得・描画・操作
+│   ├── viewer/              3D専用画面のライフサイクル、保存名検査、HTTP取得、プレビュー
 │   └── dom.ts               DOM補助
 ├── tests/                   Vitestテスト
+├── prototypes/glb-viewer/   ローカルGLBの検証用ビューア（本体の配布対象外）
 ├── vite.config.ts           entry生成・出力規則
 └── dist/                    生成JS・CSS・manifest
 ```
+
+Scaniverse のメッシュ（GLB）の確認手順は[GLB検証用ビューア](prototypes/glb-viewer/README.md)を参照。検証用ビューアは端末内のファイルを開く。GeoCode-Webの専用画面は[登録API](../../docs/FILE_MANAGEMENT.md#3d空間の登録閲覧)で保存したGLBを取得する。
 
 ### 共通地図処理の探し方
 
@@ -58,8 +65,10 @@ template-scripts/
 | `live-map`             | `entries/live-map.ts`             | `/assets/template-live-map.js`             |
 | `marker-form`          | `entries/marker-form.ts`          | `/assets/template-marker-form.js`          |
 | `image-preview`        | `entries/image-preview.ts`        | `/assets/template-image-preview.js`        |
+| `spz-viewer`           | `entries/spz-viewer.ts`           | `/assets/template-spz-viewer.js`           |
+| `glb-viewer`           | `entries/glb-viewer.ts`           | `/assets/template-glb-viewer.js`           |
 
-Vite出力はES2022、`dist/`、manifestは `template-manifest.json`。entry名は固定、共有chunkは `template-[name]-[hash].js`、資材は `template-[name]-[hash][extname]`。entry以外の生成物も必要なため、配布時はdist全体をコピーする。
+Vite出力はES2022、`dist/`、manifestは `template-manifest.json`。entry名は固定、共有chunkは `template-[name]-[hash].js`、資材は `template-[name]-[hash][extname]`。Teraから直接参照する3D空間用CSSは `template-spz-viewer.css` と `template-glb-viewer.css` に固定する。entry以外の生成物も必要なため、配布時はdist全体をコピーする。
 
 ### 3.1 編集画面の仮想entry
 
@@ -83,6 +92,8 @@ Leafletの `L`、marked、filterXSS等はTera HTMLが先に読み込む。npm管
 | `window.__GEOCODE_LIVE_MAP_BOOTSTRAP__` | 位置共有                   | publicId、tileServers、tileOverlays、isCheckOverlay、publishedLayers                                  |
 | `window.__GEOCODE_MARKER_FORM__`        | マーカー・図形公開フォーム | schema、submissionPath、isPasswordProtected。詳細は [フォームbootstrap](src/marker-form/bootstrap.ts) |
 | HTMLのDOM・属性                         | 画像プレビュー             | Teraで設定された画像URL等                                                                             |
+| `body[data-spz-filename]`                 | 3D空間ビューア             | 認可済みのSPZ保存名                                                                                  |
+| `body[data-glb-filename]`                 | 3D空間ビューア             | 認可済みのGLB保存名                                                                                  |
 
 [types.ts](src/map/types.ts) では、編集画面の `shapes` と別画面の `shapes` は配列、一時共有はIDをキーにしたオブジェクトである。各画面のpage値、selectedLayer、isMaster、markerId、isCluster、isChecked、isMapUiHiddenなども異なる。
 
@@ -93,6 +104,13 @@ Leafletの `L`、marked、filterXSS等はTera HTMLが先に読み込む。npm管
 Tera変数の正本とJSON埋め込み処理は [テンプレート仕様](../../src/templates/SPECIFICATION.md) を参照。
 
 ## 5. ページ別動作
+
+- **3D空間ビューア**は [SPZ](src/entries/spz-viewer.ts) と [GLB](src/entries/glb-viewer.ts) の専用画面でのみ Three.js を読み込む。[共通処理](src/viewer/)で形式と保存名を確認し、同一オリジンから1回だけ取得する。親に `{形式}-viewer-ready`、終了時に `{形式}-viewer-close` と保存名を通知する。閉じる操作やページ離脱で通信を中断し、描画資源を解放する。
+  - 両形式で[共通スタイル](src/viewer/viewer.css)を使用する。画面全体を描画領域とし、右上に「閉じる」ボタンを重ねる。ヘッダーやファイル情報は表示しない。アプリの[アイコン](../frontend/public/icon-192x192.png)はビルド時に埋め込み、ブラウザのタブに表示する。
+  - SPZは先頭8 KiBまでを検査して、先頭を含むストリームをSparkへ渡す。[SPZの試験手順](../../docs/SPZ_VIEWER_IMPLEMENTATION_PLAN.md)を参照。
+  - GLBは先頭12バイトの宣言長を検査し、100 MiB以下のデータを1つのバッファに受信する。埋め込み画像・参照先の検査後にGLTFLoaderへ渡す。ローカルのファイル選択とサンプルは試作に限定する。[GLBの試験手順](../../docs/GLB_VIEWER_IMPLEMENTATION_PLAN.md)を参照。
+- **登録画面・一覧**は [共通のVueコンポーネント](src/media/) を各アプリでビルドし、各アプリの `@/` からストア、APIクライアント、共通UIを参照する。[登録前検査](src/media/upload-ui.ts)でSPZ・GLBの形式を確認し、選択時と送信直前に公開設定を取得する。GLBではBINの全体を読み込まずに三角形数・テクスチャ数を集計する。[一覧のプレビュー](src/media/ModelPreviewModal.vue)は保存名に対応する専用画面をiframeで開き、オリジン・ウィンドウ・保存名・形式を照合した起動と終了の通知を受け取る。
+- **マーカーからの3D表示**は[共通のリンク判定](src/map/common/content-actions.ts)を使い、最新の本文がSPZまたはGLBの正規リンク1件だけの場合に利用者のクリック・タップで直接開く。複数リンク、説明文との併記、図形メモはポップアップで選ぶ。[起動処理](src/map/common/model-preview.ts)は埋め込み地図では親画面に通知し、一時共有地図では[地図内のダイアログ](src/viewer/standalone-preview.ts)を開く。公開ライブ地図は別タブで開く通常リンクを使う。
 
 - **編集地図**: マーカー・図形の作成、移動・編集、削除、計測など。fetchによる更新、トークン更新と親画面通知を持つ。
 - **別画面・一時共有**: `initializeReadOnlyMapPage` が地図を組み立て、表示・検索・計測を提供する。編集用の保存操作を共有しない。
@@ -137,6 +155,8 @@ Tera変数の正本とJSON埋め込み処理は [テンプレート仕様](../..
 | `callParentLoginRedirect` | message。ログイン画面への遷移要求                                                        |
 | `callParentFunction`      | messageに画像URL等。PC用画像表示                                                         |
 | `callParentImagePreview`  | messageに画像URL等。モバイル用画像表示                                                   |
+| `openSpzViewer`           | filenameに正規のSPZ保存名。PC・モバイルの通常地図とPC全画面地図で使用                     |
+| `openGlbViewer`           | filenameに正規のGLB保存名。PC・モバイルの通常地図とPC全画面地図で使用                     |
 | `userLocationUpdate`      | position。現在位置共有への連携                                                           |
 | `userLocationError`       | code。位置情報取得失敗                                                                   |
 | `printOpen`               | PCの印刷開始                                                                             |

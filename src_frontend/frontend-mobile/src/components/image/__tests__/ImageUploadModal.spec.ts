@@ -1,13 +1,15 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { glbFile } from "../../../../../template-scripts/tests/glb-upload-fixture";
 
 const deps = vi.hoisted(() => ({
   post: vi.fn(),
+  get: vi.fn(),
   resize: vi.fn(),
   poster: vi.fn(),
   refresh: vi.fn(),
 }));
-vi.mock("@/axiosClient", () => ({ default: { post: deps.post } }));
+vi.mock("@/axiosClient", () => ({ default: { post: deps.post, get: deps.get } }));
 vi.mock("@/composables/useImageResize", () => ({
   useImageResize: () => ({ resizeImageWithCanvas: deps.resize }),
 }));
@@ -17,7 +19,7 @@ vi.mock("@/composables/useVideoPoster", () => ({
 vi.mock("@/stores/images", () => ({ useImageStore: () => ({ initList: deps.refresh }) }));
 vi.mock("@/settingMobile", () => ({ baseUrl: "https://app.example.test" }));
 import Modal from "../ImageUploadModal.vue";
-import { imageUploadUrl } from "@/router/urls";
+import { imageUploadUrl, getUserInfoUrl } from "@/router/urls";
 
 const mobile = true;
 enableAutoUnmount(afterEach);
@@ -63,7 +65,7 @@ describe("asset upload validation, lifecycle and output", () => {
     const wrapper = render();
     expect(button(wrapper).element.disabled).toBe(true);
     await select(wrapper);
-    expect(wrapper.emitted("message")).toContainEqual(["画像ファイルを選択してください。"]);
+    expect(wrapper.emitted("message")).toContainEqual(["ファイルを選択してください。"]);
     expect(deps.post).not.toHaveBeenCalled();
   });
   it.each(["application/x-msdownload", "text/html", ""])(
@@ -219,6 +221,232 @@ describe("asset upload validation, lifecycle and output", () => {
       expect(wrapper.emitted("showUploadedUrl")).toEqual([
         ["![photo.png](https://app.example.test/static/images/saved.png)", "saved.png"],
       ]);
+    });
+  }
+});
+
+// ヘッダー検査だけを通るNGSP v4。ストリームの検証はサーバーが行う。
+const savedSpz = "0193e3d2-f100-7203-b850-aa219080a1c2.spz";
+const savedGlb = "0193e3d2-f100-7203-b850-aa219080a1c2.glb";
+function spzFile(type = "", name = "室内.SpZ", points = 12_345) {
+  const bytes = new Uint8Array(2048);
+  bytes.set([78, 71, 83, 80, 4, 0, 0, 0, 0, 0, 0, 0, 0, 12, 0, 5, 32]);
+  new DataView(bytes.buffer).setUint32(8, points, true);
+  return new File([bytes], name, { type });
+}
+
+describe("3D空間の登録", () => {
+  beforeEach(() => {
+    deps.get.mockResolvedValue({ data: { is_private: true } });
+    deps.post.mockResolvedValue({ data: { uuid_filename: savedSpz } });
+  });
+
+  it.each([
+    ["spz", "", false],
+    ["spz", "application/octet-stream", true],
+    ["spz", "image/png", false],
+    ["glb", "", true],
+    ["glb", "application/octet-stream", false],
+    ["glb", "model/gltf-binary", true],
+    ["glb", "image/png", false],
+  ] as const)(
+    "%sをMIME '%s' に依存せずそのまま送信する（3D専用 %s）",
+    async (kind, type, modelMode) => {
+      const wrapper = render();
+      await wrapper.setProps({ modelMode });
+      const accept = wrapper.get('input[type="file"]').attributes("accept");
+      expect(accept).toContain(".glb");
+      expect(accept).toContain(".spz");
+      expect(accept.includes("image/png")).toBe(!modelMode);
+      const file =
+        kind === "glb" ? glbFile(type, "玄関.1[東].GLB") : spzFile(type, "玄関.1[東].SpZ");
+      const saved = kind === "glb" ? savedGlb : savedSpz;
+      deps.post.mockImplementationOnce(async (_url, _body, { onUploadProgress }) => {
+        onUploadProgress({ loaded: file.size, total: file.size });
+        return { data: { uuid_filename: saved } };
+      });
+      await select(wrapper, file);
+      expect(deps.get).toHaveBeenCalledWith(
+        getUserInfoUrl,
+        expect.objectContaining({ fetchOptions: { cache: "no-store" } }),
+      );
+      expect(wrapper.text()).toContain(file.name);
+      const meta = wrapper.get(".summary-meta").text();
+      if (kind === "glb") {
+        expect(meta).toContain("GLB 2.0");
+        expect(meta).toContain("三角形 1");
+        expect(meta).toContain("テクスチャ 0");
+      } else {
+        expect(meta).toContain("12,345 点");
+        expect(meta).toContain("SPZ v4");
+        expect(meta).toContain("2 KB");
+      }
+      expect(wrapper.text()).not.toContain("公開");
+      expect(deps.resize).not.toHaveBeenCalled();
+      expect(deps.poster).not.toHaveBeenCalled();
+      expect(wrapper.text()).not.toContain("リンクの表示名");
+      expect(wrapper.find('input[type="text"]').exists()).toBe(false);
+      await upload(wrapper);
+      const payload = deps.post.mock.calls[0]![1] as FormData;
+      expect(deps.get).toHaveBeenCalledTimes(2);
+      expect(payload.get("asset_kind")).toBe(kind);
+      expect(payload.get("upload_file")).toBe(file);
+      expect(payload.has("poster_file")).toBe(false);
+      expect(wrapper.emitted("uploadProgressChange")?.at(-2)?.[0]).toMatchObject({
+        phase: "finalizing",
+        message: `${kind.toUpperCase()}のデータを検査して保存しています。`,
+      });
+      expect(wrapper.emitted("uploaded")).toEqual([
+        [`[3D空間を開く（玄関.1\\[東\\]）](/images/${kind}/${saved})`, saved],
+      ]);
+      expect(wrapper.emitted("uploadProgressChange")?.at(-1)?.[0]).toMatchObject({ isOpen: false });
+      expect(button(wrapper).element.disabled).toBe(true);
+    },
+  );
+
+  it.each([
+    { maxTouchPoints: 5, userAgent: "Macintosh" },
+    { maxTouchPoints: 0, userAgent: "iPad" },
+    { maxTouchPoints: 0, userAgent: "iPhone" },
+  ])("タッチ端末・iOSでは拡張子を絞り込まない（$userAgent）", async (device) => {
+    vi.stubGlobal("navigator", device);
+    try {
+      const wrapper = render();
+      expect(wrapper.get('input[type="file"]').attributes("accept")).toBeUndefined();
+      await wrapper.setProps({ modelMode: true });
+      expect(wrapper.get('input[type="file"]').attributes("accept")).toBeUndefined();
+      await select(wrapper, file());
+      expect(button(wrapper).element.disabled).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("選択した形式と保存名が異なる場合はリンクを挿入しない", async () => {
+    const wrapper = render();
+    await select(wrapper, glbFile());
+    await upload(wrapper);
+    expect(wrapper.emitted("uploaded")).toBeUndefined();
+    expect(wrapper.get('[role="alert"]').text()).toContain("保存名");
+    expect(button(wrapper).element.disabled).toBe(true);
+  });
+
+  it("3D空間の選択では他形式・不正なヘッダー・上限超過を拒否する", async () => {
+    const wrapper = render();
+    await wrapper.setProps({ modelMode: true });
+    expect(wrapper.text()).toContain("3D空間の追加");
+    await select(wrapper);
+    expect(wrapper.emitted("message")).toContainEqual(["SPZまたはGLBファイルを選択してください。"]);
+    await select(wrapper, file());
+    expect(deps.resize).not.toHaveBeenCalled();
+    await select(wrapper, file("", "broken.glb"));
+    expect(wrapper.get('[role="alert"]').text()).toContain("GLB");
+    const oversized = glbFile();
+    Object.defineProperty(oversized, "size", { value: 100 * 1024 ** 2 + 1 });
+    await select(wrapper, oversized);
+    expect(wrapper.get('[role="alert"]').text()).toContain("100 MiB");
+    await select(wrapper, file("", "broken.spz"));
+    expect(wrapper.get('[role="alert"]').text()).toContain("SPZ形式");
+    await select(wrapper, spzFile("", "big.spz", 5_000_001));
+    expect(wrapper.get('[role="alert"]').text()).toContain("500万点");
+    expect(deps.get).not.toHaveBeenCalled();
+    expect(button(wrapper).element.disabled).toBe(true);
+  });
+
+  it.each(["spz", "glb"])("%sを公開アカウントで選んでも設定状況を表示しない", async (kind) => {
+    deps.get.mockResolvedValue({ data: { is_private: false } });
+    const wrapper = render();
+    await select(wrapper, kind === "glb" ? glbFile() : spzFile());
+    expect(button(wrapper).element.disabled).toBe(false);
+    expect(wrapper.text()).not.toContain("公開");
+    expect(wrapper.text()).not.toContain("マーカーを保存する前");
+  });
+
+  it.each(["spz", "glb"])(
+    "%sの公開範囲の確認失敗と直前の変更では登録を保留し、確認後に再試行できる",
+    async (kind) => {
+      const wrapper = render();
+      const saved = kind === "glb" ? savedGlb : savedSpz;
+      deps.post.mockResolvedValueOnce({ data: { uuid_filename: saved } });
+      deps.get.mockRejectedValueOnce(new Error("network error"));
+      await select(wrapper, kind === "glb" ? glbFile() : spzFile());
+      expect(button(wrapper).element.disabled).toBe(true);
+      expect(wrapper.get('[role="alert"]').text()).toContain("公開範囲を確認できませんでした");
+      await wrapper.get(".spz-retry").trigger("click");
+      await flushPromises();
+      expect(button(wrapper).element.disabled).toBe(false);
+      expect(wrapper.text()).not.toContain("公開");
+      deps.get.mockRejectedValueOnce(new Error("network error"));
+      await upload(wrapper);
+      expect(deps.post).not.toHaveBeenCalled();
+      expect(button(wrapper).element.disabled).toBe(true);
+      await wrapper.get(".spz-retry").trigger("click");
+      await flushPromises();
+      deps.get.mockResolvedValue({ data: { is_private: false } });
+      await upload(wrapper);
+      expect(deps.post).not.toHaveBeenCalled();
+      expect(wrapper.text()).not.toContain("マーカーを保存する前");
+      expect(wrapper.get('[role="alert"]').text()).toContain("公開範囲が変更");
+      await upload(wrapper);
+      expect(wrapper.emitted("uploaded")?.[0]?.[0]).toBe(
+        `[3D空間を開く（室内）](/images/${kind}/${saved})`,
+      );
+    },
+  );
+
+  it("選択し直した後は前の公開範囲の応答で状態を上書きしない", async () => {
+    const wrapper = render();
+    let resolve!: (value: unknown) => void;
+    deps.get.mockReturnValueOnce(
+      new Promise((res) => {
+        resolve = res;
+      }),
+    );
+    await select(wrapper, glbFile());
+    expect(button(wrapper).element.disabled).toBe(true);
+    expect(button(wrapper).text()).toBe("確認中...");
+    await select(wrapper, spzFile("", "別の部屋.spz"));
+    resolve({ data: { is_private: false } });
+    await flushPromises();
+    expect(button(wrapper).element.disabled).toBe(false);
+    deps.get.mockResolvedValueOnce({ data: { is_private: false } });
+    await upload(wrapper);
+    expect(deps.post).not.toHaveBeenCalled();
+    expect(wrapper.get('[role="alert"]').text()).toContain("公開範囲が変更");
+    expect(wrapper.text()).toContain("別の部屋.spz");
+    await wrapper.setProps({ isOpen: false });
+    expect(wrapper.text()).not.toContain("別の部屋.spz");
+  });
+
+  it("サーバー側のエラー後も同じSPZを再送して元のファイル名でリンクを作る", async () => {
+    const wrapper = render();
+    deps.post.mockRejectedValueOnce({
+      response: { status: 429, data: { error: "too many requests: SPZを検査中です。" } },
+    });
+    await select(wrapper, spzFile("", "入口.spz"));
+    await upload(wrapper);
+    expect(wrapper.get('[role="alert"]').text()).toBe("SPZを検査中です。");
+    expect(button(wrapper).element.disabled).toBe(false);
+    await upload(wrapper);
+    expect(deps.post).toHaveBeenCalledTimes(2);
+    expect(wrapper.emitted("uploaded")?.[0]?.[0]).toBe(
+      `[3D空間を開く（入口）](/images/spz/${savedSpz})`,
+    );
+  });
+
+  if (!mobile) {
+    it("クリップボードを拒否されたときも手動コピー用のSPZリンクを出す", async () => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText: vi.fn().mockRejectedValue(new Error("permission")) },
+        configurable: true,
+      });
+      const wrapper = render(false);
+      await select(wrapper, spzFile());
+      await upload(wrapper);
+      expect(wrapper.emitted("showUploadedUrl")).toEqual([
+        [`[3D空間を開く（室内）](/images/spz/${savedSpz})`, savedSpz],
+      ]);
+      expect(deps.post).toHaveBeenCalledOnce();
     });
   }
 });

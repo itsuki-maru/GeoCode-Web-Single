@@ -15,6 +15,10 @@ import { useShapeStore } from "@/stores/shapes";
 import { useLayersStore } from "@/stores/layers";
 import type { MapObjectUpdatePayload, ShapeGeoJson } from "@/interface";
 import { assetsUrl } from "@/settingMobile";
+import {
+  createEditorTools,
+  type EditorTool,
+} from "../../../../template-scripts/src/map/common/editor-tools";
 
 const props = defineProps<{
   isOpen: boolean;
@@ -27,6 +31,7 @@ const emit = defineEmits<{
   close: [];
   updated: [payload: MapObjectUpdatePayload, previousLayerId: string];
   openImageUpload: [];
+  openModelUpload: [];
   openImageList: [];
   message: [text: string];
 }>();
@@ -470,44 +475,6 @@ const insertUploadedMarkdown = (markdownLink: string) => {
   insertMarkdown(markdownLink);
 };
 
-const editorTools = [
-  {
-    label: "ファイル追加",
-    title: "ファイルの追加",
-    icon: "smartphone_line24.png",
-    action: "upload",
-  },
-  { label: "ファイル一覧", title: "ファイル一覧", icon: "documents_line24.png", action: "files" },
-  { label: "見出し", title: "## を挿入", icon: "format_h2_24.png", markdown: "## " },
-  { label: "小見出し", title: "### を挿入", icon: "format_h3_24.png", markdown: "### " },
-  { label: "箇条書き", title: "- を挿入", icon: "format_list_bulleted_24.png", markdown: "- " },
-  { label: "番号付き", title: "1. を挿入", icon: "format_list_numbered_24.png", markdown: "1. " },
-  { label: "太字", title: "** を挿入", icon: "format_bold_24.png", markdown: "**" },
-  {
-    label: "リンク",
-    title: "[ Title ]( URL )を挿入",
-    icon: "link_24.png",
-    markdown: "[ Title ]( URL )",
-  },
-  {
-    label: "折りたたみ",
-    title: ":::details を挿入",
-    icon: "more_24.png",
-    markdown: ":::details タイトル\n非表示にする内容\n:::",
-  },
-  {
-    label: "補足",
-    title: ":::note を挿入",
-    icon: "info_24.png",
-    markdown: ":::note タイトル\n内容\n:::",
-  },
-  {
-    label: "注意",
-    title: ":::warning を挿入",
-    icon: "warning_24.png",
-    markdown: ":::warning タイトル\n内容\n:::",
-  },
-];
 const textEditingDisabled = computed(
   () =>
     inputRestricted.value ||
@@ -515,11 +482,13 @@ const textEditingDisabled = computed(
     !!bodyInfo.value?.sync_required ||
     !!bodyError.value,
 );
-const runEditorTool = (tool: (typeof editorTools)[number]) => {
+const editorTools = computed(() => createEditorTools(assetsUrl, !textEditingDisabled.value));
+const runEditorTool = (tool: EditorTool) => {
   if (textEditingDisabled.value || updateBusy.value) return;
-  if (tool.action === "upload") emit("openImageUpload");
-  else if (tool.action === "files") emit("openImageList");
-  else if (tool.markdown) insertMarkdown(tool.markdown);
+  if ("markdown" in tool) insertMarkdown(tool.markdown);
+  else if (tool.action === "upload") emit("openImageUpload");
+  else if (tool.action === "model") emit("openModelUpload");
+  else emit("openImageList");
 };
 
 defineExpose({ insertUploadedMarkdown });
@@ -696,9 +665,7 @@ defineExpose({ insertUploadedMarkdown });
                 class="btn-function-image-editor"
                 :title="tool.title"
               >
-                <img :src="`${assetsUrl}${tool.icon}`" class="input-tools-img" alt="" /><span>{{
-                  tool.label
-                }}</span>
+                <img :src="tool.icon" class="input-tools-img" alt="" /><span>{{ tool.label }}</span>
               </button>
             </div>
           </details>

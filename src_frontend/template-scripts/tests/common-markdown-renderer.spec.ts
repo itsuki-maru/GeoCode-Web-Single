@@ -62,6 +62,23 @@ describe("map common Markdown renderer", () => {
     expect(renderer.link({ href: "/internal" })).toBe('<a href="/internal">link</a>');
   });
 
+  it.each(["spz", "glb"])(
+    "%s は通常リンクを残し、同じパスの外部URLには専用操作を付けない",
+    (format) => {
+      const { renderer } = installRenderer();
+      const path = `/images/${format}/0193e3d2-f100-7203-b850-aa219080a1c2.${format}`;
+      const html = renderer.link({ href: path });
+      expect(html).toContain(`class="markdown-${format}-link"`);
+      expect(html).toContain(`href="${path}"`);
+      expect(html).toContain('target="_blank"');
+      expect(html).toContain('rel="noopener noreferrer"');
+      expect(html).not.toContain("<iframe");
+      expect(renderer.link({ href: "https://other.test" + path })).not.toContain(
+        `markdown-${format}-link`,
+      );
+    },
+  );
+
   it("provides the established XSS allowlist", () => {
     const options = createMapXssOptions();
 

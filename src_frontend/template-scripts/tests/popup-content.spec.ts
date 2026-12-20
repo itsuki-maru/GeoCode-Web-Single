@@ -68,6 +68,46 @@ afterEach(() => {
   document.body.classList.remove("map-mobile-controls");
 });
 describe("owner popup content selector", () => {
+  it.each(["spz", "glb"])(
+    "%s のリンクと閉じる操作を覆うパネルだけを隠し、移動・終了時に元に戻す",
+    (format) => {
+      const container = document.createElement("div");
+      container.innerHTML =
+        '<div class="leaflet-top"><div class="leaflet-control"></div><div class="leaflet-control"></div></div>';
+      const [left, right] = container.querySelectorAll<HTMLElement>(".leaflet-control");
+      vi.spyOn(left, "getBoundingClientRect").mockReturnValue(
+        DOMRect.fromRect({ x: 0, y: 0, width: 80, height: 120 }),
+      );
+      vi.spyOn(right, "getBoundingClientRect").mockReturnValue(
+        DOMRect.fromRect({ x: 320, y: 0, width: 80, height: 120 }),
+      );
+      const f = fixture({}, container);
+      let x = 180;
+      vi.spyOn(f.host, "getBoundingClientRect").mockImplementation(() =>
+        DOMRect.fromRect({ x, y: 80, width: 160, height: 120 }),
+      );
+      f.open(
+        "marker",
+        `[3D空間を開く](/images/${format}/0193e3d2-f100-7203-b850-aa219080a1c2.${format})`,
+      );
+      expect(container.querySelector(".model-popup-overlap")).toBeNull();
+      const body = f.host.querySelector(".popup-content-body")!;
+      body.innerHTML = `<a class="markdown-${format}-link">3D空間を開く</a>`;
+      body.dispatchEvent(new Event("geocode:contentchange", { bubbles: true }));
+      expect(left.classList.contains("model-popup-overlap")).toBe(false);
+      expect(right.classList.contains("model-popup-overlap")).toBe(true);
+      x = 20;
+      f.handlers.moveend({});
+      expect(left.classList.contains("model-popup-overlap")).toBe(true);
+      expect(right.classList.contains("model-popup-overlap")).toBe(false);
+      f.handlers.popupclose({ popup: f.popup });
+      expect(container.querySelector(".model-popup-overlap")).toBeNull();
+      expect(f.handlers.moveend).toBeUndefined();
+      f.open("marker", "通常の本文");
+      expect(f.handlers.moveend).toBeUndefined();
+    },
+  );
+
   it("links to the stored marker position without a route search runtime", () => {
     let marker = { latitude: 36.25, longitude: 140.75 };
     const getMarkerRecord = vi.fn(() => marker);

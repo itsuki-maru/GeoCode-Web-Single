@@ -1,0 +1,47 @@
+<div id="tools" role="group" aria-label="視点と表示">
+  <button id="zoom-out" title="縮小" aria-label="縮小">
+    <svg viewBox="0 0 24 24"><path d="M5 12h14" /></svg>
+  </button>
+  <button id="zoom-in" title="拡大" aria-label="拡大">
+    <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg>
+  </button>
+  <i></i>
+  <button id="reset" title="初期視点に戻す（R）" aria-label="初期視点に戻す">
+    <svg viewBox="0 0 24 24">
+      <path
+        d="M8 3H5a2 2 0 0 0-2 2v3m0 8v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3m0-8V5a2 2 0 0 0-2-2h-3"
+      />
+      <circle cx="12" cy="12" r="3.5" />
+    </svg>
+  </button>
+  <button id="rotate" title="自動回転" aria-label="自動回転" aria-pressed="false">
+    <svg viewBox="0 0 24 24">
+      <path
+        d="M16 17c4-1 6-2.6 6-5.1 0-3.3-4.4-5.7-10-5.7S2 8.6 2 11.9c0 2.7 3.1 5 9 5.5M8 14l3.5 3.5L8 21"
+      />
+    </svg>
+  </button>
+  <i></i>
+  <button
+    id="wireframe"
+    title="ワイヤーフレーム"
+    aria-label="ワイヤーフレーム"
+    aria-pressed="false"
+  >
+    <svg viewBox="0 0 24 24">
+      <path d="m12 2 9 5v10l-9 5-9-5V7zm0 10 9-5m-9 5L3 7m9 5v10M3 17l9-5 9 5M12 2v10" />
+    </svg>
+  </button>
+  <button id="grid" title="グリッド" aria-label="グリッド" aria-pressed="true">
+    <svg viewBox="0 0 24 24">
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M9 3v18M15 3v18M3 9h18M3 15h18" />
+    </svg>
+  </button>
+  <button id="theme" title="背景の明暗を切り替え" aria-label="暗い背景" aria-pressed="false">
+    <svg viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9" />
+      <path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z" />
+    </svg>
+  </button>
+</div>

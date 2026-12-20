@@ -1,3 +1,20 @@
+export {
+  inspectSpzUpload,
+  isSavedSPZ,
+  isSPZ,
+  spzDisplayName,
+  spzMarkdown,
+  spzViewerPath,
+} from "../../../template-scripts/src/spz-viewer/media";
+export {
+  inspectGlbUpload,
+  modelDisplayName,
+  modelFormat,
+  modelMarkdown,
+  modelViewer,
+  savedModelFormat,
+} from "../../../template-scripts/src/media/model";
+
 export const ALLOWED_MIME_TYPES = [
   "image/jpeg",
   "image/png",

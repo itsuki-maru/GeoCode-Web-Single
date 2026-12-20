@@ -16,6 +16,8 @@ pub enum FileAllowExtension {
     Pdf,
     Mp4,
     MP4,
+    Spz,
+    Glb,
     Invalid(String),
 }
 
@@ -35,6 +37,8 @@ impl fmt::Display for FileAllowExtension {
             FileAllowExtension::Pdf => write!(f, "pdf"),
             FileAllowExtension::Mp4 => write!(f, "mp4"),
             FileAllowExtension::MP4 => write!(f, "MP4"),
+            FileAllowExtension::Spz => write!(f, "spz"),
+            FileAllowExtension::Glb => write!(f, "glb"),
             FileAllowExtension::Invalid(ref ext) => write!(f, "Invalid extension: {}", ext),
         }
     }
@@ -58,6 +62,8 @@ impl FromStr for FileAllowExtension {
             "pdf" => Ok(FileAllowExtension::Pdf),
             "mp4" => Ok(FileAllowExtension::Mp4),
             "MP4" => Ok(FileAllowExtension::MP4),
+            ext if ext.eq_ignore_ascii_case("spz") => Ok(FileAllowExtension::Spz),
+            ext if ext.eq_ignore_ascii_case("glb") => Ok(FileAllowExtension::Glb),
             ext => Ok(FileAllowExtension::Invalid(ext.to_string())),
         }
     }

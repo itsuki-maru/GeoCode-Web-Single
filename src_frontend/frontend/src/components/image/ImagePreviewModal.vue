@@ -26,6 +26,10 @@ const emit = defineEmits<{
 
 const imageStore = useImageStore();
 const showDeleteConfirm = ref(false);
+// 一覧の削除ボタンからはプレビューを生成せず、そのまま削除確認へ進む。
+const deleteOnly = computed(
+  () => props.isOpen && !props.readOnly && !!props.imageId && !props.imageFilename,
+);
 const imageUrl = computed(() => {
   if (!props.imageFilename) return "";
   const prefix = props.readOnly ? baseUrl : `${baseUrl}/static/images/`;
@@ -69,7 +73,7 @@ const onDelete = async (): Promise<void> => {
 </script>
 
 <template>
-  <BaseModal :isOpen="isOpen" :zIndex="readOnly ? 15 : 2" @close="emit('close')">
+  <BaseModal :isOpen="isOpen && !deleteOnly" :zIndex="readOnly ? 15 : 2" @close="emit('close')">
     <div class="preview-content">
       <div v-if="imageUrl" class="image-preview">
         <video v-if="isMP4(imageFilename)" controls :src="imageUrl" id="img-preview"></video>
@@ -83,11 +87,11 @@ const onDelete = async (): Promise<void> => {
   </BaseModal>
 
   <ConfirmModal
-    :isOpen="showDeleteConfirm"
+    :isOpen="deleteOnly || showDeleteConfirm"
     title="削除の確認"
     message="本当にこのデータを削除しますか？"
     @confirm="onDelete"
-    @cancel="showDeleteConfirm = false"
+    @cancel="deleteOnly ? emit('close') : (showDeleteConfirm = false)"
   />
 </template>
 

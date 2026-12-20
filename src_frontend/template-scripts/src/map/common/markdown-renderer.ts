@@ -1,3 +1,4 @@
+import { renderModelLink } from "./content-actions";
 import { renderCameraImage } from "./mjpeg-camera";
 import { createMapXssOptions, type MapXssOptions } from "./markdown-sanitizer";
 export { createMapXssOptions, type MapXssOptions } from "./markdown-sanitizer";
@@ -72,6 +73,8 @@ export function installMapMarkdownRenderer({
     const href = token.href;
     const html = originalLinkRenderer(token);
     if (!href) return html;
+    const modelLink = renderModelLink(href, html);
+    if (modelLink) return modelLink;
 
     const isExternal = /^https?:\/\//.test(href);
     const isPdfHref = isPdf(href);

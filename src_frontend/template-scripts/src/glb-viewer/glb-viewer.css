@@ -1,0 +1,24 @@
+@import "../viewer/viewer.css";
+
+#viewer.dark {
+  background: #59595e;
+}
+#axes {
+  position: relative;
+  justify-self: center;
+  width: 88px;
+  height: 88px;
+  pointer-events: none;
+  stroke: none;
+}
+#axes text {
+  font: bold 13px sans-serif;
+  fill: white;
+  text-anchor: middle;
+}
+@media (max-width: 640px), (max-height: 520px) {
+  #axes {
+    width: 66px;
+    height: 66px;
+  }
+}

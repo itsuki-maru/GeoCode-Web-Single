@@ -31,6 +31,19 @@ async function confirmDelete(wrapper: ReturnType<typeof render>) {
   await flushPromises();
 }
 
+it("一覧からの削除はファイルを読み込まず、確認後だけ実行する", async () => {
+  const wrapper = render({ imageFilename: "" });
+  expect(wrapper.find("img, video").exists()).toBe(false);
+  const confirm = wrapper.getComponent(Confirm);
+  expect(confirm.props("isOpen")).toBe(true);
+  expect(deps.remove).not.toHaveBeenCalled();
+  confirm.vm.$emit("confirm");
+  await flushPromises();
+  expect(deps.remove).toHaveBeenCalledWith(imageDeleteUrl + "/image-7");
+  expect(deps.deleteImage).toHaveBeenCalledWith("image-7");
+  expect(wrapper.emitted("close")).toHaveLength(1);
+});
+
 describe("画像プレビューのパン・ズーム", () => {
   const marker = { readOnly: true, imageFilename: "/static/images/photo.png", imageId: "" };
   const previews = [
