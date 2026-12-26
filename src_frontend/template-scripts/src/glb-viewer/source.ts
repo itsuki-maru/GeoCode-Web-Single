@@ -1,15 +1,15 @@
 import { fetchViewerFile } from "../viewer/source";
 import { glbByteLength } from "./inspect";
 
-export const MAX_GLB_BYTES = 100 * 1024 ** 2;
-
-function checkSize(size: number) {
-  if (size > MAX_GLB_BYTES) throw new Error("GLBファイルは100 MiB以下にしてください。");
-}
-
-// Content-Length のない配信でもヘッダーを先に確認する。上限確認後に
-// 一度だけ領域を確保し、取得し直したり受信済みの全チャンクを保持したりしない。
-export async function fetchGlb(filename: string, signal: AbortSignal): Promise<ArrayBuffer> {
+// 認可時の実サイズと GLB ヘッダーの宣言長を照合してから、一度だけ領域を確保する。
+export async function fetchGlb(
+  filename: string,
+  fileSize: number,
+  signal: AbortSignal,
+): Promise<ArrayBuffer> {
+  // GLB は 12 バイトのヘッダーに全長を符号なし 32 ビット整数で格納する。
+  if (!Number.isSafeInteger(fileSize) || fileSize < 12 || fileSize > 0xffffffff)
+    throw new Error("GLBのファイルサイズが不正です。");
   const { body, headers } = await fetchViewerFile(filename, "glb", signal);
   const reader = body.getReader();
   const prefix = new Uint8Array(12);
@@ -17,7 +17,10 @@ export async function fetchGlb(filename: string, signal: AbortSignal): Promise<A
   let offset = 0;
   const mismatch = "GLBのファイルサイズがヘッダーと一致しません。";
   try {
-    checkSize(Number(headers.get("content-length")));
+    // HTTP 圧縮時は Content-Length が圧縮後の長さなので、展開済みの本文で照合する。
+    const length = headers.get("content-length");
+    if (length !== null && !headers.has("content-encoding") && Number(length) !== fileSize)
+      throw new Error(mismatch);
     while (true) {
       const { done, value } = await reader.read();
       signal.throwIfAborted();
@@ -28,10 +31,8 @@ export async function fetchGlb(filename: string, signal: AbortSignal): Promise<A
         prefix.set(part, offset);
         offset += part.byteLength;
         if (offset < prefix.length) continue;
-        const size = glbByteLength(prefix);
-        checkSize(size);
-        if (size < prefix.length) throw new Error(mismatch);
-        bytes = new Uint8Array(size);
+        if (glbByteLength(prefix) !== fileSize) throw new Error(mismatch);
+        bytes = new Uint8Array(fileSize);
         bytes.set(prefix);
         rest = value.subarray(part.length);
       }

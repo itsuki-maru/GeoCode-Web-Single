@@ -93,6 +93,37 @@ afterEach(() => {
 });
 
 describe("progressive work limits and raw details", () => {
+  it("keeps a script body hidden across a split malformed closing tag", () => {
+    const prefix = "<script>".padEnd(4096 - "</ScRiPt".length, "x");
+    const f = mount(prefix + "</ScRiPt/><p>hidden</p></script><p>visible</p>", true);
+    loadAll(f.scope);
+    expect(f.host.querySelector(".geocode-content-body")!.textContent).toBe("visible");
+  });
+
+  it.each([false, true])(
+    "keeps an unterminated comment hidden after --!> (raw HTML: %s)",
+    (raw) => {
+      const f = mount("<!-- comment --!><p>hidden</p>", raw);
+      loadAll(f.scope);
+      expect(f.host.querySelector(".geocode-content-body")!.textContent).toBe("");
+    },
+  );
+
+  it.each([1, 2, 3])(
+    "preserves comment boundaries when --!> splits after %i characters",
+    (split) => {
+      const prefix = "<!--".padEnd(4096 - split, "x");
+      const f = mount(
+        prefix + '--!><p>hidden</p>--><p title="a--!>b">visible --!> &amp; safe</p>',
+        true,
+      );
+      loadAll(f.scope);
+      expect(f.host.querySelectorAll("p")).toHaveLength(1);
+      expect(f.host.querySelector("p")!.title).toBe("a--!>b");
+      expect(f.host.querySelector("p")!.textContent).toBe("visible --!> & safe");
+    },
+  );
+
   it("keeps emoji intact at both an HTML input boundary and the text budget boundary", () => {
     const start = '<p data-padding="';
     const end = '">';

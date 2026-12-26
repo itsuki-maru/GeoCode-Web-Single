@@ -2,6 +2,81 @@ use once_cell::sync::Lazy;
 use std::env;
 use std::str::FromStr;
 
+const MIB: usize = 1024 * 1024;
+const MIN_UPLOAD_MIB: usize = 100;
+const POSTER_MIB: usize = 5;
+// 動画ポスターと multipart の境界・ヘッダーに使う容量は主ファイルと別枠にする。
+const UPLOAD_OVERHEAD_MIB: usize = POSTER_MIB + 1;
+pub(crate) const MAX_POSTER_FILE_SIZE_BYTES: usize = POSTER_MIB * MIB;
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(from = "serde_json::Value", into = "String")]
+pub struct UploadLimits {
+    file_mib: usize,
+}
+
+impl Default for UploadLimits {
+    fn default() -> Self {
+        Self {
+            file_mib: MIN_UPLOAD_MIB,
+        }
+    }
+}
+
+// 設定 JSON は他の容量設定と同じ文字列で保存し、手入力の整数も受け付ける。
+impl From<serde_json::Value> for UploadLimits {
+    fn from(value: serde_json::Value) -> Self {
+        match value {
+            serde_json::Value::String(raw) => Self::parse(&raw),
+            serde_json::Value::Number(number) => Self::parse(&number.to_string()),
+            _ => Self::invalid(),
+        }
+    }
+}
+
+impl From<UploadLimits> for String {
+    fn from(limits: UploadLimits) -> Self {
+        limits.file_mib.to_string()
+    }
+}
+
+impl UploadLimits {
+    fn invalid() -> Self {
+        // 設定 JSON はログ初期化より前に読み込まれる。
+        eprintln!("警告: max_upload_file_size_mb が不正なため {MIN_UPLOAD_MIB} MiB を使用します。");
+        Self::default()
+    }
+
+    fn parse(raw: &str) -> Self {
+        // ブラウザーの安全な整数とサーバーの usize の両方で要求全体をバイト表現できること。
+        let max_bytes = usize::try_from((1u64 << 53) - 1).unwrap_or(usize::MAX);
+        let allowed = MIN_UPLOAD_MIB..=max_bytes / MIB - UPLOAD_OVERHEAD_MIB;
+        let raw = raw.trim_ascii();
+        match raw.parse::<usize>() {
+            Ok(file_mib) if !raw.starts_with('+') && allowed.contains(&file_mib) => {
+                Self { file_mib }
+            },
+            _ => Self::invalid(),
+        }
+    }
+
+    pub fn file_mib(self) -> usize {
+        self.file_mib
+    }
+
+    pub fn file_bytes(self) -> usize {
+        self.file_mib * MIB
+    }
+
+    pub fn request_mib(self) -> usize {
+        self.file_mib + UPLOAD_OVERHEAD_MIB
+    }
+
+    pub fn request_bytes(self) -> usize {
+        self.request_mib() * MIB
+    }
+}
+
 pub struct Config {
     pub local_tiles: crate::local_tiles::config::LocalTileConfig,
     pub geocoder: crate::geocoding::GeocoderConfig,
@@ -18,6 +93,7 @@ pub struct Config {
     pub challenge_limit_start: String,
     pub images_path: String,
     pub upload_file_path: String,
+    pub upload_limits: UploadLimits,
     pub cache_control: String,
     pub secure_cookie: bool,
     pub service_name: String,
@@ -72,6 +148,9 @@ pub static CONFIG: Lazy<Config> = Lazy::new(|| Config {
         .expect("CHALLENGE_LIMIT_TIME_FAILEDCOUNT must be set."),
     images_path: env::var("IMAGE_FILES_PATH").expect("IMAGE_FILES_PATH must be set"),
     upload_file_path: env::var("UPLOAD_FILE_PATH").expect("UPLOAD_FILE_PATH must be set"),
+    upload_limits: env::var("MAX_UPLOAD_FILE_SIZE_MB")
+        .map(|raw| UploadLimits::parse(&raw))
+        .unwrap_or_default(),
     cache_control: get_cache_control_from_env().to_header_value(),
     secure_cookie: env::var("SECURE_COOKIE")
         .expect("SECURE_COOKIE must be set")

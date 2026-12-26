@@ -173,6 +173,7 @@ Redisは現在位置共有機能の必須構成ではない。接続がない場
 - `database_url`
 - `image_file_path`
 - `upload_file_path`
+- `max_upload_file_size_mb`（1ファイルの上限。MiB単位の整数またはその文字列。既定・最低は100）
 - `cache_control`
 - `secure_cookie`
 - `service_name`
@@ -431,7 +432,7 @@ JSON として不正な場合、または必須項目が欠落している場合
 - ファイルは所有者本人が閲覧でき、所有者がプライバシーモード OFF の場合はURLを知る他者も閲覧できる
 - 静的アセット配信では簡易ファイル名サニタイズを行う
 - アップロード許可拡張子は `png/jpg/jpeg/gif/webp/pdf/mp4/glb/spz`
-- 主ファイルは 100 MiB、リクエスト全体は 105 MiB まで
+- `POST /images/upload` の主ファイルは設定JSONの `max_upload_file_size_mb` まで、リクエスト全体は動画ポスターとmultipartの付加分を含めてその上限＋6 MiBまで。超過時はHTTP 413を返す。他のAPIの上限は変更しない
 - 画像は再エンコードされ、EXIF 等を除去して保存される
 - 画像アップロード時はサムネイルを生成する
 - MP4 アップロード時はフロントエンドで poster 画像を生成し、サーバーは `thumb/<uuid>.jpg` として保存する
@@ -575,7 +576,7 @@ PC・モバイルでマーカーまたは図形の更新に失敗した場合は
 ### 9.5 画像・PDF・動画・3D空間の管理
 
 - アップロード
-  - 主ファイルは最大 100 MiB
+  - PC・モバイルは `GET /app-init` の数値 `max_upload_file_size_mb` を選択時の検査と上限表示に使用する。未取得時は100 MiB。起動時に設定JSONの実効値を内部環境変数 `MAX_UPLOAD_FILE_SIZE_MB` に反映し、起動元の同名の値は引き継がない
   - 画像はフロントエンドで縮小処理し、サーバー側で再エンコードする
   - MP4 は可能な場合フロントエンドで poster を生成し、動画本体と一緒に送信する
   - ローカルで作成済みの GLB・SPZ は `upload_file` と種別 `asset_kind`（`glb` または `spz`）を各1件送る。サーバーで[形式と規模を検査](docs/FILE_MANAGEMENT.md)し、ブラウザ側で描画する

@@ -94,6 +94,7 @@ Leafletの `L`、marked、filterXSS等はTera HTMLが先に読み込む。npm管
 | HTMLのDOM・属性                         | 画像プレビュー             | Teraで設定された画像URL等                                                                             |
 | `body[data-spz-filename]`                 | 3D空間ビューア             | 認可済みのSPZ保存名                                                                                  |
 | `body[data-glb-filename]`                 | 3D空間ビューア             | 認可済みのGLB保存名                                                                                  |
+| `body[data-glb-size]`                     | 3D空間ビューア             | 認可済みのGLBの実サイズ（バイト）                                                                    |
 
 [types.ts](src/map/types.ts) では、編集画面の `shapes` と別画面の `shapes` は配列、一時共有はIDをキーにしたオブジェクトである。各画面のpage値、selectedLayer、isMaster、markerId、isCluster、isChecked、isMapUiHiddenなども異なる。
 
@@ -108,7 +109,7 @@ Tera変数の正本とJSON埋め込み処理は [テンプレート仕様](../..
 - **3D空間ビューア**は [SPZ](src/entries/spz-viewer.ts) と [GLB](src/entries/glb-viewer.ts) の専用画面でのみ Three.js を読み込む。[共通処理](src/viewer/)で形式と保存名を確認し、同一オリジンから1回だけ取得する。親に `{形式}-viewer-ready`、終了時に `{形式}-viewer-close` と保存名を通知する。閉じる操作やページ離脱で通信を中断し、描画資源を解放する。
   - 両形式で[共通スタイル](src/viewer/viewer.css)を使用する。画面全体を描画領域とし、右上に「閉じる」ボタンを重ねる。ヘッダーやファイル情報は表示しない。アプリの[アイコン](../frontend/public/icon-192x192.png)はビルド時に埋め込み、ブラウザのタブに表示する。
   - SPZは先頭8 KiBまでを検査して、先頭を含むストリームをSparkへ渡す。[SPZの試験手順](../../docs/SPZ_VIEWER_IMPLEMENTATION_PLAN.md)を参照。
-  - GLBは先頭12バイトの宣言長を検査し、100 MiB以下のデータを1つのバッファに受信する。埋め込み画像・参照先の検査後にGLTFLoaderへ渡す。ローカルのファイル選択とサンプルは試作に限定する。[GLBの試験手順](../../docs/GLB_VIEWER_IMPLEMENTATION_PLAN.md)を参照。
+  - GLBは先頭12バイトの宣言長が保存済みファイルの実サイズと一致することを確認し、1つのバッファに受信する。埋め込み画像・参照先の検査後にGLTFLoaderへ渡す。ローカルのファイル選択とサンプルは試作に限定する。[GLBの試験手順](../../docs/GLB_VIEWER_IMPLEMENTATION_PLAN.md)を参照。
 - **登録画面・一覧**は [共通のVueコンポーネント](src/media/) を各アプリでビルドし、各アプリの `@/` からストア、APIクライアント、共通UIを参照する。[登録前検査](src/media/upload-ui.ts)でSPZ・GLBの形式を確認し、選択時と送信直前に公開設定を取得する。GLBではBINの全体を読み込まずに三角形数・テクスチャ数を集計する。[一覧のプレビュー](src/media/ModelPreviewModal.vue)は保存名に対応する専用画面をiframeで開き、オリジン・ウィンドウ・保存名・形式を照合した起動と終了の通知を受け取る。
 - **マーカーからの3D表示**は[共通のリンク判定](src/map/common/content-actions.ts)を使い、最新の本文がSPZまたはGLBの正規リンク1件だけの場合に利用者のクリック・タップで直接開く。複数リンク、説明文との併記、図形メモはポップアップで選ぶ。[起動処理](src/map/common/model-preview.ts)は埋め込み地図では親画面に通知し、一時共有地図では[地図内のダイアログ](src/viewer/standalone-preview.ts)を開く。公開ライブ地図は別タブで開く通常リンクを使う。
 

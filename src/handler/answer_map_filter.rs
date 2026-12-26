@@ -89,12 +89,7 @@ pub(super) fn scope(keys: &[String]) -> Result<Scope, AppError> {
     }
     Ok(result)
 }
-fn base(
-    user: &str,
-    q: &AnswerQuery,
-    at: DateTime<Utc>,
-    scope: &Scope,
-) -> QueryBuilder<'static, Sqlite> {
+fn base(user: &str, q: &AnswerQuery, at: DateTime<Utc>, scope: &Scope) -> QueryBuilder<Sqlite> {
     let mut b = build_query(user, q, at);
     b.push(
         r#"
@@ -134,7 +129,7 @@ fn base(
 }
 
 /// 履歴の絞り込み・色分け・CSVで、同じ登録に式全体を適用する。
-fn append_expression(b: &mut QueryBuilder<'_, Sqlite>, user: &str, expression: &Expression) {
+fn append_expression(b: &mut QueryBuilder<Sqlite>, user: &str, expression: &Expression) {
     match expression {
         Expression::All {} => {
             b.push("TRUE");
@@ -206,7 +201,7 @@ pub(super) fn matched(
     r: &MapFilterRequest,
     at: DateTime<Utc>,
     scope: &Scope,
-) -> QueryBuilder<'static, Sqlite> {
+) -> QueryBuilder<Sqlite> {
     let mut b = base(user, &r.query, at, scope);
     b.push(
         r#"
@@ -307,12 +302,12 @@ async fn fields(
         .collect())
 }
 
-fn append_map_field_definitions(b: &mut QueryBuilder<'static, Sqlite>, form: &str) {
+fn append_map_field_definitions(b: &mut QueryBuilder<Sqlite>, form: &str) {
     append_map_field_definitions_projection(b, form, false);
 }
 
 fn append_map_field_definitions_projection(
-    b: &mut QueryBuilder<'static, Sqlite>,
+    b: &mut QueryBuilder<Sqlite>,
     form: &str,
     budget_only: bool,
 ) {

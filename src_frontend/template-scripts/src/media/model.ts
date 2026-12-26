@@ -1,5 +1,6 @@
 import { inspectGlbFile } from "../glb-viewer/inspect";
 import { isViewerFilename } from "../viewer/source";
+import { uploadSizeError } from "./upload-limit";
 
 export type ModelFormat = "spz" | "glb";
 
@@ -40,19 +41,18 @@ export function modelMarkdown(savedName: string, displayName: string): string {
   return `[${label}](${modelViewer(savedName).path})`;
 }
 
-export function checkModelUpload(file: File, format: ModelFormat) {
+export function checkModelUpload(file: File, format: ModelFormat, limitMb?: number) {
   if (modelFormat(file.name) !== format)
     throw new Error(`拡張子が .${format} のファイルを選択してください。`);
   if (Array.from(file.name).length > 100 || /\p{Cc}/u.test(file.name)) {
     throw new Error("ファイル名は制御文字を含めず、拡張子を含む100文字以内にしてください。");
   }
-  if (file.size > 100 * 1024 ** 2) {
-    throw new Error(`${format.toUpperCase()}ファイルは100 MiB以下にしてください。`);
-  }
+  const sizeError = uploadSizeError(file, limitMb);
+  if (sizeError) throw new Error(`${format.toUpperCase()}${sizeError}`);
 }
 
-export async function inspectGlbUpload(file: File) {
-  checkModelUpload(file, "glb");
+export async function inspectGlbUpload(file: File, limitMb?: number) {
+  checkModelUpload(file, "glb", limitMb);
   return inspectGlbFile(file);
 }
 

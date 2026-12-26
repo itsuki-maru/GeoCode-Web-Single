@@ -2,9 +2,14 @@ import { defineStore } from "pinia";
 import type { ApplicationInit } from "../interface";
 import axios from "axios";
 import { getAppIniturl } from "@/router/urls";
+import {
+  DEFAULT_UPLOAD_FILE_SIZE_MB,
+  parseUploadFileSizeMb,
+} from "../../../template-scripts/src/media/upload-limit";
 
 const DEFAULT_STATE: ApplicationInit = {
   appTitle: "",
+  maxUploadFileSizeMb: DEFAULT_UPLOAD_FILE_SIZE_MB,
   allowUserAccountCreate: false,
   allowUserUpdatePassword: false,
   passkeyEnabled: false,
@@ -28,6 +33,9 @@ export const useApplicationInitStore = defineStore("appInits", {
         const response = await axios.get(getAppIniturl);
         if (response) {
           this.appInitData.appTitle = response.data["app_title"];
+          this.appInitData.maxUploadFileSizeMb = parseUploadFileSizeMb(
+            response.data.max_upload_file_size_mb,
+          );
           this.appInitData.allowUserAccountCreate = response.data["allow_user_account_create"];
           this.appInitData.allowUserUpdatePassword = response.data["allow_user_update_password"];
           this.appInitData.passkeyEnabled = response.data.passkey_enabled === true;

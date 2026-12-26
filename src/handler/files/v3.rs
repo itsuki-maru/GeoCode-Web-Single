@@ -1,3 +1,4 @@
+use super::super::answer_sqlite::{FORM_TARGETS, form_target};
 use super::{
     idempotency::{self, ImportRequest},
     validation::{invalid, validate},
@@ -6,26 +7,12 @@ use crate::{error::AppError, model::transfer::*};
 use chrono::{DateTime, NaiveDateTime, SubsecRound, Utc};
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
-use sqlx::{Row, types::Json};
-use std::{
-    borrow::Cow,
-    collections::{HashMap, HashSet},
-};
+use sqlx::{AssertSqlSafe, Row, types::Json};
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 type Pool = sqlx::SqlitePool;
 type DbRow = sqlx::sqlite::SqliteRow;
-fn sql(s: &str) -> Cow<'_, str> {
-    Cow::Owned(
-        s.replace("::text", "")
-            .replace("::uuid", "")
-            .replace(" FOR UPDATE", "")
-            .replace(
-                "ORDER BY s.create_at,s.id",
-                "ORDER BY s.create_at COLLATE answer_time,s.id",
-            ),
-    )
-}
 fn db_id(s: &str) -> Result<String, AppError> {
     Uuid::parse_str(s)
         .map(|id| id.to_string())
@@ -101,13 +88,15 @@ pub(super) fn too_large() -> AppError {
 
 pub(super) async fn export(pool: &Pool, user: &str, layer: &str) -> Result<String, AppError> {
     let mut tx = read_transaction(pool).await?;
-    let master: bool = sqlx::query_scalar(&sql(r#"
+    let master: bool = sqlx::query_scalar(
+        r#"
         SELECT
             is_master
         FROM layer_model
         WHERE id = $1
             AND user_id = $2
-        "#))
+        "#,
+    )
     .bind(db_id(layer)?)
     .bind(db_id(user)?)
     .fetch_optional(&mut *tx)
@@ -134,21 +123,21 @@ pub(super) async fn export(pool: &Pool, user: &str, layer: &str) -> Result<Strin
     let mut answer_keys = HashMap::new();
     let mut body_documents = HashMap::new();
     {
-        let text = sql(r#"
+        let text = r#"
             SELECT
-                id::text AS id,
+                id AS id,
                 layer_name,
                 is_master,
                 restrict_free_text,
-                common_form_id::text AS common_form_id,
+                common_form_id AS common_form_id,
                 common_form_version,
-                create_at::text AS created_at,
-                update_at::text AS updated_at
+                create_at AS created_at,
+                update_at AS updated_at
             FROM layer_model
-            WHERE user_id = $1 AND ($2::uuid IS NULL OR id = $2)
+            WHERE user_id = $1 AND ($2 IS NULL OR id = $2)
             ORDER BY id
-            "#);
-        let mut rows = sqlx::query(&text)
+            "#;
+        let mut rows = sqlx::query(text)
             .bind(db_id(user)?)
             .bind(&scope)
             .fetch(&mut *tx);
@@ -178,39 +167,32 @@ pub(super) async fn export(pool: &Pool, user: &str, layer: &str) -> Result<Strin
             p.layers.push(layer);
         }
     }
-    for kind in ["marker", "shape"] {
-        let (table, data, created, updated) = if kind == "marker" {
+    for (kind, table) in FORM_TARGETS {
+        let (data, created, updated) = if kind == "marker" {
             (
-                "marker_info_model",
                 "marker_name,latitude,longitude,detail",
                 "create_at",
                 "update_at",
             )
         } else {
-            (
-                "shape_model",
-                "shape_type,name,geojson",
-                "created_at",
-                "updated_at",
-            )
+            ("shape_type,name,geojson", "created_at", "updated_at")
         };
         {
-            let text = sql(&format!(
+            let text = AssertSqlSafe(format!(
                 r#"
                 SELECT
-                    id::text AS id,
-                    layer_id::text AS layer_id,
+                    id AS id,
+                    layer_id AS layer_id,
                     {data},
                     form_body_parts,
-                    {created}::text AS created_at,
-                    {updated}::text AS updated_at
+                    {created} AS created_at,
+                    {updated} AS updated_at
                 FROM {table}
-                WHERE user_id = $1 AND ($2::uuid IS NULL OR layer_id = $2)
+                WHERE user_id = $1 AND ($2 IS NULL OR layer_id = $2)
                 ORDER BY id
                 "#,
-            ))
-            .into_owned();
-            let mut rows = sqlx::query(&text)
+            ));
+            let mut rows = sqlx::query(text)
                 .bind(db_id(user)?)
                 .bind(&scope)
                 .fetch(&mut *tx);
@@ -264,26 +246,25 @@ pub(super) async fn export(pool: &Pool, user: &str, layer: &str) -> Result<Strin
             }
         }
         {
-            let text = sql(&format!(
+            let text = AssertSqlSafe(format!(
                 r#"
                 SELECT
-                    c.{kind}_id::text AS id,
+                    c.{kind}_id AS id,
                     c.form_title,
                     c.form_description,
                     c.form_schema,
                     c.source_form,
-                    c.managed_layer_id::text AS managed_layer_id,
-                    c.create_at::text AS created_at,
-                    c.update_at::text AS updated_at
+                    c.managed_layer_id AS managed_layer_id,
+                    c.create_at AS created_at,
+                    c.update_at AS updated_at
                 FROM {kind}_form_config_model c
                 JOIN {table} o
                     ON o.id = c.{kind}_id
-                WHERE o.user_id = $1 AND ($2::uuid IS NULL OR o.layer_id = $2)
+                WHERE o.user_id = $1 AND ($2 IS NULL OR o.layer_id = $2)
                 ORDER BY c.{kind}_id
                 "#,
-            ))
-            .into_owned();
-            let mut rows = sqlx::query(&text)
+            ));
+            let mut rows = sqlx::query(text)
                 .bind(db_id(user)?)
                 .bind(&scope)
                 .fetch(&mut *tx);
@@ -324,26 +305,25 @@ pub(super) async fn export(pool: &Pool, user: &str, layer: &str) -> Result<Strin
             }
         }
         {
-            let text = sql(&format!(
+            let text = AssertSqlSafe(format!(
                 r#"
                 SELECT
-                    s.id::text AS answer_id,
-                    s.{kind}_id::text AS id,
+                    s.id AS answer_id,
+                    s.{kind}_id AS id,
                     s.submitted_values,
                     s.form_snapshot,
                     s.source_form,
                     s.rendered_markdown,
-                    s.edited_at::text AS edited_at,
-                    s.create_at::text AS created_at
+                    s.edited_at AS edited_at,
+                    s.create_at AS created_at
                 FROM {kind}_form_submission_model s
                 JOIN {table} o
                     ON o.id = s.{kind}_id
-                WHERE o.user_id = $1 AND ($2::uuid IS NULL OR o.layer_id = $2)
-                ORDER BY s.create_at,s.id
+                WHERE o.user_id = $1 AND ($2 IS NULL OR o.layer_id = $2)
+                ORDER BY s.create_at COLLATE answer_time,s.id
                 "#,
-            ))
-            .into_owned();
-            let mut rows = sqlx::query(&text)
+            ));
+            let mut rows = sqlx::query(text)
                 .bind(db_id(user)?)
                 .bind(&scope)
                 .fetch(&mut *tx);
@@ -438,21 +418,21 @@ pub(super) async fn export(pool: &Pool, user: &str, layer: &str) -> Result<Strin
     p.submissions.sort_by_key(|s| s.source_order);
     let mut form_keys = HashMap::new();
     {
-        let text = sql(r#"
+        let text = r#"
             SELECT
-                id::text AS id,
+                id AS id,
                 version,
                 deleted,
                 form_title,
                 form_description,
                 form_schema,
-                create_at::text AS created_at,
-                update_at::text AS updated_at
+                create_at AS created_at,
+                update_at AS updated_at
             FROM common_form_model
             WHERE user_id = $1
             ORDER BY id
-            "#);
-        let mut rows = sqlx::query(&text).bind(db_id(user)?).fetch(&mut *tx);
+            "#;
+        let mut rows = sqlx::query(text).bind(db_id(user)?).fetch(&mut *tx);
         while let Some(row) = rows.try_next().await? {
             let id: String = row.try_get("id")?;
             let deleted: bool = row.try_get("deleted")?;
@@ -483,9 +463,9 @@ pub(super) async fn export(pool: &Pool, user: &str, layer: &str) -> Result<Strin
             .enumerate()
             .map(|(i, f)| (f.key.clone(), i))
             .collect();
-        let text = sql(r#"
+        let text = r#"
             SELECT
-                r.form_id::text AS form_id,
+                r.form_id AS form_id,
                 r.version,
                 r.form_schema
             FROM common_form_revision_model r
@@ -493,8 +473,8 @@ pub(super) async fn export(pool: &Pool, user: &str, layer: &str) -> Result<Strin
                 ON f.id = r.form_id
             WHERE f.user_id = $1
             ORDER BY r.form_id, r.version
-            "#);
-        let mut rows = sqlx::query(&text).bind(db_id(user)?).fetch(&mut *tx);
+            "#;
+        let mut rows = sqlx::query(text).bind(db_id(user)?).fetch(&mut *tx);
         while let Some(row) = rows.try_next().await? {
             let form_id: String = row.try_get("form_id")?;
             let Some(key) = form_keys.get(&form_id) else {
@@ -551,12 +531,14 @@ pub(super) async fn import(
 ) -> Result<(), AppError> {
     validate(&p)?;
     let mut tx = write_transaction(pool).await?;
-    sqlx::query(&sql(r#"
+    sqlx::query(
+        r#"
         SELECT
             id
         FROM user_model
-        WHERE id = $1 FOR UPDATE
-        "#))
+        WHERE id = $1
+        "#,
+    )
     .bind(db_id(user)?)
     .fetch_optional(&mut *tx)
     .await?
@@ -738,8 +720,8 @@ pub(super) async fn import(
         .await?;
     }
     for c in &p.form_configs {
-        let kind = &c.target.kind; // 検証済みの限定された値のみを使い、未検証の入力は展開しない。
-        sqlx::query(&format!(
+        let (kind, _) = form_target(&c.target.kind)?;
+        sqlx::query(AssertSqlSafe(format!(
             r#"
             INSERT INTO {kind}_form_config_model (
                 {kind}_id,
@@ -755,7 +737,7 @@ pub(super) async fn import(
                 update_at
             ) VALUES ($1, $2, false, $3, $4, $5, NULL, $6, $7, $8, $9)
             "#,
-        ))
+        )))
         .bind(db_id(&objects[&c.target].to_string())?)
         .bind(db_id(&Uuid::new_v4().to_string())?)
         .bind(&c.form_title)
@@ -782,8 +764,8 @@ pub(super) async fn import(
     let mut answer_ids = HashMap::new();
     for (s, id) in submissions.into_iter().zip(ids) {
         answer_ids.insert(s.key.clone(), id);
-        let kind = &s.target.kind;
-        sqlx::query(&format!(
+        let (kind, _) = form_target(&s.target.kind)?;
+        sqlx::query(AssertSqlSafe(format!(
             r#"
             INSERT INTO {kind}_form_submission_model (
                 id,
@@ -796,7 +778,7 @@ pub(super) async fn import(
                 edited_at
             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
             "#,
-        ))
+        )))
         .bind(db_id(&id.to_string())?)
         .bind(db_id(&objects[&s.target].to_string())?)
         .bind(Json(&s.submitted_values))

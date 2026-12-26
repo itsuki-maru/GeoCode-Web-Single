@@ -1,9 +1,10 @@
 //! 所有者のみが、既存の登録と、それに連動して管理される本文の表示用データを修正できる。
+use super::super::answer_sqlite::{FORM_TARGETS, form_target};
 use super::*;
 use crate::model::AnswerBodyReconcile;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{Sqlite, Transaction};
+use sqlx::{AssertSqlSafe, Sqlite, Transaction};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -57,13 +58,6 @@ pub(crate) struct Document {
     pub parts: Option<Vec<BodyPart>>,
     answers: Vec<Answer>,
     target: String,
-}
-fn table(kind: &str) -> Result<&'static str, AppError> {
-    match kind {
-        "marker" => Ok("marker_info_model"),
-        "shape" => Ok("shape_model"),
-        _ => Err(AppError::NotFound),
-    }
 }
 fn invalid(text: &str) -> AppError {
     AppError::Validation(text.into())
@@ -175,8 +169,8 @@ async fn answer(
     kind: &str,
     id: &str,
 ) -> Result<Answer, AppError> {
-    let object_table = table(kind)?;
-    sqlx::query_as(&format!(
+    let (kind, object_table) = form_target(kind)?;
+    sqlx::query_as(AssertSqlSafe(format!(
         r#"
         SELECT
             s.id,
@@ -191,7 +185,7 @@ async fn answer(
         WHERE s.id = $1
             AND o.user_id = $2
         "#,
-    ))
+    )))
     .bind(id)
     .bind(user)
     .fetch_optional(&mut **tx)
@@ -204,28 +198,29 @@ pub(crate) async fn document(
     kind: &str,
     target: &str,
 ) -> Result<Document, AppError> {
-    let object_table = table(kind)?;
+    let (kind, object_table) = form_target(kind)?;
     let column = if kind == "marker" {
         "detail"
     } else {
         "COALESCE(geojson->'properties'->>'memo','')"
     };
-    let (body, stored): (String, Option<SqlJson<Vec<BodyPart>>>) = sqlx::query_as(&format!(
-        r#"
-        SELECT
-            {column},
-            form_body_parts
-        FROM {object_table}
-        WHERE id = $1
-            AND user_id = $2
-        "#
-    ))
-    .bind(target)
-    .bind(user)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or(AppError::NotFound)?;
-    let answers: Vec<Answer> = sqlx::query_as(&format!(
+    let (body, stored): (String, Option<SqlJson<Vec<BodyPart>>>) =
+        sqlx::query_as(AssertSqlSafe(format!(
+            r#"
+            SELECT
+                {column},
+                form_body_parts
+            FROM {object_table}
+            WHERE id = $1
+                AND user_id = $2
+            "#
+        )))
+        .bind(target)
+        .bind(user)
+        .fetch_optional(&mut **tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let answers: Vec<Answer> = sqlx::query_as(AssertSqlSafe(format!(
         r#"
         SELECT
             id,
@@ -239,7 +234,7 @@ pub(crate) async fn document(
         WHERE {kind}_id = $1
         ORDER BY create_at COLLATE answer_time, id
         "#,
-    ))
+    )))
     .bind(target)
     .fetch_all(&mut **tx)
     .await?;
@@ -273,7 +268,7 @@ pub(crate) async fn popup_bodies(
     targets: &[(&str, String, String)],
 ) -> Result<HashMap<String, JsonValue>, AppError> {
     let mut result = HashMap::new();
-    for kind in ["marker", "shape"] {
+    for (kind, object_table) in FORM_TARGETS {
         let ids: Vec<String> = targets
             .iter()
             .filter(|(k, _, _)| *k == kind)
@@ -282,34 +277,34 @@ pub(crate) async fn popup_bodies(
         if ids.is_empty() {
             continue;
         }
-        let stored: Vec<(String, Option<SqlJson<Vec<BodyPart>>>)> = sqlx::query_as(&format!(
-            r#"
-            SELECT
-                id,
-                form_body_parts
-            FROM {}
-            WHERE user_id = $1
-                AND id IN (
+        let stored: Vec<(String, Option<SqlJson<Vec<BodyPart>>>)> =
+            sqlx::query_as(AssertSqlSafe(format!(
+                r#"
                 SELECT
-                    value
-                FROM json_each($2)
-            )
-            "#,
-            table(kind)?
-        ))
-        .bind(user)
-        .bind(SqlJson(&ids))
-        .fetch_all(&mut **tx)
-        .await?;
+                    id,
+                    form_body_parts
+                FROM {object_table}
+                WHERE user_id = $1
+                    AND id IN (
+                    SELECT
+                        value
+                    FROM json_each($2)
+                )
+                "#,
+            )))
+            .bind(user)
+            .bind(SqlJson(&ids))
+            .fetch_all(&mut **tx)
+            .await?;
         let mut by_target: HashMap<String, Vec<PopupAnswer>> = HashMap::new();
-        let answers: Vec<PopupAnswer> = sqlx::query_as(&format!(
+        let answers: Vec<PopupAnswer> = sqlx::query_as(AssertSqlSafe(format!(
             r#"
             SELECT
                 s.id,
                 s.{kind}_id AS target_id,
                 s.rendered_markdown
             FROM {kind}_form_submission_model s
-            JOIN {} m ON m.id = s.{kind}_id
+            JOIN {object_table} m ON m.id = s.{kind}_id
             WHERE m.user_id = $1
                 AND m.id IN (
                 SELECT
@@ -318,8 +313,7 @@ pub(crate) async fn popup_bodies(
             )
             ORDER BY s.create_at COLLATE answer_time, s.id
             "#,
-            table(kind)?
-        ))
+        )))
         .bind(user)
         .bind(SqlJson(&ids))
         .fetch_all(&mut **tx)
@@ -359,8 +353,8 @@ pub(crate) async fn store_parts(
     target: &str,
     parts: Option<&[BodyPart]>,
 ) -> Result<(), AppError> {
-    let object_table = table(kind)?;
-    sqlx::query(&format!(
+    let (_, object_table) = form_target(kind)?;
+    sqlx::query(AssertSqlSafe(format!(
         r#"
         UPDATE {object_table}
         SET
@@ -368,7 +362,7 @@ pub(crate) async fn store_parts(
         WHERE id = $2
             AND user_id = $3
         "#
-    ))
+    )))
     .bind(parts.map(SqlJson))
     .bind(target)
     .bind(user)
@@ -830,9 +824,9 @@ pub async fn update_handler(
     Path((kind, id)): Path<(String, String)>,
     mut multipart: Multipart,
 ) -> Result<Response, AppError> {
-    table(&kind)?;
+    let (kind, _) = form_target(&kind)?;
     let mut read = begin_read(&pool).await?;
-    let old = answer(&mut read, &user, &kind, &id).await?;
+    let old = answer(&mut read, &user, kind, &id).await?;
     read.commit().await?;
     let (mut payload, uploads) = parse_marker_form_multipart(&mut multipart).await?;
     if payload.revision != Some(old.revision) {
@@ -841,9 +835,9 @@ pub async fn update_handler(
     let (values, markdown, prepared) = build_edit(&old, &mut payload, &uploads).await?;
     let result=async {
         let mut tx=super::super::answer_sqlite::begin_write(&pool).await?;
-        let current=answer(&mut tx,&user,&kind,&id).await?;
+        let current=answer(&mut tx,&user,kind,&id).await?;
         if current.revision!=old.revision {return Err(AppError::Conflict);}
-        let mut doc=document(&mut tx,&user,&kind,&old.target_id).await?;
+        let mut doc=document(&mut tx,&user,kind,&old.target_id).await?;
         let parts=if let Some(reconcile)=&payload.reconcile {
             if reconcile.token!=token(&doc) {return Err(AppError::Conflict);}
             let mut p=vec![BodyPart::Text{text:reconcile.free_text.clone()}];
@@ -854,7 +848,7 @@ pub async fn update_handler(
         // 画像ファイルを作成する前に、本文を検証する。
         if kind=="shape" && body.chars().count()>SHAPE_MEMO_MAX_LENGTH {return Err(AppError::PayloadTooLarge("図形メモは10000文字以内にしてください。".into()));}
         save_images(&mut tx,&user,&prepared).await?;
-        sqlx::query(&format!(
+        sqlx::query(AssertSqlSafe(format!(
             r#"
             UPDATE {kind}_form_submission_model
             SET
@@ -864,9 +858,9 @@ pub async fn update_handler(
                 edited_at = $3
             WHERE id = $4
             "#,
-        ))
+        )))
             .bind(SqlJson(values)).bind(&markdown).bind(Utc::now().naive_utc()).bind(&id).execute(&mut *tx).await?;
-        let object=write_body(&mut tx,&user,&kind,&old.target_id,&body,&parts).await?;
+        let object=write_body(&mut tx,&user,kind,&old.target_id,&body,&parts).await?;
         tx.commit().await?;
         Ok::<_,AppError>(([(axum::http::header::CACHE_CONTROL,"no-store")],Json(json!({"message":"登録内容を更新しました。","object":object}))).into_response())
     }.await;
@@ -891,14 +885,14 @@ pub async fn delete_handler(
     Path((kind, id)): Path<(String, String)>,
     Json(payload): Json<DeleteAnswerRequest>,
 ) -> Result<Response, AppError> {
-    table(&kind)?;
+    let (kind, _) = form_target(&kind)?;
     // 読み取り前に書き込み権を確保し、登録編集・新規投稿との競合も直列化する。
     let mut tx = super::super::answer_sqlite::begin_write(&pool).await?;
-    let current = answer(&mut tx, &user, &kind, &id).await?;
+    let current = answer(&mut tx, &user, kind, &id).await?;
     if current.revision != payload.revision {
         return Err(AppError::Conflict);
     }
-    let mut doc = document(&mut tx, &user, &kind, &current.target_id).await?;
+    let mut doc = document(&mut tx, &user, kind, &current.target_id).await?;
     let mut parts = if let Some(reconcile) = &payload.reconcile {
         if reconcile.token != token(&doc) {
             return Err(AppError::Conflict);
@@ -922,13 +916,13 @@ pub async fn delete_handler(
     parts.retain(|part| !matches!(part, BodyPart::Answer { id: part_id } if part_id == &id));
     doc.answers.retain(|a| a.id != id);
     let body = render(&parts, &doc.answers).ok_or(AppError::Conflict)?;
-    let deleted = sqlx::query(&format!(
+    let deleted = sqlx::query(AssertSqlSafe(format!(
         r#"
         DELETE FROM {kind}_form_submission_model
         WHERE id = $1
             AND revision = $2
         "#
-    ))
+    )))
     .bind(&id)
     .bind(payload.revision)
     .execute(&mut *tx)
@@ -936,7 +930,7 @@ pub async fn delete_handler(
     if deleted.rows_affected() != 1 {
         return Err(AppError::Conflict);
     }
-    let object = write_body(&mut tx, &user, &kind, &current.target_id, &body, &parts).await?;
+    let object = write_body(&mut tx, &user, kind, &current.target_id, &body, &parts).await?;
     tx.commit().await?;
     Ok((
         [(axum::http::header::CACHE_CONTROL, "no-store")],

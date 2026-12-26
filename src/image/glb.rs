@@ -268,7 +268,7 @@ fn validate_bytes(bytes: &[u8]) -> Result<(), AppError> {
     texture::validate(&doc, &views)
 }
 
-// 呼び出し側で100 MiB以下に制限した一時ファイルを、検査枠を確保してから読み込む。
+// 呼び出し側でサイズを検査した一時ファイルを、検査枠を確保してから読み込む。
 pub(crate) fn validate_glb(path: &Path) -> Result<(), AppError> {
     let bytes = std::fs::read(path).map_err(|error| {
         tracing::error!(%error, "failed to read staged GLB");

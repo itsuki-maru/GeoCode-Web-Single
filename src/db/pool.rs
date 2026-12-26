@@ -892,7 +892,7 @@ pub async fn run_migrations(pool: &SqlitePool) -> Result<(), Error> {
             continue;
         }
 
-        for statement in migration.statements {
+        for &statement in migration.statements {
             // SQLx用マイグレーションを先に適用したDBと、既存DBの再実行を両立する。
             let completion_marker = match migration.version {
                 28 => Some("google_maps_settings"),

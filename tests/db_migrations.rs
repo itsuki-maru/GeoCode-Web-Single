@@ -1,5 +1,5 @@
 use geocode_web_single::db::run_migrations;
-use sqlx::{Row, SqlitePool, sqlite::SqlitePoolOptions};
+use sqlx::{QueryBuilder, Row, SqlitePool, sqlite::SqlitePoolOptions};
 
 #[allow(dead_code)]
 mod common;
@@ -2142,33 +2142,21 @@ async fn existing_data_snapshot(pool: &SqlitePool) -> Vec<(String, Vec<String>)>
         "shape_form_submission_model",
         "json_import_receipt_model",
     ] {
-        let columns: Vec<String> = sqlx::query(&format!(
-            r#"
-            PRAGMA table_info ({table})
-            "#,
-        ))
-        .fetch_all(pool)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|row| row.get("name"))
-        .collect();
-        let quoted = columns
-            .iter()
-            .map(|column| format!("quote(\"{column}\")"))
-            .collect::<Vec<_>>()
-            .join(",");
-        let rows: Vec<String> = sqlx::query_scalar(&format!(
-            r#"
-            SELECT
-                json_array({quoted})
-            FROM {table}
-            ORDER BY rowid
-            "#
-        ))
-        .fetch_all(pool)
-        .await
-        .unwrap();
+        let columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info($1) ORDER BY cid")
+                .bind(table)
+                .fetch_all(pool)
+                .await
+                .unwrap();
+        // テーブル名は上の固定一覧に限定し、列名は識別子として引用する。
+        let mut query = QueryBuilder::new("SELECT json_array(");
+        let mut fields = query.separated(",");
+        for column in columns {
+            let name = column.replace('"', "\"\"");
+            fields.push(format_args!("quote(\"{name}\")"));
+        }
+        query.push(") FROM ").push(table).push(" ORDER BY rowid");
+        let rows: Vec<String> = query.build_query_scalar().fetch_all(pool).await.unwrap();
         result.push((table.to_string(), rows));
     }
     result

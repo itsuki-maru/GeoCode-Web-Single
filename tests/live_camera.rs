@@ -209,17 +209,11 @@ async fn cleanup_cascades_signals_and_keeps_stopped_ids_until_retention_expires(
         .await
         .unwrap();
     camera::cleanup(&pool).await.unwrap();
-    for table in ["live_camera_viewer", "live_camera_signal"] {
-        let count: i64 = sqlx::query_scalar(&format!(
-            r#"
-            SELECT
-                count(*)
-            FROM {table}
-            "#,
-        ))
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    for sql in [
+        "SELECT count(*) FROM live_camera_viewer",
+        "SELECT count(*) FROM live_camera_signal",
+    ] {
+        let count: i64 = sqlx::query_scalar(sql).fetch_one(&pool).await.unwrap();
         assert_eq!(count, 0);
     }
     assert_eq!(

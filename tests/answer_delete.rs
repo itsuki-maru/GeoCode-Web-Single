@@ -172,14 +172,15 @@ async fn submit(
         "{}",
         String::from_utf8_lossy(&bytes)
     );
-    let saved: String = sqlx::query_scalar(&format!(
+    let saved: String = sqlx::query_scalar(common::form_sql(
+        kind,
         r#"
         SELECT id
         FROM {kind}_form_submission_model
         WHERE {kind}_id = $1
         ORDER BY create_at DESC, id DESC
         LIMIT 1
-        "#
+        "#,
     ))
     .bind(target.to_string())
     .fetch_one(pool)
@@ -221,12 +222,13 @@ async fn stored(pool: &SqlitePool, kind: &str, target: Uuid) -> Value {
 }
 
 async fn count(pool: &SqlitePool, kind: &str, target: Uuid) -> i64 {
-    sqlx::query_scalar(&format!(
+    sqlx::query_scalar(common::form_sql(
+        kind,
         r#"
         SELECT count(*)
         FROM {kind}_form_submission_model
         WHERE {kind}_id = $1
-        "#
+        "#,
     ))
     .bind(target.to_string())
     .fetch_one(pool)
@@ -433,33 +435,28 @@ async fn delete_missing_snapshot_and_ambiguous_body_requires_fresh_confirmation(
         let target = object(&app, user, layer, kind, false).await;
         let first = submit(&app, &pool, user, kind, target, "duplicate", false).await;
         submit(&app, &pool, user, kind, target, "duplicate", false).await;
-        sqlx::query(&format!(
+        sqlx::query(common::form_sql(
+            kind,
             r#"
             UPDATE {kind}_form_submission_model
             SET form_snapshot = NULL
             WHERE id = $1
-            "#
+            "#,
         ))
         .bind(first.to_string())
         .execute(&pool)
         .await
         .unwrap();
-        let table = if kind == "marker" {
-            "marker_info_model"
+        let sql = if kind == "marker" {
+            "UPDATE marker_info_model SET form_body_parts = NULL WHERE id = $1"
         } else {
-            "shape_model"
+            "UPDATE shape_model SET form_body_parts = NULL WHERE id = $1"
         };
-        sqlx::query(&format!(
-            r#"
-            UPDATE {table}
-            SET form_body_parts = NULL
-            WHERE id = $1
-            "#
-        ))
-        .bind(target.to_string())
-        .execute(&pool)
-        .await
-        .unwrap();
+        sqlx::query(sql)
+            .bind(target.to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
         let path = format!("/form-answers/{kind}/{first}");
         let info = body_info(&app, user, kind, target).await;
         assert_eq!(info["sync_required"], true);
@@ -509,12 +506,13 @@ async fn delete_missing_snapshot_and_ambiguous_body_requires_fresh_confirmation(
         );
         // 定義情報のない登録でも、既に対応が分かっていれば追加確認なしで削除できる。
         let next = submit(&app, &pool, user, kind, target, "missing-definition", false).await;
-        sqlx::query(&format!(
+        sqlx::query(common::form_sql(
+            kind,
             r#"
             UPDATE {kind}_form_submission_model
             SET form_snapshot = NULL
             WHERE id = $1
-            "#
+            "#,
         ))
         .bind(next.to_string())
         .execute(&pool)
@@ -569,12 +567,13 @@ async fn delete_keeps_image_files_and_storage_usage() {
     for kind in ["marker", "shape"] {
         let target = object(&app, user, layer, kind, true).await;
         let id = submit(&app, &pool, user, kind, target, "with-image", true).await;
-        let values: Value = sqlx::query_scalar(&format!(
+        let values: Value = sqlx::query_scalar(common::form_sql(
+            kind,
             r#"
             SELECT submitted_values
             FROM {kind}_form_submission_model
             WHERE id = $1
-            "#
+            "#,
         ))
         .bind(id.to_string())
         .fetch_one(&pool)

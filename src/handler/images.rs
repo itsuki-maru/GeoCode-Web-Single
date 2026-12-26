@@ -1,4 +1,4 @@
-use crate::config::CONFIG;
+use crate::config::{CONFIG, MAX_POSTER_FILE_SIZE_BYTES};
 use crate::error::AppError;
 use crate::image::glb::validate_glb;
 use crate::image::resize::resizer;
@@ -26,8 +26,6 @@ use tempfile::TempPath;
 use tokio::{fs::File, io::AsyncWriteExt};
 use uuid::Uuid;
 
-const MAX_UPLOAD_FILE_SIZE_BYTES: usize = 100 * 1024 * 1024;
-const MAX_POSTER_FILE_SIZE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_IMAGE_DIMENSION: u32 = 12_000;
 const DEFAULT_IMAGE_LIST_LIMIT: i64 = 50;
 
@@ -66,7 +64,10 @@ fn validation_permit(
 
 fn multipart_error(error: MultipartError) -> AppError {
     if error.status() == axum::http::StatusCode::PAYLOAD_TOO_LARGE {
-        AppError::PayloadTooLarge("アップロード全体は105 MiB以下にしてください。".into())
+        AppError::PayloadTooLarge(format!(
+            "アップロード全体は{} MiB以下にしてください。",
+            CONFIG.upload_limits.request_mib()
+        ))
     } else {
         AppError::BadRequest
     }
@@ -104,7 +105,7 @@ async fn stage_upload(field: Field<'_>) -> Result<Upload, AppError> {
         .map_err(storage_error)?
         .into_parts();
     let mut file = File::from_std(file);
-    write_field_to_file_with_limit(field, &mut file, MAX_UPLOAD_FILE_SIZE_BYTES).await?;
+    write_field_to_file_with_limit(field, &mut file, CONFIG.upload_limits.file_bytes()).await?;
     Ok(Upload {
         original_name,
         extension,
@@ -118,13 +119,14 @@ async fn write_field_to_file_with_limit(
     max_size_bytes: usize,
 ) -> Result<(), AppError> {
     let mut file = tokio::io::BufWriter::new(file);
-    let mut total = 0;
+    let mut total = 0usize;
     while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
-        total += chunk.len();
+        total = total.saturating_add(chunk.len());
         if total > max_size_bytes {
-            return Err(AppError::PayloadTooLarge(
-                "ファイルは100 MiB以下にしてください。".into(),
-            ));
+            return Err(AppError::PayloadTooLarge(format!(
+                "ファイルは{} MiB以下にしてください。",
+                max_size_bytes / (1024 * 1024)
+            )));
         }
         file.write_all(&chunk).await.map_err(storage_error)?;
     }
@@ -181,7 +183,7 @@ async fn receive_upload(
                     read_field_with_limit(
                         field,
                         MAX_POSTER_FILE_SIZE_BYTES,
-                        "video poster must be 5MB or smaller",
+                        "動画ポスターは5 MiB以下にしてください。",
                     )
                     .await?,
                 );

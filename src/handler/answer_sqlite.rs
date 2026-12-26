@@ -10,6 +10,20 @@ use std::{
     },
 };
 
+/// SQL に展開できる識別子はこの固定の組に限る。ID や回答などの値は引き続きバインドする。
+pub(super) const FORM_TARGETS: [(&str, &str); 2] =
+    [("marker", "marker_info_model"), ("shape", "shape_model")];
+
+/// URL やインポートデータから渡された種類は、必ず固定の識別子に置き換えてから使う。
+pub(super) fn form_target(
+    kind: &str,
+) -> Result<(&'static str, &'static str), crate::error::AppError> {
+    FORM_TARGETS
+        .into_iter()
+        .find(|(name, _)| *name == kind)
+        .ok_or(crate::error::AppError::NotFound)
+}
+
 pub(crate) async fn begin_read(
     pool: &SqlitePool,
 ) -> Result<Transaction<'static, Sqlite>, sqlx::Error> {
@@ -254,6 +268,22 @@ pub(crate) fn compare_numbers(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn form_sql_identifiers_are_limited_to_known_targets() {
+        assert_eq!(
+            form_target("marker").unwrap(),
+            ("marker", "marker_info_model")
+        );
+        assert_eq!(form_target("shape").unwrap(), ("shape", "shape_model"));
+        for kind in ["", "Marker", "marker ", "shape_model", "layer"] {
+            assert!(matches!(
+                form_target(kind),
+                Err(crate::error::AppError::NotFound)
+            ));
+        }
+    }
+
     #[test]
     fn decimal_comparison_preserves_precision_and_rejects_invalid_values() {
         for (a, b) in [

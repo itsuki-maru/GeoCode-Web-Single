@@ -19,7 +19,7 @@
     "@panzoom/panzoom": "4.6.2",
     "ace-builds": "^1.45.2",
     "axios": "^1.21.0",
-    "htmlparser2": "10.0.0",
+    "htmlparser2": "11.0.0",
     "leaflet": "1.9.4",
     "leaflet.markercluster": "1.5.3",
     "marked": "17.0.6",

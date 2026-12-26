@@ -6,12 +6,24 @@
       {
         "name": "id",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "image_model",
+            "name": "id"
+          }
+        }
       },
       {
         "name": "uuid_filename",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "image_model",
+            "name": "uuid_filename"
+          }
+        }
       }
     ],
     "parameters": {

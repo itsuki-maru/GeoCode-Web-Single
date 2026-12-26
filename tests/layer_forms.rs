@@ -1205,20 +1205,11 @@ async fn input_policy_blocks_free_writes_but_keeps_names_moves_and_form_answers(
         Some(json!({"name":"施設","detail":detail,"free_text":"自由記述可","body_token":body_meta["body_token"],"layer_id":free})),
     )
     .await;
-    for table in [
-        "marker_form_submission_model",
-        "shape_form_submission_model",
+    for sql in [
+        "SELECT count(*) FROM marker_form_submission_model",
+        "SELECT count(*) FROM shape_form_submission_model",
     ] {
-        let total: i64 = sqlx::query_scalar(&format!(
-            r#"
-            SELECT
-                count(*)
-            FROM {table}
-            "#,
-        ))
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+        let total: i64 = sqlx::query_scalar(sql).fetch_one(&pool).await.unwrap();
         assert_eq!(total, 2);
     }
     ok(
@@ -1400,7 +1391,8 @@ async fn answer_correction_preserves_identity_latest_order_and_body_integrity() 
             StatusCode::OK
         );
         owner_post(&app, user, kind, target, "42").await;
-        let id: String = sqlx::query_scalar(&format!(
+        let id: String = sqlx::query_scalar(common::form_sql(
+            kind,
             r#"
             SELECT
                 id
@@ -1415,14 +1407,15 @@ async fn answer_correction_preserves_identity_latest_order_and_body_integrity() 
         .await
         .unwrap();
         let id = Uuid::parse_str(&id).unwrap();
-        let before: (String, String) = sqlx::query_as(&format!(
+        let before: (String, String) = sqlx::query_as(common::form_sql(
+            kind,
             r#"
             SELECT
                 create_at,
                 form_snapshot
             FROM {kind}_form_submission_model
             WHERE id = $1
-            "#
+            "#,
         ))
         .bind(id.to_string())
         .fetch_one(&pool)
@@ -1489,7 +1482,8 @@ async fn answer_correction_preserves_identity_latest_order_and_body_integrity() 
             correct(&app, user, kind, id, request).await.0,
             StatusCode::CONFLICT
         );
-        let after: (String, String, i64, bool) = sqlx::query_as(&format!(
+        let after: (String, String, i64, bool) = sqlx::query_as(common::form_sql(
+            kind,
             r#"
             SELECT
                 create_at,

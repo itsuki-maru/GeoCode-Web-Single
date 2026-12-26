@@ -97,7 +97,10 @@ async function session({ touch = false, savedName = filename, noWebgl = false } 
     if (url === viewer)
       return route.fulfill({
         contentType: "text/html; charset=utf-8",
-        body: html,
+        body: html.replace(
+          /{{\s*file_size\s*}}/g,
+          String(state.fileSize ?? state.body?.byteLength ?? 12),
+        ),
         headers: { "Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff" },
       });
     if (url === binary && req.method() === "GET") {
@@ -196,12 +199,14 @@ async function checkFailure(name, options, setBody, recover = false) {
   const test = await session(options);
   const { page } = test;
   test.body = await setBody(page);
+  const valid = recover ? await makeGlb(page) : undefined;
+  test.fileSize = valid?.length;
   await page.goto(viewer);
   await page.locator('body[data-mode="error"] #error').waitFor();
   assert.ok((await page.textContent("#error")).trim(), name);
   assert.equal(await page.locator("#viewport canvas").count(), 0);
-  if (recover) {
-    test.body = await makeGlb(page);
+  if (valid) {
+    test.body = valid;
     await page.click("#retry");
     await page.locator('body[data-mode="view"] canvas').waitFor();
     if (useWebkit) await page.waitForFunction(() => window.glbCenter.length > 0);
@@ -215,6 +220,8 @@ async function checkFailure(name, options, setBody, recover = false) {
 async function checkInterrupt() {
   const test = await session();
   const { page } = test;
+  const valid = await makeGlb(page);
+  test.fileSize = valid.length;
   let pending;
   test.body = (route) => {
     pending = route;
@@ -238,7 +245,7 @@ async function checkInterrupt() {
   await frame.locator('body[data-mode="loading"] #close').click();
   await page.waitForSelector(`body[data-message="glb-viewer-close:${filename}"]`);
   await pending.abort();
-  test.body = await makeGlb(page);
+  test.body = valid;
   await frame.locator("#retry").click();
   await frame.locator('body[data-mode="view"] canvas').waitFor();
   await frame.locator("#close").press("Escape");
@@ -267,7 +274,6 @@ async function checkLateDecode() {
   await page.goto(viewer);
   await page.waitForFunction(() => window.firstBitmap?.width > 0);
   await page.click("#close");
-  test.body = await makeGlb(page, "image/png");
   await page.click("#retry");
   await page.locator('body[data-mode="view"] canvas').waitFor();
   await page.evaluate(() => window.resumeImage());

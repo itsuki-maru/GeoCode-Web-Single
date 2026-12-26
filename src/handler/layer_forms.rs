@@ -1,4 +1,5 @@
 //! レイヤ管理フォーム。書き込み元は必ずBEGIN IMMEDIATEで全体を原子的に保存する。
+use super::answer_sqlite::{FORM_TARGETS, form_target};
 use crate::{error::AppError, model::LayerNameUpdatePayload};
 use axum::{
     Json,
@@ -7,7 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::json;
-use sqlx::{Sqlite, SqlitePool, Transaction};
+use sqlx::{AssertSqlSafe, Sqlite, SqlitePool, Transaction};
 use uuid::Uuid;
 
 pub async fn get_handler(
@@ -43,13 +44,13 @@ pub async fn get_handler(
 async fn apply_object(
     tx: &mut Transaction<'_, Sqlite>,
     user: &str,
-    kind: &str,
+    kind: &'static str,
     id: &str,
     layer: &str,
     form: &str,
 ) -> Result<(), AppError> {
     // IDは既存SQLiteと同じUUID文字列。既存公開URLと公開可否はON CONFLICTで保持する。
-    sqlx::query(&format!(
+    sqlx::query(AssertSqlSafe(format!(
         r#"
         INSERT INTO {kind}_form_config_model (
             {kind}_id,
@@ -89,7 +90,7 @@ async fn apply_object(
             managed_layer_id = excluded.managed_layer_id,
             update_at = excluded.update_at
         "#
-    ))
+    )))
     .bind(id)
     .bind(Uuid::new_v4().to_string())
     .bind(layer)
@@ -106,12 +107,12 @@ async fn apply_layer(
     layer: &str,
     form: &str,
 ) -> Result<(), AppError> {
-    for (kind, table) in [("marker", "marker_info_model"), ("shape", "shape_model")] {
-        let ids: Vec<String> = sqlx::query_scalar(&format!(
+    for (kind, table) in FORM_TARGETS {
+        let ids: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             r#"
             SELECT id FROM {table} WHERE layer_id=$1 AND user_id=$2 ORDER BY id
             "#
-        ))
+        )))
         .bind(layer)
         .bind(user)
         .fetch_all(&mut **tx)
@@ -171,17 +172,17 @@ pub(crate) async fn change(
         apply_layer(tx, user, layer, form).await?;
         Some(v)
     } else {
-        for kind in ["marker", "shape"] {
-            let ids: Vec<String> = sqlx::query_scalar(&format!(
+        for (kind, _) in FORM_TARGETS {
+            let ids: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
                 r#"
                 SELECT {kind}_id FROM {kind}_form_config_model WHERE managed_layer_id=$1
                 "#
-            ))
+            )))
             .bind(layer)
             .fetch_all(&mut **tx)
             .await?;
             for id in ids {
-                sqlx::query(&format!(
+                sqlx::query(AssertSqlSafe(format!(
                     r#"
                     UPDATE {kind}_form_config_model
                     SET
@@ -196,7 +197,7 @@ pub(crate) async fn change(
                         update_at = $2
                     WHERE {kind}_id = $3
                     "#
-                ))
+                )))
                 .bind(Uuid::new_v4().to_string())
                 .bind(chrono::Utc::now().naive_utc())
                 .bind(id)
@@ -232,6 +233,7 @@ pub(crate) async fn sync_object(
     id: &str,
     layer: &str,
 ) -> Result<(), AppError> {
+    let (kind, _) = form_target(kind)?;
     let form: Option<String> = sqlx::query_scalar(
         r#"
         SELECT common_form_id FROM layer_model WHERE id=$1 AND user_id=$2
@@ -245,7 +247,7 @@ pub(crate) async fn sync_object(
     if let Some(form) = form {
         apply_object(tx, user, kind, id, layer, &form).await?;
     } else {
-        sqlx::query(&format!(
+        sqlx::query(AssertSqlSafe(format!(
             r#"
             UPDATE {kind}_form_config_model
             SET
@@ -254,7 +256,7 @@ pub(crate) async fn sync_object(
             WHERE {kind}_id = $2
                 AND managed_layer_id IS NOT NULL
             "#
-        ))
+        )))
         .bind(chrono::Utc::now().naive_utc())
         .bind(id)
         .execute(&mut **tx)
@@ -291,8 +293,8 @@ pub(crate) async fn propagate(
         .await?;
     }
     if password_changed {
-        for (kind, table) in [("marker", "marker_info_model"), ("shape", "shape_model")] {
-            sqlx::query(&format!(
+        for (kind, table) in FORM_TARGETS {
+            sqlx::query(AssertSqlSafe(format!(
                 r#"
                 UPDATE {kind}_form_config_model
                 SET
@@ -312,7 +314,7 @@ pub(crate) async fn propagate(
                     WHERE user_id = $2
                 )
                 "#
-            ))
+            )))
             .bind(form)
             .bind(user)
             .bind(chrono::Utc::now().naive_utc())
@@ -337,14 +339,14 @@ pub(crate) async fn usage(
     .fetch_one(&mut **tx)
     .await?;
     let (mut managed, mut applied) = (0, 0);
-    for (kind, table) in [("marker", "marker_info_model"), ("shape", "shape_model")] {
-        let (m, a): (i64, i64) = sqlx::query_as(&format!(
+    for (kind, table) in FORM_TARGETS {
+        let (m, a): (i64, i64) = sqlx::query_as(AssertSqlSafe(format!(
             r#"
             SELECT count(*) FILTER(WHERE c.managed_layer_id IS NOT NULL), count(*) FROM
             {kind}_form_config_model c JOIN {table} o ON o.id=c.{kind}_id WHERE o.user_id=$1 AND
             c.source_form->>'id'=$2
             "#
-        ))
+        )))
         .bind(user)
         .bind(form)
         .fetch_one(&mut **tx)

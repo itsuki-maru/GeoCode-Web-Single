@@ -232,12 +232,12 @@ async fn fixture() -> Fixture {
         } else {
             at.naive_utc().to_string()
         };
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             r#"
             INSERT INTO {kind}_form_submission_model
             VALUES ($1, $2, $3, $4, 2, $5, $6, $7)
             "#
-        ))
+        )))
         .bind(id(answer_id))
         .bind(target)
         .bind(timestamp)

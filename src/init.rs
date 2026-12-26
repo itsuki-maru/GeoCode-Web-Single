@@ -87,6 +87,8 @@ struct ApplicationInitSetupPartial {
     admin_passwotd: Option<String>,
     image_file_path: Option<String>,
     upload_file_path: Option<String>,
+    #[serde(rename = "max_upload_file_size_mb")]
+    upload_limits: Option<crate::config::UploadLimits>,
     failed_account_lock: Option<String>,
     next_challenge_minutes: Option<String>,
     challenge_limit_time_failed_count: Option<String>,
@@ -441,6 +443,7 @@ pub fn build_env_settings(
         database_url: defaults.database_url,
         image_file_path: defaults.image_file_path,
         upload_file_path: defaults.upload_file_path,
+        upload_limits: Default::default(),
         failed_account_lock: form.failed_account_lock,
         next_challenge_minutes: form.next_challenge_minutes,
         challenge_limit_time_failed_count: form.challenge_limit_time_failed_count,
@@ -540,6 +543,7 @@ fn env_json_requires_migration(value: &serde_json::Value) -> bool {
         "database_url",
         "image_file_path",
         "upload_file_path",
+        "max_upload_file_size_mb",
         "cache_control",
         "secure_cookie",
         "service_name",
@@ -714,6 +718,7 @@ fn complete_env(
         upload_file_path: partial
             .upload_file_path
             .unwrap_or(defaults.upload_file_path),
+        upload_limits: partial.upload_limits.unwrap_or_default(),
         failed_account_lock,
         next_challenge_minutes,
         challenge_limit_time_failed_count,
@@ -875,6 +880,83 @@ mod tests {
             "next_challenge_minutes": "10",
             "challenge_limit_time_failed_count": "3"
         })
+    }
+
+    #[test]
+    fn upload_limit_migrates_once_and_respects_readonly_settings() {
+        let directory = tempfile::tempdir().unwrap();
+        let setup_dir = directory.path().to_path_buf();
+        let path = setup_dir.join("geocode-web-single.env.json");
+        let backup = setup_dir.join("geocode-web-single.env.json.bak");
+        // アップロード上限だけが未設定の旧版を再現する。
+        let mut old = minimum_required_env_json();
+        old["ai_encryption_key"] = json!(STANDARD.encode([1_u8; 32]));
+        old["osrm_encryption_key"] = json!(STANDARD.encode([2_u8; 32]));
+        let mut old =
+            serde_json::to_value(parse_env_value(&setup_dir, &old, || None).unwrap()).unwrap();
+        assert!(!env_json_requires_migration(&old));
+        old.as_object_mut()
+            .unwrap()
+            .remove("max_upload_file_size_mb");
+        write_env_json(&setup_dir, old.clone());
+        let original = fs::read(&path).unwrap();
+        let readonly = read_env_json_readonly(&path).unwrap();
+        assert_eq!(readonly.upload_limits.file_mib(), 100);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(!backup.exists());
+
+        let migrated = read_env_json_at(&setup_dir, &path, true, |_| None).unwrap();
+        assert_eq!(migrated.upload_limits.request_mib(), 106);
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        let mut saved = read_env_value(&path).unwrap();
+        assert_eq!(saved["max_upload_file_size_mb"], "100");
+        assert_eq!(saved["upload_file_path"], old["upload_file_path"]);
+
+        saved["max_upload_file_size_mb"] = json!("300");
+        write_env_json(&setup_dir, saved.clone());
+        let updated = read_env_json_at(&setup_dir, &path, true, |_| None).unwrap();
+        assert_eq!(updated.upload_limits.file_mib(), 300);
+        assert_eq!(read_env_value(&path).unwrap(), saved);
+        assert_eq!(fs::read(&backup).unwrap(), original);
+    }
+
+    #[test]
+    fn upload_limit_accepts_integer_or_string_and_rejects_unsafe_sizes() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut config = minimum_required_env_json();
+        for (value, expected) in [
+            (json!(300), 300),
+            (json!(" 00500 "), 500),
+            (json!(100), 100),
+            (json!(99), 100),
+            (json!(-1), 100),
+            (json!(100.5), 100),
+            (json!("+300"), 100),
+            (json!("300MB"), 100),
+            (json!(""), 100),
+            (json!(null), 100),
+            (json!(true), 100),
+            (json!({}), 100),
+            (json!(8589934586_u64), 100),
+            (json!(u64::MAX), 100),
+        ] {
+            config["max_upload_file_size_mb"] = value.clone();
+            let env = parse_env_value(directory.path(), &config, || None).unwrap();
+            assert_eq!(
+                env.upload_limits.file_bytes(),
+                expected * 1024 * 1024,
+                "{value}"
+            );
+            assert_eq!(
+                env.upload_limits.request_bytes(),
+                (expected + 6) * 1024 * 1024,
+                "{value}"
+            );
+            assert_eq!(
+                serde_json::to_value(env.upload_limits).unwrap(),
+                expected.to_string()
+            );
+        }
     }
 
     #[test]
@@ -1273,6 +1355,7 @@ mod tests {
         assert_eq!(saved.admin_passwotd, "geocodeweb");
         let saved_json: serde_json::Value = serde_json::from_str(&saved_text).unwrap();
         assert_eq!(saved_json["osrm_allowed_origins"], "");
+        assert_eq!(saved_json["max_upload_file_size_mb"], "100");
         for key in [
             "google_maps_encryption_key",
             "camera_sharing_enabled",

@@ -19,6 +19,7 @@ fn init_test_env() {
         std::env::set_var("SECRET_KEY", "test-secret-key");
         std::env::set_var("IMAGE_FILES_PATH", "target\\lib-handler-tests");
         std::env::set_var("UPLOAD_FILE_PATH", "target\\lib-handler-tests");
+        std::env::set_var("MAX_UPLOAD_FILE_SIZE_MB", "500");
         std::env::set_var("FAILED_ACCOUNT_LOCK", "5");
         std::env::set_var("NEXT_CHALLENGE_MINUTES", "5");
         std::env::set_var("CHALLENGE_LIMIT_TIME_FAILEDCOUNT", "3");
@@ -81,6 +82,7 @@ async fn app_init_returns_config_values() {
     .await;
 
     assert_eq!(response.app_title, "GeoCode Test");
+    assert_eq!(response.max_upload_file_size_mb, 500);
     assert!(response.allow_user_account_create);
     assert!(response.allow_user_update_password);
     assert_eq!(response.allow_origins, "http://localhost:3000");

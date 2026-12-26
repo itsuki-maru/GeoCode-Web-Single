@@ -551,7 +551,7 @@ pub fn build_router_with_local_services(
 
     let image_upload_route = Router::new()
         .route("/images/upload", post(upload_image_handler))
-        .layer(DefaultBodyLimit::max(105 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(CONFIG.upload_limits.request_bytes()))
         .layer(CookieValidator);
 
     let marker_icon_upload_route = Router::new()
@@ -698,6 +698,7 @@ pub fn build_router_with_local_services(
         )))
         .layer(Extension(crate::routing::Osrm::configured()))
         .layer(Extension(local_tiles))
+        // 個別に上限を指定していないルートの既定値。ファイルの設定は /images/upload のみ。
         .layer(DefaultBodyLimit::max(105 * 1024 * 1024))
         .fallback(crate::custom_not_found_handler)
 }

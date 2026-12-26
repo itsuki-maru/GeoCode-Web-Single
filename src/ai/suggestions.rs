@@ -22,7 +22,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{QueryBuilder, Sqlite, SqlitePool, Transaction};
+use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite, SqlitePool, Transaction};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
@@ -115,11 +115,7 @@ pub async fn suggest(
     ))
 }
 
-fn scoped_query(
-    user: &str,
-    ids: &Option<Vec<Uuid>>,
-    at: DateTime<Utc>,
-) -> QueryBuilder<'static, Sqlite> {
+fn scoped_query(user: &str, ids: &Option<Vec<Uuid>>, at: DateTime<Utc>) -> QueryBuilder<Sqlite> {
     let mut query = build_query(
         user,
         &AnswerQuery {
@@ -183,10 +179,11 @@ async fn collect(
     let result = collect_in_transaction(&mut tx, user, ids, at, deadline).await;
     // 期限切れのコールバックをプールの次の利用者へ残さない。
     tx.lock_handle().await?.remove_progress_handler();
-    sqlx::query(&format!("PRAGMA busy_timeout={busy_timeout}"))
+    // PRAGMA の代入にはバインド変数を使えないため、同じ接続から読み取った整数だけを展開する。
+    sqlx::query(AssertSqlSafe(format!("PRAGMA busy_timeout={busy_timeout}")))
         .execute(&mut *tx)
         .await?;
-    sqlx::query(&format!("PRAGMA query_only={query_only}"))
+    sqlx::query(AssertSqlSafe(format!("PRAGMA query_only={query_only}")))
         .execute(&mut *tx)
         .await?;
     tx.rollback().await?;

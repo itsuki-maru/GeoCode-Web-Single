@@ -15,9 +15,6 @@ use uuid::Uuid;
 fn dbid(s: &str) -> String {
     s.to_string()
 }
-fn sql(s: &str) -> String {
-    s.replace("::text", "")
-}
 fn fixture() -> Value {
     serde_json::from_str(include_str!("fixtures/transfer_v3.json")).unwrap()
 }
@@ -52,12 +49,13 @@ async fn json_import_and_reexport_preserve_legacy_markdown_without_public_post_s
         .await;
         let shape = named_id(&pool, "shape_model", "name", "管理図形", owner).await;
         for (kind, target, field) in [("marker", marker, "manual"), ("shape", shape, "old")] {
-            let (values, markdown): (Value, String) = sqlx::query_as(&format!(
+            let (values, markdown): (Value, String) = sqlx::query_as(common::form_sql(
+                kind,
                 r#"
                 SELECT submitted_values, rendered_markdown
                 FROM {kind}_form_submission_model
                 WHERE {kind}_id = $1 AND rendered_markdown = $2
-                "#
+                "#,
             ))
             .bind(dbid(&target))
             .bind(payload)
@@ -190,43 +188,43 @@ async fn export(app: &Router, layer: &str, suffix: &str) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 async fn master(pool: &Pool, user: &str) -> String {
-    sqlx::query_scalar(&sql(r#"
-        SELECT id::text
-        FROM layer_model
-        WHERE user_id = $1 AND is_master = true
-        "#))
-    .bind(dbid(user))
-    .fetch_one(pool)
-    .await
-    .unwrap()
+    common::master_layer_id(pool, user).await
 }
 async fn count(pool: &Pool, table: &str, user: &str) -> i64 {
-    sqlx::query_scalar(&format!(
-        r#"
-        SELECT
-            count(*)
-        FROM {table}
-        WHERE user_id = $1
-        "#,
-    ))
-    .bind(dbid(user))
-    .fetch_one(pool)
-    .await
-    .unwrap()
+    let sql = match table {
+        "image_model" => "SELECT count(*) FROM image_model WHERE user_id = $1",
+        "layer_model" => "SELECT count(*) FROM layer_model WHERE user_id = $1",
+        "marker_info_model" => "SELECT count(*) FROM marker_info_model WHERE user_id = $1",
+        "shape_model" => "SELECT count(*) FROM shape_model WHERE user_id = $1",
+        "common_form_model" => "SELECT count(*) FROM common_form_model WHERE user_id = $1",
+        _ => panic!("未対応のテーブルです: {table}"),
+    };
+    sqlx::query_scalar(sql)
+        .bind(dbid(user))
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 async fn named_id(pool: &Pool, table: &str, name_column: &str, name: &str, user: &str) -> String {
-    sqlx::query_scalar(&sql(&format!(
-        r#"
-        SELECT id::text
-        FROM {table}
-        WHERE user_id = $1 AND {name_column} = $2
-        "#
-    )))
-    .bind(dbid(user))
-    .bind(name)
-    .fetch_one(pool)
-    .await
-    .unwrap()
+    let sql = match (table, name_column) {
+        ("marker_info_model", "marker_name") => {
+            "SELECT id FROM marker_info_model WHERE user_id = $1 AND marker_name = $2"
+        },
+        ("shape_model", "name") => "SELECT id FROM shape_model WHERE user_id = $1 AND name = $2",
+        ("layer_model", "layer_name") => {
+            "SELECT id FROM layer_model WHERE user_id = $1 AND layer_name = $2"
+        },
+        ("common_form_model", "form_title") => {
+            "SELECT id FROM common_form_model WHERE user_id = $1 AND form_title = $2"
+        },
+        _ => panic!("未対応の名前列です: {table}.{name_column}"),
+    };
+    sqlx::query_scalar(sql)
+        .bind(dbid(user))
+        .bind(name)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 async fn answers(app: &Router, query: Value) -> Value {
     let (status, bytes) = request(
@@ -584,11 +582,13 @@ async fn transfer_scopes_exports_and_keeps_v2_and_legacy_inputs() {
         .to_string();
     let app = app(&pool, &user);
     assert_eq!(upload(&app, &fixture()).await, StatusCode::OK);
-    let layer: String = sqlx::query_scalar(&sql(r#"
-        SELECT id::text
+    let layer: String = sqlx::query_scalar(
+        r#"
+        SELECT id
         FROM layer_model
         WHERE user_id = $1 AND common_form_id IS NOT NULL AND layer_name = '同名'
-        "#))
+        "#,
+    )
     .bind(dbid(&user))
     .fetch_one(&pool)
     .await

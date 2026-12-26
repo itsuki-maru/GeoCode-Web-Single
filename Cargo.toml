@@ -13,7 +13,7 @@ axum = { version = "0.8", features = ["multipart"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["arbitrary_precision", "float_roundtrip"] }
-sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio-native-tls", "chrono", "uuid", "json", "macros", "migrate"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio", "tls-native-tls", "chrono", "uuid", "json", "macros", "migrate"] }
 dotenvy = "0.15.7"
 jsonwebtoken = { version = "9.3.1", default-features = false }
 bcrypt = "0.19.2"
@@ -51,7 +51,7 @@ sha1 = "0.10"
 base64 = "0.22"
 ring = "0.17"
 pulldown-cmark = "0.13"
-ammonia = "4"
+ammonia = "4.2.7"
 flate2 = "1"
 zstd = "0.13"
 quick-xml = "=0.41.0"
@@ -60,7 +60,7 @@ fs2 = "0.4"
 libm = { version = "=0.2.16", default-features = false, features = ["force-soft-floats"] }
 osmpbfreader = "0.19.1"
 protobuf = "3"
-rusqlite = { version = "0.32.1", features = ["bundled", "hooks"] }
+rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint", "hooks"] }
 tempfile = "3"
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }
 harfrust = { version = "=0.16.0", default-features = false, features = ["libm"] }

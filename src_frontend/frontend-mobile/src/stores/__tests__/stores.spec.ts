@@ -78,6 +78,7 @@ describe("認証・アプリケーション初期化ストア", () => {
     const store = useApplicationInitStore();
     store.appInitData = {
       appTitle: "temporary",
+      maxUploadFileSizeMb: 500,
       allowUserAccountCreate: true,
       allowUserUpdatePassword: true,
       allowOrigins: "*",
@@ -87,6 +88,7 @@ describe("認証・アプリケーション初期化ストア", () => {
     store.clear();
     expect(store.appInitData).toEqual({
       appTitle: "",
+      maxUploadFileSizeMb: 100,
       allowUserAccountCreate: false,
       allowUserUpdatePassword: false,
       allowOrigins: "",
@@ -99,6 +101,7 @@ describe("認証・アプリケーション初期化ストア", () => {
     axiosGet.mockResolvedValue({
       data: {
         app_title: "GeoCode",
+        max_upload_file_size_mb: 500,
         allow_user_account_create: true,
         allow_user_update_password: false,
         allow_origins: "https://example.com",
@@ -110,12 +113,30 @@ describe("認証・アプリケーション初期化ストア", () => {
     await store.init();
     expect(store.appInitData).toEqual({
       appTitle: "GeoCode",
+      maxUploadFileSizeMb: 500,
       allowUserAccountCreate: true,
       allowUserUpdatePassword: false,
       allowOrigins: "https://example.com",
       passkeyEnabled: true,
       passkeyOrigin: "https://example.com",
     });
+  });
+
+  it.each([undefined, 50, 100.5, "500", null, Number.MAX_SAFE_INTEGER, 2 ** 33 - 6])(
+    "アップロード上限が未設定・不正な場合は100 MiBを使う（%s）",
+    async (value) => {
+      axiosGet.mockResolvedValue({ data: { max_upload_file_size_mb: value } });
+      const store = useApplicationInitStore();
+      await store.init();
+      expect(store.appInitData.maxUploadFileSizeMb).toBe(100);
+    },
+  );
+
+  it("初期化に失敗してもアップロードの既定値を使える", async () => {
+    axiosGet.mockRejectedValue(new Error("offline"));
+    const store = useApplicationInitStore();
+    await store.init();
+    expect(store.appInitData.maxUploadFileSizeMb).toBe(100);
   });
 });
 
