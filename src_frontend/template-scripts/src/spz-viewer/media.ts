@@ -29,7 +29,7 @@ export function spzMarkdown(savedName: string, displayName: string): string {
   return modelMarkdown(savedName, displayName);
 }
 
-export async function inspectSpzUpload(file: File) {
-  checkModelUpload(file, "spz");
+export async function inspectSpzUpload(file: File, limitMb?: number) {
+  checkModelUpload(file, "spz", limitMb);
   return inspectSpz(file, file.size, { upload: true });
 }

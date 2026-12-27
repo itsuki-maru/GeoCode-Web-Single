@@ -20,7 +20,7 @@ GeoCode-Web-Single への提案を歓迎します。大きな変更に入る前�
 - Node.js 24.x（LTS）
 - npm
 - PowerShell 7 以上
-- `sqlx-cli` (`cargo install sqlx-cli --no-default-features --features sqlite`)
+- `sqlx-cli` 0.9.1 (`cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features sqlite`)
 - `tauri-cli` (`cargo install tauri-cli --locked --version "^2"`)
 
 `.env.example` を `.env` にコピーして、開発・SQLx検証用DBのパスを調整してください。通常利用のDBはアプリ起動時に自動更新するため、以下の `sqlx` コマンドの対象にしないでください。配布アプリは `.env` を読み込まず、通常の実行時設定は設定JSONを使います。AIの配備鍵はJSONの `ai_encryption_key` へ自動生成・保存し、従来の環境変数 `AI_ENCRYPTION_KEY` がある場合は優先します。接続例外許可の `AI_ALLOWED_ORIGINS` は引き続き起動プロセスの環境変数から読み取ります。導入方法は [AIアシスタント](docs/AI_ASSISTANT.md#管理者による導入) を参照してください。

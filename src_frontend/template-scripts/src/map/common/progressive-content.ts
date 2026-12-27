@@ -1,4 +1,5 @@
-import { Parser, parseDocument, DomUtils } from "htmlparser2";
+import { Parser, parseDocument } from "htmlparser2";
+import { progressiveHtmlParserOptions } from "./progressive-html-parser";
 import { capturePopupScroll } from "./popup-layout";
 import {
   ownContentResource,
@@ -117,7 +118,7 @@ function operationStream(create: HtmlSource, resources: ContentResources) {
         if (!blocked) queue.push({ type: "text", text });
       },
     },
-    { decodeEntities: true, recognizeSelfClosing: true },
+    progressiveHtmlParserOptions,
   );
   return {
     peek(): Operation | undefined {
@@ -283,7 +284,7 @@ export function setupProgressiveContent(
       let yielded = false;
       const started = performance.now();
       const appendSafeNode = (node: SafeNode, parent: HTMLElement): HTMLElement | undefined => {
-        if (DomUtils.isTag(node)) {
+        if (node.type === "tag" || node.type === "script" || node.type === "style") {
           const child = documentRoot.createElement(node.name);
           for (const [name, value] of Object.entries(node.attribs)) child.setAttribute(name, value);
           parent.append(child);

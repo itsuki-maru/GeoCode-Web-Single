@@ -1908,20 +1908,17 @@ async fn layer_ownership_is_enforced_for_markers_and_shapes() {
         .status(),
         StatusCode::NOT_FOUND
     );
-    for table in ["marker_info_model", "shape_model"] {
+    for sql in [
+        "SELECT count(*) FROM marker_info_model",
+        "SELECT count(*) FROM shape_model",
+    ] {
         assert_eq!(
-            sqlx::query_scalar::<_, i64>(&format!(
-                r#"
-                SELECT
-                    count(*)
-                FROM {table}
-                "#,
-            ))
-            .fetch_one(&pool)
-            .await
-            .unwrap(),
+            sqlx::query_scalar::<_, i64>(sql)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
             0,
-            "rejected creation must not leave a row in {table}"
+            "rejected creation must not leave a row ({sql})"
         );
     }
 }

@@ -236,7 +236,9 @@ async function checkMarker(entry, format) {
         : route.fulfill({
             contentType: "text/html; charset=utf-8",
             headers: { "Content-Security-Policy": glbCsp },
-            body: glbTemplate.replace(/{{\s*filename\s*}}/g, glbName),
+            body: glbTemplate
+              .replace(/{{\s*filename\s*}}/g, glbName)
+              .replace(/{{\s*file_size\s*}}/g, String(binary.length)),
           }),
     );
     await page.route(server.url + glbAsset, (route) =>

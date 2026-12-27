@@ -1,4 +1,5 @@
 import { Parser } from "htmlparser2";
+import { progressiveHtmlParserOptions } from "./progressive-html-parser";
 
 interface Token {
   type: string;
@@ -138,7 +139,7 @@ export function deferHtmlDetails(tokens: unknown[], createDetails: CreateHtmlDet
         }
       },
     },
-    { decodeEntities: true, recognizeSelfClosing: true },
+    progressiveHtmlParserOptions,
   );
 
   for (const token of prepared) {

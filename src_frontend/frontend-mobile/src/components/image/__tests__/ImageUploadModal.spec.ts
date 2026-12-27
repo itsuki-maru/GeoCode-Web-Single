@@ -1,4 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { glbFile } from "../../../../../template-scripts/tests/glb-upload-fixture";
 
@@ -20,10 +21,12 @@ vi.mock("@/stores/images", () => ({ useImageStore: () => ({ initList: deps.refre
 vi.mock("@/settingMobile", () => ({ baseUrl: "https://app.example.test" }));
 import Modal from "../ImageUploadModal.vue";
 import { imageUploadUrl, getUserInfoUrl } from "@/router/urls";
+import { useApplicationInitStore } from "@/stores/appInits";
 
 const mobile = true;
 enableAutoUnmount(afterEach);
 beforeEach(() => {
+  setActivePinia(createPinia());
   deps.resize.mockResolvedValue(new Blob(["optimized"], { type: "image/png" }));
   deps.poster.mockResolvedValue({
     blob: new Blob(["poster"], { type: "image/jpeg" }),
@@ -79,23 +82,27 @@ describe("asset upload validation, lifecycle and output", () => {
       expect(deps.post).not.toHaveBeenCalled();
     },
   );
-  it("rejects files above 100MB before media preparation", async () => {
+  it.each([100, 500])("rejects files above %i MiB before media preparation", async (limit) => {
     const wrapper = render();
+    useApplicationInitStore().appInitData.maxUploadFileSizeMb = limit;
+    await flushPromises();
+    expect(wrapper.text()).toContain(`${limit} MiBまで`);
     const oversized = file();
-    Object.defineProperty(oversized, "size", { value: 100 * 1024 * 1024 + 1 });
+    Object.defineProperty(oversized, "size", { value: limit * 1024 ** 2 + 1 });
     await select(wrapper, oversized);
     expect(wrapper.emitted("message")).toContainEqual([
-      "100MBを超えるファイルはアップロードできません。",
+      `ファイルは${limit} MiB以下にしてください。`,
     ]);
     expect(deps.resize).not.toHaveBeenCalled();
     expect(button(wrapper).element.disabled).toBe(true);
   });
-  it("accepts the exact size limit and can clear the selection without sending it", async () => {
+  it.each([100, 500])("accepts exactly %i MiB and can clear the selection", async (limit) => {
     const wrapper = render();
+    useApplicationInitStore().appInitData.maxUploadFileSizeMb = limit;
     const boundary = file("application/pdf", "large.pdf");
-    Object.defineProperty(boundary, "size", { value: 100 * 1024 * 1024 });
+    Object.defineProperty(boundary, "size", { value: limit * 1024 ** 2 });
     await select(wrapper, boundary);
-    expect(wrapper.text()).toContain("100.0 MB");
+    expect(wrapper.text()).toContain(`${limit}.0 MiB`);
     expect(button(wrapper).element.disabled).toBe(false);
     await wrapper.get(".btn-secondary").trigger("click");
     expect(button(wrapper).element.disabled).toBe(true);
@@ -186,6 +193,18 @@ describe("asset upload validation, lifecycle and output", () => {
     resolve({ data: { uuid_filename: "saved.png" } });
     await flushPromises();
     expect(wrapper.emitted("uploaded")).toHaveLength(1);
+  });
+  it("アップロード時に上限を超えた場合はサーバーが返した上限を案内する", async () => {
+    const wrapper = render();
+    deps.post.mockRejectedValueOnce({
+      response: {
+        status: 413,
+        data: { error: "payload too large: ファイルは200 MiB以下にしてください。" },
+      },
+    });
+    await select(wrapper, file("video/mp4", "clip.mp4"));
+    await upload(wrapper);
+    expect(wrapper.emitted("message")?.at(-1)).toEqual(["ファイルは200 MiB以下にしてください。"]);
   });
   it("clears failed upload state and permits choosing another file for retry", async () => {
     deps.post.mockRejectedValueOnce(new Error("offline"));
@@ -279,7 +298,7 @@ describe("3D空間の登録", () => {
       } else {
         expect(meta).toContain("12,345 点");
         expect(meta).toContain("SPZ v4");
-        expect(meta).toContain("2 KB");
+        expect(meta).toContain("2 KiB");
       }
       expect(wrapper.text()).not.toContain("公開");
       expect(deps.resize).not.toHaveBeenCalled();
@@ -328,6 +347,22 @@ describe("3D空間の登録", () => {
     await upload(wrapper);
     expect(wrapper.emitted("uploaded")).toBeUndefined();
     expect(wrapper.get('[role="alert"]').text()).toContain("保存名");
+    expect(button(wrapper).element.disabled).toBe(true);
+  });
+
+  it("変更後の上限を3D空間の案内とSPZ・GLBの選択に反映する", async () => {
+    const wrapper = render();
+    useApplicationInitStore().appInitData.maxUploadFileSizeMb = 500;
+    await wrapper.setProps({ modelMode: true });
+    expect(wrapper.text()).toContain("500 MiBまで");
+    const boundary = spzFile();
+    Object.defineProperty(boundary, "size", { value: 500 * 1024 ** 2 });
+    await select(wrapper, boundary);
+    expect(button(wrapper).element.disabled).toBe(false);
+    const oversized = glbFile();
+    Object.defineProperty(oversized, "size", { value: 500 * 1024 ** 2 + 1 });
+    await select(wrapper, oversized);
+    expect(wrapper.get('[role="alert"]').text()).toContain("500 MiB");
     expect(button(wrapper).element.disabled).toBe(true);
   });
 

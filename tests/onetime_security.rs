@@ -912,21 +912,25 @@ async fn authenticate_and_check_ownership_before_saving_snapshots_as_independent
 async fn storage_failures_are_reported_and_failed_updates_keep_the_existing_snapshot() {
     let pool = common::test_pool().await;
     let (owner, layer, _, _) = fixture(&pool, "storage-errors").await;
-    for table in [
-        "marker_info_model",
-        "layer_model",
-        "shape_model",
-        "temporary_urls",
+    for (hide, restore) in [
+        (
+            "ALTER TABLE marker_info_model RENAME TO fixture_hidden",
+            "ALTER TABLE fixture_hidden RENAME TO marker_info_model",
+        ),
+        (
+            "ALTER TABLE layer_model RENAME TO fixture_hidden",
+            "ALTER TABLE fixture_hidden RENAME TO layer_model",
+        ),
+        (
+            "ALTER TABLE shape_model RENAME TO fixture_hidden",
+            "ALTER TABLE fixture_hidden RENAME TO shape_model",
+        ),
+        (
+            "ALTER TABLE temporary_urls RENAME TO fixture_hidden",
+            "ALTER TABLE fixture_hidden RENAME TO temporary_urls",
+        ),
     ] {
-        sqlx::query(&format!(
-            r#"
-            ALTER TABLE {table}
-            RENAME TO fixture_hidden
-            "#,
-        ))
-        .execute(&pool)
-        .await
-        .unwrap();
+        sqlx::query(hide).execute(&pool).await.unwrap();
         assert_error(
             generate_url_handler(
                 Extension(owner.to_string()),
@@ -939,15 +943,7 @@ async fn storage_failures_are_reported_and_failed_updates_keep_the_existing_snap
             StatusCode::INTERNAL_SERVER_ERROR,
         )
         .await;
-        sqlx::query(&format!(
-            r#"
-            ALTER TABLE fixture_hidden
-            RENAME TO {table}
-            "#,
-        ))
-        .execute(&pool)
-        .await
-        .unwrap();
+        sqlx::query(restore).execute(&pool).await.unwrap();
     }
 
     sqlx::query(

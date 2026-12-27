@@ -44,7 +44,7 @@ frontend/
 
 地図ルートは `/account/auth` の失敗時にloginへ遷移する。ルートガード内の各 `initList()` は呼び出し後に待機せず遷移を進めるため、一覧取得完了を保証するガードではない。図形の取得は地図画面側でも行う。
 
-`/app-init` の `app_title`、`allow_user_account_create`、`allow_user_update_password`、`allow_origins` をUI設定として使用する。実際の操作可否はバックエンドでも検証される。
+`/app-init` の `app_title`、`allow_user_account_create`、`allow_user_update_password`、`allow_origins` をUI設定として使用する。ファイル選択時の検査と案内には `max_upload_file_size_mb`（既定・最低100 MiB）を使用する。実際の操作可否はバックエンドでも検証される。
 
 Service Workerはload時に登録する。`public/service-worker.js` に特別なfetchキャッシュ処理はなく、オフライン地図機能を提供するものではない。
 

@@ -9,6 +9,7 @@ use axum::{
     http::{Request, StatusCode},
     response::Response,
 };
+use common::sqlite::TEST_UPLOAD_MIB;
 use flate2::{Compression, write::GzEncoder};
 use futures_util::{StreamExt, stream};
 use geocode_web_single::{auth::create_token, config::CONFIG};
@@ -384,6 +385,9 @@ async fn check_model_access(kind: &str, data: Vec<u8>) {
             assert!(html.contains(&format!("/assets/template-{kind}-viewer.js")));
             assert!(html.contains(&format!("/assets/template-{kind}-viewer.css")));
             assert!(html.contains(&format!("data-{kind}-filename=\"{filename}\"")));
+            if kind == "glb" {
+                assert!(html.contains(&format!("data-glb-size=\"{}\"", data.len())));
+            }
             assert!(!html.contains(&original));
         }
         // 公開中でも、所有者以外は一覧・検索から取得できない。
@@ -501,14 +505,14 @@ fn uploaded_files() -> BTreeSet<PathBuf> {
     files
 }
 
-// 100 MiB 全体を確保せず、ヘッダーや境界を含まない主ファイルだけの上限を検査する。
+// 全体を確保せず、ヘッダーや境界を含まない主ファイルだけの上限を検査する。
 fn model_at_upload_limit(kind: &str, extra_byte: bool) -> Body {
     let mut first = multipart(kind, &format!("limit.{kind}"), &[], None);
     let mut last = first.split_off(first.len() - b"\r\n--media-test--\r\n".len());
     if extra_byte {
         last.insert(0, 0);
     }
-    padded_body(first, last, 100 * 1024 * 1024)
+    padded_body(first, last, TEST_UPLOAD_MIB * 1024 * 1024)
 }
 
 fn padded_body(first: Vec<u8>, last: Vec<u8>, size: usize) -> Body {
@@ -643,6 +647,15 @@ async fn check_model_rejections(
     ] {
         let response = upload_body(&app, Some(owner), model_at_upload_limit(kind, extra)).await;
         assert_eq!(response.status(), status);
+        if extra {
+            let message = format!("ファイルは{TEST_UPLOAD_MIB} MiB以下");
+            assert!(
+                json(response).await["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&message)
+            );
+        }
     }
     // 正しいモデルに補助パートを加え、主ファイルの上限とは別にリクエスト全体の境界を検証する。
     for extra in [0, 1] {
@@ -650,7 +663,8 @@ async fn check_model_rejections(
             b"--media-test\r\nContent-Disposition: form-data; name=\"padding\"\r\n\r\n".to_vec();
         let mut last = b"\r\n".to_vec();
         last.extend(multipart(kind, &name, data, None));
-        let padding = 105 * 1024 * 1024 + extra - first.len() - last.len();
+        let request_mib = TEST_UPLOAD_MIB + 6;
+        let padding = request_mib * 1024 * 1024 + extra - first.len() - last.len();
         let response = upload_body(&app, Some(owner), padded_body(first, last, padding)).await;
         if extra == 0 {
             assert_eq!(response.status(), StatusCode::OK);
@@ -663,6 +677,13 @@ async fn check_model_rejections(
             );
         } else {
             assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+            let message = format!("アップロード全体は{request_mib} MiB以下");
+            assert!(
+                json(response).await["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&message)
+            );
         }
     }
     // テスト用SQLite接続の一時トリガーでINSERTを失敗させ、検証済みの実体も消えることを確かめる。
@@ -776,6 +797,32 @@ async fn image_upload_creates_a_thumbnail_and_enforces_read_and_delete_ownership
         .unwrap(),
         0
     );
+}
+
+#[tokio::test]
+async fn video_and_poster_can_both_reach_their_limits() {
+    let pool = common::test_pool().await;
+    let _serial = FILE_TESTS.lock().await;
+    let owner = common::create_test_user(&pool, "video-limits").await;
+    let app = app(&pool);
+    let init = json(get(&app, None, "/app-init").await).await;
+    assert_eq!(init["max_upload_file_size_mb"], TEST_UPLOAD_MIB);
+
+    // 本体とポスターがともに上限ちょうどでも、multipart の境界を含めて登録できる。
+    let mut poster = png(2, 2);
+    poster.resize(5 * 1024 * 1024, 0);
+    let header = b"\0\0\0\x18ftypisom";
+    let mut first = multipart("video", "limit.mp4", header, Some(&poster));
+    let last = first.split_off(first.len() - b"\r\n--media-test--\r\n".len());
+    let size = TEST_UPLOAD_MIB * 1024 * 1024;
+    let body = padded_body(first, last, size - header.len());
+    let response = upload_body(&app, Some(owner), body).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved = json(response).await;
+    let file = disk(saved["uuid_filename"].as_str().unwrap());
+    assert_eq!(file.metadata().unwrap().len(), size as u64);
+    let id = saved["new_image_id"].as_str().unwrap();
+    assert_eq!(delete(&app, owner, id).await.status(), StatusCode::OK);
 }
 
 #[tokio::test]

@@ -2385,7 +2385,7 @@ mod tests {
     fn streams_wide_features_beyond_legacy_count_byte_and_vertex_limits() {
         use crate::tilegen::operation::OperationContext;
 
-        let conn = Connection::open_in_memory().unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
         initialize(&conn).unwrap();
         let mut f = feature();
         let mut outer = (0..20)
@@ -2493,7 +2493,8 @@ mod tests {
                 observed.fetch_add(1, Ordering::Relaxed);
                 false
             }),
-        );
+        )
+        .unwrap();
         visit_render_features(
             &conn,
             Rect::new(0.9, 1.0, 0.9, 1.0).unwrap(),
@@ -2504,7 +2505,7 @@ mod tests {
             |_| panic!("範囲外の地物を訪問しない"),
         )
         .unwrap();
-        conn.progress_handler(0, None::<fn() -> bool>);
+        conn.progress_handler(0, None::<fn() -> bool>).unwrap();
         assert!(
             steps.load(Ordering::Relaxed) < 100,
             "空の広域を全件走査しない"

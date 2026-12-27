@@ -104,10 +104,10 @@ fn run(
     }
     fs::create_dir(&base.work_dir)?;
     let staging_path = base.work_dir.join("standard-staging.sqlite");
-    let staging = Connection::open(&staging_path)?;
+    let mut staging = Connection::open(&staging_path)?;
     crate::tilegen::store::configure_writer(&staging)?;
     let operation = context.clone();
-    staging.progress_handler(10_000, Some(move || operation.check().is_err()));
+    staging.progress_handler(10_000, Some(move || operation.check().is_err()))?;
     staging.execute_batch(
         r#"
             CREATE TABLE relations (
@@ -430,14 +430,14 @@ fn run(
     let building_path = base
         .store
         .with_file_name(format!(".{filename}.{}.building", uuid::Uuid::new_v4()));
-    let output = Connection::open(&building_path)?;
+    let mut output = Connection::open(&building_path)?;
     if extended {
         store::initialize_v2(&output)?;
     } else {
         store::initialize(&output)?;
     }
     let operation = context.clone();
-    output.progress_handler(10_000, Some(move || operation.check().is_err()));
+    output.progress_handler(10_000, Some(move || operation.check().is_err()))?;
     output.execute_batch("BEGIN IMMEDIATE")?;
     let mut output_batch = Batch::new(&building_path);
     if extended {

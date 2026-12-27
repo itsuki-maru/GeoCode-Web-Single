@@ -1,5 +1,6 @@
 import { inspectSpzUpload } from "../spz-viewer/media";
 import { inspectGlbUpload, modelFormat } from "./model";
+import { uploadSizeError } from "./upload-limit";
 
 interface Poster {
   blob: Blob;
@@ -33,8 +34,8 @@ export function initialUploadState() {
 
 export function formatUploadSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} KiB`;
+  return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
 }
 
 export function uploadPayload(selection: Selection) {
@@ -51,14 +52,21 @@ export function uploadPayload(selection: Selection) {
   return payload;
 }
 
-export function modelUploadError(error: unknown) {
+export function uploadErrorMessage(error: unknown, model: boolean) {
   const response = (error as { response?: { status: number; data?: { error?: unknown } } })
     ?.response;
   const detail = response?.data?.error;
-  if (response && typeof detail === "string" && [400, 413, 429].includes(response.status)) {
-    return detail.replace(/^(validation error|payload too large|too many requests): /, "");
+  if (response?.status === 413) {
+    return typeof detail === "string"
+      ? detail.replace(/^payload too large: /, "")
+      : "ファイルがアップロード容量の上限を超えています。";
   }
-  if (response?.status === 413) return "ファイルがアップロード容量の上限を超えています。";
+  if (!model) {
+    return "アップロードエラー。ファイルのサイズが大きすぎる、又はサポート対象外のファイルです。";
+  }
+  if (response && typeof detail === "string" && [400, 429].includes(response.status)) {
+    return detail.replace(/^(validation error|too many requests): /, "");
+  }
   if (response?.status === 429) return "ほかの3D空間を検査中です。時間をおいてお試しください。";
   return "3D空間をアップロードできませんでした。通信状況を確認して、もう一度お試しください。";
 }
@@ -109,7 +117,7 @@ export function uploadSelection(
     return true;
   }
 
-  async function select(file: File, modelOnly: boolean) {
+  async function select(file: File, modelOnly: boolean, limitMb: number) {
     if (state.uploading) return;
     clear();
     const id = generation;
@@ -119,17 +127,13 @@ export function uploadSelection(
     if (!kind && !deps.allowedTypes.includes(file.type)) {
       return deps.notify("許可されていない形式のファイルです。");
     }
-    if (!kind && file.size > 100 * 1024 ** 2) {
-      return deps.notify("100MBを超えるファイルはアップロードできません。");
-    }
-
     if (kind) {
       state.inspecting = true;
       try {
         const selected: ModelSelection =
           kind === "glb"
-            ? { kind, file, ...(await inspectGlbUpload(file)) }
-            : { kind, file, ...(await inspectSpzUpload(file)) };
+            ? { kind, file, ...(await inspectGlbUpload(file, limitMb)) }
+            : { kind, file, ...(await inspectSpzUpload(file, limitMb)) };
         if (id !== generation) return;
         state.selection = selected;
       } catch (error) {
@@ -143,6 +147,8 @@ export function uploadSelection(
       await checkPrivacy();
       return;
     }
+    const sizeError = uploadSizeError(file, limitMb);
+    if (sizeError) return deps.notify(sizeError);
     if (file.type === "application/pdf") {
       state.selection = { kind: "pdf", file };
       return;

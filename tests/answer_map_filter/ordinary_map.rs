@@ -98,8 +98,11 @@ async fn selected_layers_intersect_partial_targets_and_enforce_ownership() {
     let pool = common::test_pool().await;
     let f = fixture(&pool).await;
     let selected = layer(&pool, f.owner).await;
-    for table in ["marker_info_model", "shape_model"] {
-        sqlx::query(&format!("UPDATE {table} SET layer_id=$1 WHERE id=$2"))
+    for sql in [
+        "UPDATE marker_info_model SET layer_id=$1 WHERE id=$2",
+        "UPDATE shape_model SET layer_id=$1 WHERE id=$2",
+    ] {
+        sqlx::query(sql)
             .bind(selected.to_string())
             .bind(f.ids[0].to_string())
             .execute(&pool)
@@ -370,12 +373,16 @@ async fn image_presence_works_in_both_map_scopes_and_legacy_csv() {
             .await
             .unwrap();
     let photo = json!({"id":"photo","type":"image","label":"画像"});
-    for (table, key) in [
-        ("common_form_model", "id"),
-        ("common_form_revision_model", "form_id"),
+    for sql in [
+        "UPDATE common_form_model SET form_schema=json_insert(form_schema,'$.fields[#]',json($1)) WHERE id=$2",
+        "UPDATE common_form_revision_model SET form_schema=json_insert(form_schema,'$.fields[#]',json($1)) WHERE form_id=$2",
     ] {
-        sqlx::query(&format!("UPDATE {table} SET form_schema=json_insert(form_schema,'$.fields[#]',json($1)) WHERE {key}=$2"))
-            .bind(photo.to_string()).bind(f.form.to_string()).execute(&pool).await.unwrap();
+        sqlx::query(sql)
+            .bind(photo.to_string())
+            .bind(f.form.to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
     for (id, value) in [
         (f.ids[0], json!("/image/photo.jpg")),
@@ -424,11 +431,11 @@ async fn image_presence_works_in_both_map_scopes_and_legacy_csv() {
         filter_targets(&pool, &f.owner.to_string(), &invalid).await,
         Err(AppError::Validation(_))
     ));
-    for (table, key) in [
-        ("common_form_model", "id"),
-        ("common_form_revision_model", "form_id"),
+    for sql in [
+        "UPDATE common_form_model SET form_schema=$1 WHERE id=$2",
+        "UPDATE common_form_revision_model SET form_schema=$1 WHERE form_id=$2",
     ] {
-        sqlx::query(&format!("UPDATE {table} SET form_schema=$1 WHERE {key}=$2"))
+        sqlx::query(sql)
             .bind(&original)
             .bind(f.form.to_string())
             .execute(&pool)

@@ -67,6 +67,8 @@ pub struct ApplicationInitSetup {
     pub admin_passwotd: String,
     pub image_file_path: String,
     pub upload_file_path: String,
+    #[serde(default, rename = "max_upload_file_size_mb")]
+    pub upload_limits: crate::config::UploadLimits,
     pub failed_account_lock: String,
     pub next_challenge_minutes: String,
     pub challenge_limit_time_failed_count: String,
@@ -147,6 +149,7 @@ pub struct MessageApi {
 #[derive(Serialize, Deserialize)]
 pub struct AppInit {
     pub app_title: String,
+    pub max_upload_file_size_mb: usize,
     pub allow_user_account_create: bool,
     pub allow_user_update_password: bool,
     pub allow_origins: String,

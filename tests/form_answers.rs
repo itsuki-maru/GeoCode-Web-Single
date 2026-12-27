@@ -142,7 +142,8 @@ async fn form_options_keep_only_owned_active_or_referenced_deleted_forms() {
         ("marker", foreign_marker, forms[3]),
         ("marker", owned_marker, forms[5]),
     ] {
-        sqlx::query(&format!(
+        sqlx::query(common::form_sql(
+            kind,
             r#"
             INSERT INTO {kind}_form_submission_model (
                 id,
@@ -326,7 +327,8 @@ async fn owned_history_latest_typed_filters_and_csv_agree() {
             json!({"n":999,"note":"秘密"}),
         ),
     ] {
-        sqlx::query(&format!(
+        sqlx::query(common::form_sql(
+            kind,
             r#"
             INSERT INTO {kind}_form_submission_model (
                 id,

@@ -132,9 +132,12 @@ fn run_with_context_and_validation(
     }
 }
 
-fn install_progress(connection: &mut Connection, context: &OperationContext) {
+fn install_progress(
+    connection: &mut Connection,
+    context: &OperationContext,
+) -> rusqlite::Result<()> {
     let operation = context.clone();
-    connection.progress_handler(10_000, Some(move || operation.check().is_err()));
+    connection.progress_handler(10_000, Some(move || operation.check().is_err()))
 }
 
 fn interruption_reason(error: anyhow::Error, context: &OperationContext) -> anyhow::Error {
@@ -181,7 +184,7 @@ fn run_checked(
 
     let staging_path = options.work_dir.join("staging.sqlite");
     let mut stage = Connection::open(&staging_path)?;
-    install_progress(&mut stage, context);
+    install_progress(&mut stage, context)?;
     store::configure_writer(&stage)?;
     stage.execute_batch(
         r#"
@@ -377,7 +380,7 @@ fn run_checked(
         .with_context(|| format!("create new building store {}", building_path.display()))?;
     drop(building_file);
     let mut output = Connection::open(&building_path)?;
-    install_progress(&mut output, context);
+    install_progress(&mut output, context)?;
     store::initialize(&output)?;
     // LODの基準点のために両DBを開いたままにする。
     // 各接続へ64 MiBずつ割り当てず、推奨ページキャッシュ量を合計64 MiBに保つ。
@@ -938,7 +941,7 @@ mod tests {
     fn sql_deadline_maps_to_its_typed_reason() -> Result<()> {
         let context = OperationContext::new(CancellationToken::new()).with_deadline(Instant::now());
         let mut connection = Connection::open_in_memory()?;
-        install_progress(&mut connection, &context);
+        install_progress(&mut connection, &context)?;
         let error = connection
             .query_row(
                 r#"

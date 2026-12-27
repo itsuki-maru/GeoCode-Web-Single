@@ -958,21 +958,19 @@ async fn common_forms_are_owned_copied_and_preserve_submission_definitions() {
         snapshots[1]["form_schema"]["fields"][0]["label"],
         "対象独自の値"
     );
-    for (table, column, target_id) in [
-        ("marker_form_submission_model", "marker_id", marker.clone()),
-        ("shape_form_submission_model", "shape_id", shape.clone()),
-    ] {
-        let rows: Vec<(Value, Value, Value)> = sqlx::query_as(&format!(
+    for (kind, target_id) in [("marker", &marker), ("shape", &shape)] {
+        let rows: Vec<(Value, Value, Value)> = sqlx::query_as(common::form_sql(
+            kind,
             r#"
             SELECT
                 source_form,
                 form_snapshot,
                 submitted_values
-            FROM {table}
-            WHERE {column} = $1
-            "#
+            FROM {kind}_form_submission_model
+            WHERE {kind}_id = $1
+            "#,
         ))
-        .bind(&target_id)
+        .bind(target_id)
         .fetch_all(&pool)
         .await
         .unwrap();
@@ -1184,12 +1182,13 @@ async fn concurrent_definition_changes_reject_posts_and_versions_are_atomic() {
         }
         resume_tx.send(()).unwrap();
         assert_eq!(task.await.unwrap().unwrap().status(), StatusCode::CONFLICT);
-        let count: i64 = sqlx::query_scalar(&format!(
+        let count: i64 = sqlx::query_scalar(common::form_sql(
+            kind,
             r#"
             SELECT
                 count(*)
             FROM {kind}_form_submission_model
-            "#
+            "#,
         ))
         .fetch_one(&pool)
         .await
@@ -1339,15 +1338,13 @@ async fn public_submissions_are_sanitized_but_authorized_owner_operations_preser
             .unwrap()
             .parse()
             .unwrap();
-        let query = format!(
-            r#"
+        let query = r#"
             SELECT id, submitted_values, rendered_markdown
             FROM {kind}_form_submission_model
             WHERE {kind}_id = $1
             ORDER BY create_at DESC, id DESC
             LIMIT 1
-            "#
-        );
+            "#;
         let mut public_answer = None;
         for actor in [None, Some(owner)] {
             // 公開 API では Cookie や JSON の免除指定によって処理を迂回できない。
@@ -1360,11 +1357,12 @@ async fn public_submissions_are_sanitized_but_authorized_owner_operations_preser
             )
             .await;
             assert_eq!(status, StatusCode::OK, "{response}");
-            let (id, values, markdown): (String, Value, String) = sqlx::query_as(&query)
-                .bind(target.to_string())
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+            let (id, values, markdown): (String, Value, String) =
+                sqlx::query_as(common::form_sql(kind, query))
+                    .bind(target.to_string())
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
             public_answer = Some(id);
             let saved = values["note"].as_str().unwrap();
             assert!(saved.contains("## 点検"));
@@ -1420,11 +1418,12 @@ async fn public_submissions_are_sanitized_but_authorized_owner_operations_preser
         let (status, result) =
             owner_request(&app, Some(owner), kind, target, Some(payload), None).await;
         assert_eq!(status, StatusCode::OK, "{result}");
-        let (_, values, markdown): (String, Value, String) = sqlx::query_as(&query)
-            .bind(target.to_string())
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let (_, values, markdown): (String, Value, String) =
+            sqlx::query_as(common::form_sql(kind, query))
+                .bind(target.to_string())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(values["note"], attack);
         assert!(markdown.contains(attack));
 
@@ -1457,12 +1456,13 @@ async fn public_submissions_are_sanitized_but_authorized_owner_operations_preser
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let (values, markdown): (Value, String) = sqlx::query_as(&format!(
+        let (values, markdown): (Value, String) = sqlx::query_as(common::form_sql(
+            kind,
             r#"
             SELECT submitted_values, rendered_markdown
             FROM {kind}_form_submission_model
             WHERE id = $1
-            "#
+            "#,
         ))
         .bind(id)
         .fetch_one(&pool)
@@ -1489,12 +1489,13 @@ async fn public_submissions_are_sanitized_but_authorized_owner_operations_preser
         )
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
-        let count: i64 = sqlx::query_scalar(&format!(
+        let count: i64 = sqlx::query_scalar(common::form_sql(
+            kind,
             r#"
             SELECT count(*)
             FROM {kind}_form_submission_model
             WHERE {kind}_id = $1
-            "#
+            "#,
         ))
         .bind(target.to_string())
         .fetch_one(&pool)
@@ -1587,13 +1588,14 @@ async fn owner_inputs_work_with_private_forms_preserve_objects_and_are_searchabl
         assert_eq!(input["values"], json!({}));
         assert!(!input.to_string().contains("private-password"));
         assert!(input.get("password_hash").is_none());
-        let public_id: String = sqlx::query_scalar(&format!(
+        let public_id: String = sqlx::query_scalar(common::form_sql(
+            kind,
             r#"
             SELECT
                 public_id
             FROM {kind}_form_config_model
             WHERE {kind}_id = $1
-            "#
+            "#,
         ))
         .bind(id.to_string())
         .fetch_one(&pool)
@@ -1680,7 +1682,8 @@ async fn owner_inputs_work_with_private_forms_preserve_objects_and_are_searchabl
                     .starts_with("既存メモ")
             );
         }
-        let (submitted, snapshot): (Value, Value) = sqlx::query_as(&format!(
+        let (submitted, snapshot): (Value, Value) = sqlx::query_as(common::form_sql(
+            kind,
             r#"
             SELECT
                 submitted_values,
@@ -1718,13 +1721,14 @@ async fn owner_inputs_work_with_private_forms_preserve_objects_and_are_searchabl
             .0,
             StatusCode::OK
         );
-        let count: i64 = sqlx::query_scalar(&format!(
+        let count: i64 = sqlx::query_scalar(common::form_sql(
+            kind,
             r#"
             SELECT
                 count(*)
             FROM {kind}_form_submission_model
             WHERE {kind}_id = $1
-            "#
+            "#,
         ))
         .bind(id.to_string())
         .fetch_one(&pool)
@@ -1741,13 +1745,14 @@ async fn owner_inputs_work_with_private_forms_preserve_objects_and_are_searchabl
         .unwrap();
         assert_eq!(results.0.total, 1);
         // 表示後の設定変更は保存させず、履歴・本文を変更しない。
-        sqlx::query(&format!(
+        sqlx::query(common::form_sql(
+            kind,
             r#"
             UPDATE {kind}_form_config_model
             SET
                 form_description = '変更'
             WHERE {kind}_id = $1
-            "#
+            "#,
         ))
         .bind(id.to_string())
         .execute(&pool)
@@ -1766,13 +1771,14 @@ async fn owner_inputs_work_with_private_forms_preserve_objects_and_are_searchabl
             .0,
             StatusCode::CONFLICT
         );
-        let count: i64 = sqlx::query_scalar(&format!(
+        let count: i64 = sqlx::query_scalar(common::form_sql(
+            kind,
             r#"
             SELECT
                 count(*)
             FROM {kind}_form_submission_model
             WHERE {kind}_id = $1
-            "#
+            "#,
         ))
         .bind(id.to_string())
         .fetch_one(&pool)

@@ -6,7 +6,13 @@
       {
         "name": "is_superuser",
         "ordinal": 0,
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "user_model",
+            "name": "is_superuser"
+          }
+        }
       }
     ],
     "parameters": {

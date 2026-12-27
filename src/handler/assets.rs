@@ -116,12 +116,12 @@ impl ModelFormat {
 }
 
 // 形式、保存名、閲覧権限、ファイルの存在を HTML・本体のどちらの要求でも確認する。
-async fn authorized_model_path(
+async fn authorized_model_file(
     pool: &SqlitePool,
     user_id: &str,
     filename: &str,
     format: ModelFormat,
-) -> Result<PathBuf, AppError> {
+) -> Result<(PathBuf, u64), AppError> {
     let suffix = match format {
         ModelFormat::Spz => ".spz",
         ModelFormat::Glb => ".glb",
@@ -141,7 +141,7 @@ async fn authorized_model_path(
     if !metadata.is_file() {
         return Err(AppError::NotFound);
     }
-    Ok(path)
+    Ok((path, metadata.len()))
 }
 
 // 公開設定の変更や削除を反映するため、部分応答・エラー応答もキャッシュさせない。
@@ -181,15 +181,20 @@ async fn viewer_html(
     if uri.query().is_some() {
         return model_response(AppError::NotFound);
     }
-    if let Err(error) = authorized_model_path(pool, user_id, filename, format).await {
-        return model_response(error);
-    }
+    let file_size = match authorized_model_file(pool, user_id, filename, format).await {
+        Ok((_, size)) => size,
+        Err(error) => return model_response(error),
+    };
 
     let mut context = Context::new();
     context.insert("filename", filename);
     let template = match format {
         ModelFormat::Spz => "spz-viewer.html",
-        ModelFormat::Glb => "glb-viewer.html",
+        ModelFormat::Glb => {
+            // 登録後にアップロード上限が下がっても閲覧できるよう、保存済みの実サイズを渡す。
+            context.insert("file_size", &file_size);
+            "glb-viewer.html"
+        },
     };
     match tera.lock().await.render(template, &context) {
         Ok(html) => match format {
@@ -239,8 +244,8 @@ pub async fn serve_image_file(
         if params.thumb == Some(true) {
             return Ok(model_response(AppError::NotFound));
         }
-        let path = match authorized_model_path(&pool, &user_id, &image_name, format).await {
-            Ok(path) => path,
+        let path = match authorized_model_file(&pool, &user_id, &image_name, format).await {
+            Ok((path, _)) => path,
             Err(error) => return Ok(model_response(error)),
         };
         let result = serve_media_file(path, request_headers, format.content_type()).await;

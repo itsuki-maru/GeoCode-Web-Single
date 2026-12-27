@@ -41,11 +41,11 @@ The dependency tree is mostly permissive licenses such as MIT, Apache-2.0, BSD, 
 
 ### Local OSM Tile Generation
 
-The integrated tile generator uses the following additional direct dependencies. Versions and license expressions below were checked against the resolved `Cargo.lock` and local crate manifests on 2026-11-12.
+The integrated tile generator uses the following additional direct dependencies. Versions and license expressions below refer to the resolved `Cargo.lock` and local crate manifests.
 
 | Component | Resolved version | License expression |
 | --- | --- | --- |
-| rusqlite | 0.32.1 | MIT |
+| rusqlite | 0.41.1 | MIT |
 | tiny-skia | 0.12.0 | BSD-3-Clause |
 | libm | 0.2.16 | MIT |
 | osmpbfreader | 0.19.1 | WTFPL |
@@ -54,7 +54,7 @@ The integrated tile generator uses the following additional direct dependencies.
 | fs2 | 0.4.3 | MIT/Apache-2.0 |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 |
 
-`rusqlite` and SQLx share `libsqlite3-sys` 0.30.1 (crate license: MIT). The bundled SQLite engine uses the [SQLite public-domain dedication](https://www.sqlite.org/copyright.html); preserve the accompanying upstream files when preparing notices. Transitive dependencies retain their own licenses.
+`rusqlite` and SQLx 0.9.1 share `libsqlite3-sys` 0.39.1 (MIT). The bundled SQLite 3.54.1 engine uses the [SQLite public-domain dedication](https://www.sqlite.org/copyright.html). Preserve the accompanying upstream files when preparing notices. Transitive dependencies retain their own licenses.
 
 Map data is separate from the renderer's software licenses. OpenStreetMap data uses the [Open Data Commons Open Database License (ODbL)](https://www.openstreetmap.org/copyright). Display the dataset attribution, including “© OpenStreetMap contributors” where applicable, and observe the applicable data-license requirements when redistributing databases or rendered maps. The application carries the dataset attribution into local backgrounds; importing a local file does not grant additional rights to its contents.
 

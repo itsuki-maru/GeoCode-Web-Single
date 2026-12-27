@@ -33,25 +33,24 @@ struct Expected {
     targets: i64,
 }
 
-fn literal(value: &Value) -> anyhow::Result<String> {
-    Ok(match value {
-        Value::Null => "NULL".into(),
-        Value::Bool(v) => if *v { "TRUE" } else { "FALSE" }.into(),
-        Value::Number(v) => v.to_string(),
-        other => {
-            let s = match other {
-                Value::String(v) => v.clone(),
-                _ => serde_json::to_string(other)?,
-            };
-            ensure!(!s.contains('\0'), "NULは使用できません");
-            let escaped = s.replace('\'', "''");
-            if POSTGRES {
-                format!("E'{}'", escaped.replace('\\', "\\\\"))
-            } else {
-                format!("'{escaped}'")
-            }
+type FixtureQuery = sqlx::QueryBuilder<sqlx::Sqlite>;
+
+// JSON の値は SQL に連結せず、SQLite の型に合わせてバインドする。
+fn push_value(query: &mut FixtureQuery, value: &Value) -> anyhow::Result<()> {
+    match value {
+        Value::Null => query.push("NULL"),
+        Value::Bool(v) => query.push_bind(*v),
+        Value::Number(v) => match v.as_i64() {
+            Some(n) => query.push_bind(n),
+            None => query.push_bind(v.as_f64().context("数値が範囲外です")?),
         },
-    })
+        Value::String(s) => {
+            ensure!(!s.contains('\0'), "NULは使用できません");
+            query.push_bind(s)
+        },
+        _ => query.push_bind(serde_json::to_string(value)?),
+    };
+    Ok(())
 }
 
 fn identifier(s: &str) -> bool {
@@ -73,19 +72,64 @@ fn row_key(row: &FixtureRow) -> anyhow::Result<String> {
     Ok(format!("{}:{key}", row.table))
 }
 
-fn row_predicate(row: &FixtureRow) -> anyhow::Result<String> {
-    row.values
-        .iter()
-        .map(|(key, value)| {
-            ensure!(identifier(key), "不正な列名です");
-            Ok(if value.is_null() {
-                format!("{key} IS NULL")
-            } else {
-                format!("{key} = {}", literal(value)?)
-            })
-        })
-        .collect::<anyhow::Result<Vec<_>>>()
-        .map(|v| v.join(" AND "))
+fn push_predicate(query: &mut FixtureQuery, row: &FixtureRow) -> anyhow::Result<()> {
+    ensure!(!row.values.is_empty(), "列がありません");
+    for (i, (key, value)) in row.values.iter().enumerate() {
+        ensure!(identifier(key), "不正な列名です");
+        if i != 0 {
+            query.push(" AND ");
+        }
+        query.push(key);
+        if value.is_null() {
+            query.push(" IS NULL");
+        } else {
+            query.push(" = ");
+            push_value(query, value)?;
+        }
+    }
+    Ok(())
+}
+
+fn insert_row(row: &FixtureRow, password: Option<&str>) -> anyhow::Result<FixtureQuery> {
+    ensure!(
+        matches!(
+            row.table.as_str(),
+            "user_model"
+                | "layer_model"
+                | "common_form_model"
+                | "common_form_revision_model"
+                | "marker_info_model"
+                | "shape_model"
+                | "marker_form_config_model"
+                | "shape_form_config_model"
+                | "marker_form_submission_model"
+                | "shape_form_submission_model"
+        ),
+        "未対応のテーブルです"
+    );
+    let columns: Vec<_> = row.values.keys().map(String::as_str).collect();
+    ensure!(
+        !columns.is_empty() && columns.iter().all(|c| identifier(c)),
+        "不正な列名です"
+    );
+    let mut query = FixtureQuery::new("INSERT INTO ");
+    query
+        .push(&row.table)
+        .push(" (")
+        .push(columns.join(","))
+        .push(") VALUES (");
+    for (i, (key, value)) in row.values.iter().enumerate() {
+        if i != 0 {
+            query.push(",");
+        }
+        if row.table == "user_model" && key == "password" {
+            query.push_bind(password.context("パスワードがありません")?);
+        } else {
+            push_value(&mut query, value)?;
+        }
+    }
+    query.push(")");
+    Ok(query)
 }
 
 fn upgrade_plan<'a>(
@@ -193,12 +237,10 @@ async fn verify_display(pool: &Pool, fixture: &Fixture) -> anyhow::Result<()> {
         ) {
             continue;
         }
-        let sql = format!(
-            "SELECT COUNT(*) FROM {} WHERE {}",
-            row.table,
-            row_predicate(row)?
-        );
-        let count: i64 = sqlx::query_scalar(&sql).fetch_one(pool).await?;
+        let mut query = FixtureQuery::new("SELECT COUNT(*) FROM ");
+        query.push(&row.table).push(" WHERE ");
+        push_predicate(&mut query, row)?;
+        let count: i64 = query.build_query_scalar().fetch_one(pool).await?;
         ensure!(
             count == 1,
             "本文・メモ・レイヤまたは回答に不一致があります: {}",
@@ -362,18 +404,19 @@ async fn main() -> anyhow::Result<()> {
             let old: Fixture = serde_json::from_slice(&old_bytes)?;
             let (updates, inserts) = upgrade_plan(&old, &fixture)?;
             for (before, after, changed) in &updates {
-                let assignments = changed
-                    .iter()
-                    .map(|key| Ok(format!("{key} = {}", literal(&after.values[*key])?)))
-                    .collect::<anyhow::Result<Vec<_>>>()?
-                    .join(",");
-                let sql = format!(
-                    "UPDATE {} SET {} WHERE {}",
-                    before.table,
-                    assignments,
-                    row_predicate(before)?
-                );
-                let result = sqlx::query(&sql).execute(&mut *tx).await?;
+                // 更新対象のテーブルと列は upgrade_plan の固定リストで検証済み。
+                let mut query = FixtureQuery::new("UPDATE ");
+                query.push(&before.table).push(" SET ");
+                for (i, key) in changed.iter().enumerate() {
+                    if i != 0 {
+                        query.push(",");
+                    }
+                    query.push(key).push(" = ");
+                    push_value(&mut query, &after.values[*key])?;
+                }
+                query.push(" WHERE ");
+                push_predicate(&mut query, before)?;
+                let result = query.build().execute(&mut *tx).await?;
                 ensure!(
                     result.rows_affected() == 1,
                     "DBが旧データから変更されています。上書きせず中止します: {}",
@@ -381,25 +424,12 @@ async fn main() -> anyhow::Result<()> {
                 );
             }
             for row in &inserts {
-                let columns: Vec<_> = row.values.keys().map(String::as_str).collect();
-                ensure!(columns.iter().all(|c| identifier(c)), "不正な列名です");
-                let values = row
-                    .values
-                    .values()
-                    .map(literal)
-                    .collect::<anyhow::Result<Vec<_>>>()?;
-                let sql = format!(
-                    "INSERT INTO layer_model ({}) VALUES ({})",
-                    columns.join(","),
-                    values.join(",")
-                );
-                sqlx::query(&sql).execute(&mut *tx).await?;
+                insert_row(row, None)?.build().execute(&mut *tx).await?;
             }
-            let sql = format!(
-                "UPDATE analysis_fixture_metadata SET fingerprint={} WHERE id=1",
-                literal(&Value::String(fingerprint.clone()))?
-            );
-            sqlx::query(&sql).execute(&mut *tx).await?;
+            sqlx::query("UPDATE analysis_fixture_metadata SET fingerprint=$1 WHERE id=1")
+                .bind(&fingerprint)
+                .execute(&mut *tx)
+                .await?;
             println!(
                 "表示データを更新しました: {}行更新・{}レイヤ追加",
                 updates.len(),
@@ -415,50 +445,16 @@ async fn main() -> anyhow::Result<()> {
     } else {
         ensure!(!verify_only, "データセットが投入されていません");
         for row in &fixture.rows {
-            ensure!(
-                matches!(
-                    row.table.as_str(),
-                    "user_model"
-                        | "layer_model"
-                        | "common_form_model"
-                        | "common_form_revision_model"
-                        | "marker_info_model"
-                        | "shape_model"
-                        | "marker_form_config_model"
-                        | "shape_form_config_model"
-                        | "marker_form_submission_model"
-                        | "shape_form_submission_model"
-                ),
-                "未対応のテーブルです"
-            );
-            let mut columns = Vec::new();
-            let mut values = Vec::new();
-            for (key, value) in &row.values {
-                ensure!(identifier(key), "不正な列名です");
-                columns.push(key.as_str());
-                let value = if row.table == "user_model" && key == "password" {
-                    Value::String(password.as_ref().unwrap().clone())
-                } else {
-                    value.clone()
-                };
-                values.push(literal(&value)?);
-            }
-            let sql = format!(
-                "INSERT INTO {} ({}) VALUES ({})",
-                row.table,
-                columns.join(","),
-                values.join(",")
-            );
-            sqlx::query(&sql)
+            insert_row(row, password.as_deref())?
+                .build()
                 .execute(&mut *tx)
                 .await
                 .with_context(|| format!("{}への投入に失敗しました", row.table))?;
         }
-        let sql = format!(
-            "INSERT INTO analysis_fixture_metadata (id,fingerprint) VALUES (1,{})",
-            literal(&Value::String(fingerprint))?
-        );
-        sqlx::query(&sql).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO analysis_fixture_metadata (id,fingerprint) VALUES (1,$1)")
+            .bind(fingerprint)
+            .execute(&mut *tx)
+            .await?;
     }
     tx.commit().await?;
     if fixture.format_version == 2 {

@@ -6,37 +6,79 @@
       {
         "name": "id",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marker_info_model",
+            "name": "id"
+          }
+        }
       },
       {
         "name": "layer_id",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marker_info_model",
+            "name": "layer_id"
+          }
+        }
       },
       {
         "name": "marker_name",
         "ordinal": 2,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marker_info_model",
+            "name": "marker_name"
+          }
+        }
       },
       {
         "name": "latitude",
         "ordinal": 3,
-        "type_info": "Float"
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "marker_info_model",
+            "name": "latitude"
+          }
+        }
       },
       {
         "name": "longitude",
         "ordinal": 4,
-        "type_info": "Float"
+        "type_info": "Float",
+        "origin": {
+          "Table": {
+            "table": "marker_info_model",
+            "name": "longitude"
+          }
+        }
       },
       {
         "name": "detail",
         "ordinal": 5,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marker_info_model",
+            "name": "detail"
+          }
+        }
       },
       {
         "name": "update_at",
         "ordinal": 6,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "marker_info_model",
+            "name": "update_at"
+          }
+        }
       }
     ],
     "parameters": {

@@ -116,6 +116,7 @@ interface ShareLayerCheckList {
 // アプリケーションの起動時情報
 interface ApplicationInit {
   appTitle: string;
+  maxUploadFileSizeMb: number;
   allowUserAccountCreate: boolean;
   allowUserUpdatePassword: boolean;
   passkeyEnabled: boolean;

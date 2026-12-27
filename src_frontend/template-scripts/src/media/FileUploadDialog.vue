@@ -12,9 +12,10 @@ import {
   uploadPayload,
   formatUploadSize,
   isModelSelection,
-  modelUploadError,
+  uploadErrorMessage,
 } from "./upload-ui";
 import { useImageStore } from "@/stores/images";
+import { useApplicationInitStore } from "@/stores/appInits";
 import { imageUploadUrl, getUserInfoUrl } from "@/router/urls";
 import apiClient from "@/axiosClient";
 
@@ -34,6 +35,8 @@ const emit = defineEmits<{
 }>();
 
 const imageStore = useImageStore();
+const appInit = useApplicationInitStore();
+const uploadLimitMb = computed(() => appInit.appInitData.maxUploadFileSizeMb);
 const { resizeImageWithCanvas } = useImageResize();
 const { generateVideoPoster } = useVideoPoster();
 const form = reactive(initialUploadState());
@@ -100,7 +103,7 @@ const onImageSelect = async () => {
     return;
   }
   input.value = ""; // 検査エラー後も同じファイルを選び直せるようにする。
-  await select(file, props.modelMode === true);
+  await select(file, props.modelMode === true, uploadLimitMb.value);
 };
 
 const uploadImage = async () => {
@@ -163,14 +166,12 @@ const uploadImage = async () => {
     imageClear();
   } catch (error) {
     if (form.selection !== selection) return;
+    const message = uploadErrorMessage(error, model);
     if (model) {
-      form.error = modelUploadError(error);
+      form.error = message;
     } else {
       imageClear();
-      emit(
-        "message",
-        "アップロードエラー。ファイルのサイズが大きすぎる、又はサポート対象外のファイルです。",
-      );
+      emit("message", message);
     }
   } finally {
     if (form.selection === selection) {
@@ -262,11 +263,10 @@ const uploadImage = async () => {
             </p>
           </template>
           <p v-else-if="!form.error" class="empty-text">
-            {{
-              modelMode
-                ? "各100 MiBまで。SPZは500万点・展開後256 MiBまで、GLBは画像を含めて1ファイルにまとめてください。"
-                : "100 MiB までアップロードできます。"
-            }}
+            1ファイルあたり{{ uploadLimitMb }} MiBまでアップロードできます。
+            <template v-if="modelMode">
+              SPZは500万点・展開後256 MiBまで、GLBは画像を含めて1ファイルにまとめてください。
+            </template>
           </p>
           <p class="upload-error" v-if="form.error" role="alert">{{ form.error }}</p>
         </div>

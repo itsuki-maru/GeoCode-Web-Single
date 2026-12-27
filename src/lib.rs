@@ -57,6 +57,7 @@ pub async fn health_check_handler() -> Json<MessageApi> {
 pub async fn get_app_init_handler(_: Request<Body>) -> Json<AppInit> {
     Json(AppInit {
         app_title: CONFIG.app_title.clone(),
+        max_upload_file_size_mb: CONFIG.upload_limits.file_mib(),
         allow_user_account_create: CONFIG.allow_user_create_account,
         allow_user_update_password: CONFIG.allow_user_update_password,
         allow_origins: CONFIG.allow_origins.clone(),

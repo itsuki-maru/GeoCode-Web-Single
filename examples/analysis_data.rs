@@ -1,8 +1,6 @@
 use geocode_web_single as app;
 use sqlx::SqlitePool as Pool;
 
-const POSTGRES: bool = false;
-
 async fn connect(profile: &str, verify_only: bool) -> anyhow::Result<Pool> {
     use sqlx::sqlite::SqliteConnectOptions;
     let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/analysis-test");

@@ -6,7 +6,13 @@
       {
         "name": "is_master",
         "ordinal": 0,
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "layer_model",
+            "name": "is_master"
+          }
+        }
       }
     ],
     "parameters": {

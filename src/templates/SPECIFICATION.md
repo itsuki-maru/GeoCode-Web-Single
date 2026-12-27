@@ -46,7 +46,7 @@ URL表記は **map-another**、ファイル・entry表記は **map-anather**。�
 | 位置共有パスワード | `publicId`、`isCheckOverlay`、`errorMessage` |
 | 公開入力フォーム | `form_title`、`form_description`、`form_schema`、`submission_path`、`is_password_protected` |
 | 画像プレビュー | `url`（`/static/images/{image_name}`） |
-| 3D空間ビューア | `filename`（形式に応じて小文字の `<UUID>.spz` または `<UUID>.glb` の保存名） |
+| 3D空間ビューア | `filename`（形式に応じて小文字の `<UUID>.spz` または `<UUID>.glb` の保存名）。GLBでは認可済みファイルの実サイズ `file_size`（バイト）も渡す |
 | 見つからない画面 | `viewport_content`、`statuscode`、`message` |
 
 地図は `window.__GEOCODE_MAP_BOOTSTRAP__`、位置共有は `window.__GEOCODE_LIVE_MAP_BOOTSTRAP__`、フォームは `window.__GEOCODE_MARKER_FORM__` を生成する。通常・別画面の図形は配列、一時共有はオブジェクトという違いがある。

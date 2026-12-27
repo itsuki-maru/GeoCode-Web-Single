@@ -198,7 +198,8 @@ async fn answer_map_transport_restores_stored_and_ambiguous_bodies_and_keeps_fal
                     .bind(&parts).execute(&pool).await.unwrap();
             }
             for i in 0..2 {
-                sqlx::query(&format!(
+                sqlx::query(common::form_sql(
+                    kind,
                     r#"
                     INSERT INTO {kind}_form_submission_model (
                         id,
@@ -410,7 +411,8 @@ async fn insert_popup_case(
                 "unused_snapshot_metadata":"snapshot🗾".repeat(256)
             })
         });
-        sqlx::query(&format!(
+        sqlx::query(common::form_sql(
+            kind,
             r#"
             INSERT INTO {kind}_form_submission_model (
                 id,
@@ -538,29 +540,16 @@ async fn popup_projection_matches_full_answer_body_for_stored_legacy_empty_and_u
                 "{kind}: {}",
                 case.name
             );
-            let table = if kind == "marker" {
-                "marker_info_model"
+            let sql = if kind == "marker" {
+                "SELECT detail, form_body_parts FROM marker_info_model WHERE id = $1"
             } else {
-                "shape_model"
+                "SELECT geojson->'properties'->>'memo', form_body_parts FROM shape_model WHERE id = $1"
             };
-            let body_column = if kind == "marker" {
-                "detail"
-            } else {
-                "geojson->'properties'->>'memo'"
-            };
-            let stored: (String, Option<Value>) = sqlx::query_as(&format!(
-                r#"
-                SELECT
-                    {body_column},
-                    form_body_parts
-                FROM {table}
-                WHERE id = $1
-                "#
-            ))
-            .bind(target.to_string())
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+            let stored: (String, Option<Value>) = sqlx::query_as(sql)
+                .bind(target.to_string())
+                .fetch_one(&pool)
+                .await
+                .unwrap();
             assert_eq!(
                 stored,
                 (case.body.to_owned(), case.stored_parts(&ids)),
@@ -732,7 +721,7 @@ async fn matches_all_pages_deduplicates_and_preserves_owner_and_latest_rules() {
         ("shape", ids[0], 1, 0),
         ("marker", ids[3], 1, 0),
     ] {
-        sqlx::query(&format!(
+        sqlx::query(common::form_sql(kind,
             r#"
             INSERT INTO {kind}_form_submission_model (
                 id,
@@ -1147,7 +1136,8 @@ async fn popup_snapshots_separate_all_answers_and_keep_ambiguous_legacy_read_onl
         ("shape", id, "同じ登録\n", 1),
         ("marker", foreign, "他人の秘密", 1),
     ] {
-        sqlx::query(&format!(
+        sqlx::query(common::form_sql(
+            kind,
             r#"
             INSERT INTO {kind}_form_submission_model (
                 id,

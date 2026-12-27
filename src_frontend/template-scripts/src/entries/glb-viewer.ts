@@ -35,7 +35,7 @@ installViewerPage(
     view = scene;
     installGestures(canvas, scene);
     stage.textContent = "GLBを取得中";
-    const data = await fetchGlb(filename, signal);
+    const data = await fetchGlb(filename, Number(document.body.dataset.glbSize), signal);
     signal.throwIfAborted();
     stage.textContent = "3Dモデルを読み込み中";
     const model = await loadModel(data, false);

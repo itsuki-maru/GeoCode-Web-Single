@@ -24,6 +24,25 @@ const join = (tokens: unknown[]) =>
   (tokens as Array<{ raw?: string }>).map((token) => token.raw ?? "[deferred]").join("");
 
 describe("raw HTML details planning", () => {
+  it("keeps content after </details/> inside the original details", () => {
+    const result = deferHtmlDetails(
+      [raw("<details>one</det"), raw("ails/>two</details>after")],
+      create,
+    );
+    expect(join((result[0] as Deferred).body)).toBe("one</details/>two");
+    expect(join(result.slice(1))).toBe("after");
+  });
+
+  it("ignores details inside a comment until --> even across HTML tokens", () => {
+    const hidden = "<!-- comment --!><details>hidden</details>-->";
+    const result = deferHtmlDetails(
+      [raw("<!-- comment --"), raw("!><details>hidden</details>--><details>visible</details>")],
+      create,
+    );
+    expect(join(result.slice(0, -1))).toBe(hidden);
+    expect(join((result.at(-1) as Deferred).body)).toBe("visible");
+  });
+
   it("separates one raw token without interpreting literal Markdown again", () => {
     const source =
       '<div>before<details class="photos"><summary>**Title**</summary>**literal body**</details>after</div>';

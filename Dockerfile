@@ -32,7 +32,7 @@ WORKDIR /web
 
 RUN rustc --version && cargo --version && node --version && npm --version
 
-RUN cargo install sqlx-cli
+RUN cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features sqlite
 
 RUN cargo install tauri-cli --version "^2.0.0" --locked
 

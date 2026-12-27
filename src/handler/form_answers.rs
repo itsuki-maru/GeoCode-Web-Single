@@ -11,7 +11,7 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{AssertSqlSafe, FromRow, QueryBuilder, Sqlite, SqlitePool};
 use std::collections::BTreeMap;
 #[cfg(test)]
 use uuid::Uuid;
@@ -287,7 +287,7 @@ fn field_path(c: &AnswerCondition) -> String {
     )
 }
 
-fn field_exists(b: &mut QueryBuilder<'_, Sqlite>, c: &AnswerCondition) {
+fn field_exists(b: &mut QueryBuilder<Sqlite>, c: &AnswerCondition) {
     if c.field_type == "unknown" {
         b.push("(form_snapshot IS NULL AND json_type(submitted_values, ")
             .push_bind(field_path(c))
@@ -308,7 +308,7 @@ fn field_exists(b: &mut QueryBuilder<'_, Sqlite>, c: &AnswerCondition) {
     }
 }
 
-fn value_text(b: &mut QueryBuilder<'_, Sqlite>, c: &AnswerCondition) {
+fn value_text(b: &mut QueryBuilder<Sqlite>, c: &AnswerCondition) {
     // JSON数値は -> の元の文字列を使い、SQLite REALへの変換による桁落ちを防ぐ。
     b.push("(CASE WHEN json_type(submitted_values, ")
         .push_bind(field_path(c))
@@ -324,7 +324,7 @@ fn value_text(b: &mut QueryBuilder<'_, Sqlite>, c: &AnswerCondition) {
         .push(" AS TEXT) END)");
 }
 
-fn typed_value(b: &mut QueryBuilder<'_, Sqlite>, c: &AnswerCondition) {
+fn typed_value(b: &mut QueryBuilder<Sqlite>, c: &AnswerCondition) {
     if c.field_type == "number" {
         b.push("(CASE WHEN ('stored:' || ");
         value_text(b, c);
@@ -336,7 +336,7 @@ fn typed_value(b: &mut QueryBuilder<'_, Sqlite>, c: &AnswerCondition) {
     }
 }
 
-fn bound_value(b: &mut QueryBuilder<'_, Sqlite>, c: &AnswerCondition, value: &Value) {
+fn bound_value(b: &mut QueryBuilder<Sqlite>, c: &AnswerCondition, value: &Value) {
     b.push_bind(if c.field_type == "number" {
         format!("query:{}", number(value).expect("validated number"))
     } else {
@@ -345,11 +345,7 @@ fn bound_value(b: &mut QueryBuilder<'_, Sqlite>, c: &AnswerCondition, value: &Va
 }
 
 /// 最新登録の決定後に、版・期間・登録条件を適用する。
-pub(crate) fn build_query(
-    user: &str,
-    q: &AnswerQuery,
-    at: DateTime<Utc>,
-) -> QueryBuilder<'static, Sqlite> {
+pub(crate) fn build_query(user: &str, q: &AnswerQuery, at: DateTime<Utc>) -> QueryBuilder<Sqlite> {
     build_query_with_projection(user, q, at, AnswerProjection::Full)
 }
 
@@ -366,7 +362,7 @@ pub(super) fn build_target_query(
     q: &AnswerQuery,
     at: DateTime<Utc>,
     targets: &LoadedAnswerTargets,
-) -> QueryBuilder<'static, Sqlite> {
+) -> QueryBuilder<Sqlite> {
     build_query_with_projection(user, q, at, AnswerProjection::PresetData(targets))
 }
 
@@ -387,13 +383,13 @@ struct AnswerKey {
 /// 所有権の条件と全列の射影を、件数を制限した詳細取得と共有する。
 /// 検索計画でのみ、表示用の結合と未使用の JSON 列を省略する。
 fn append_answer_source(
-    b: &mut QueryBuilder<'static, Sqlite>,
+    b: &mut QueryBuilder<Sqlite>,
     user: &str,
     projection: AnswerProjection<'_>,
     keys: Option<&[AnswerKey]>,
 ) {
     let mut first = true;
-    for kind in ["marker", "shape"] {
+    for (kind, table) in super::answer_sqlite::FORM_TARGETS {
         if keys.is_some_and(|keys| !keys.iter().any(|key| key.target_type == kind)) {
             continue;
         }
@@ -401,10 +397,10 @@ fn append_answer_source(
             b.push(" UNION ALL ");
         }
         first = false;
-        let (table, name) = if kind == "marker" {
-            ("marker_info_model", "m.marker_name")
+        let name = if kind == "marker" {
+            "m.marker_name"
         } else {
-            ("shape_model", "COALESCE(m.name, '名称なし')")
+            "COALESCE(m.name, '名称なし')"
         };
         b.push(
             r#"
@@ -529,7 +525,7 @@ fn build_query_with_projection(
     q: &AnswerQuery,
     at: DateTime<Utc>,
     projection: AnswerProjection<'_>,
-) -> QueryBuilder<'static, Sqlite> {
+) -> QueryBuilder<Sqlite> {
     let mut b = QueryBuilder::new(
         r#"
         WITH owned AS (
@@ -624,7 +620,7 @@ fn build_query_with_projection(
 }
 
 /// 検証済み条件を同一登録へAND適用する。検索と登録地図で共用。
-pub(super) fn append_conditions(b: &mut QueryBuilder<'_, Sqlite>, conditions: &[AnswerCondition]) {
+pub(super) fn append_conditions(b: &mut QueryBuilder<Sqlite>, conditions: &[AnswerCondition]) {
     for c in conditions {
         b.push(" AND (");
         if c.op == "missing" {
@@ -715,7 +711,7 @@ const ROW_COLUMNS: &str = r#"
     common_form_deleted
     "#;
 
-fn append_page_query(b: &mut QueryBuilder<'static, Sqlite>, q: &AnswerQuery, columns: &str) {
+fn append_page_query(b: &mut QueryBuilder<Sqlite>, q: &AnswerQuery, columns: &'static str) {
     b.push(format!(
         r#"
         SELECT
@@ -857,7 +853,7 @@ pub(super) async fn answer_fields(
 }
 pub(super) async fn fields_from_query(
     tx: &mut sqlx::Transaction<'_, Sqlite>,
-    mut b: QueryBuilder<'static, Sqlite>,
+    mut b: QueryBuilder<Sqlite>,
     source: &'static str,
     order: &mut Vec<(String, String)>,
 ) -> Result<BTreeMap<(String, String), FieldOption>, AppError> {
@@ -882,7 +878,7 @@ pub(super) async fn fields_from_query(
     Ok(fields)
 }
 
-fn append_field_definitions(b: &mut QueryBuilder<'static, Sqlite>, source: &'static str) {
+fn append_field_definitions(b: &mut QueryBuilder<Sqlite>, source: &'static str) {
     // 抽出した JSON テキストでグループ化できるのは配列だけである。JSON 文字列からも
     // 同じテキストが抽出され得るうえ、JSON の null とパスの欠落はどちらも SQL の NULL になる。
     // これらの値を保持し、元のスナップショットを展開する。
@@ -1048,12 +1044,8 @@ pub async fn answer_options_handler(
             }
         }
         if let (Some(target), Some(kind)) = (q.target_id.as_ref(), q.target_type.as_deref()) {
-            let table = if kind == "marker" {
-                "marker_info_model"
-            } else {
-                "shape_model"
-            };
-            let definition: Option<Value> = sqlx::query_scalar(&format!(
+            let (kind, table) = super::answer_sqlite::form_target(kind)?;
+            let definition: Option<Value> = sqlx::query_scalar(AssertSqlSafe(format!(
                 r#"
                 SELECT
                     c.form_schema
@@ -1064,7 +1056,7 @@ pub async fn answer_options_handler(
                     AND ($3 IS NULL OR c.source_form ->> 'id' = $3)
                     AND (NOT $4 OR c.source_form ->> 'id' IS NULL)
                 "#
-            ))
+            )))
             .bind(target)
             .bind(&user)
             .bind(q.common_form_id.as_ref().map(|id| id.to_string()))
@@ -1231,7 +1223,7 @@ pub(super) enum ExportScope {
     },
 }
 impl ExportScope {
-    pub(super) fn build(&self, user: &str, at: DateTime<Utc>) -> QueryBuilder<'static, Sqlite> {
+    pub(super) fn build(&self, user: &str, at: DateTime<Utc>) -> QueryBuilder<Sqlite> {
         match self {
             Self::Answers(q) => {
                 let mut b = build_query(user, q, at);
@@ -1394,7 +1386,7 @@ mod tests {
             .unwrap()
     }
 
-    fn field_source(rows: Value) -> QueryBuilder<'static, Sqlite> {
+    fn field_source(rows: Value) -> QueryBuilder<Sqlite> {
         // 保存された登録の列を読む場合と同様に、テスト用レコードを一度だけデコードする。
         // インライン化すると、展開するフィールドごとに大きなスナップショットを再解析してしまう。
         let mut b = QueryBuilder::new(
@@ -1508,7 +1500,7 @@ mod tests {
         json!(rows)
     }
 
-    fn field_definition_query(rows: Value, previous: bool) -> QueryBuilder<'static, Sqlite> {
+    fn field_definition_query(rows: Value, previous: bool) -> QueryBuilder<Sqlite> {
         let mut b = field_source(rows);
         if previous {
             b.push(PREVIOUS_FIELD_DEFINITIONS);

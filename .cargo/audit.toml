@@ -1,4 +1,0 @@
-[advisories]
-# `rsa` は、使用していない SQLx のオプションの MySQL ドライバーにのみ含まれる。このプロジェクトでは
-# SQLx のデフォルト機能を無効化し、sqlx-sqlite のみをリンクする（`cargo tree -i rsa` の結果は空）。
-ignore = ["RUSTSEC-2023-0071"]

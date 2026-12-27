@@ -279,7 +279,7 @@ impl Store {
         context.check()?;
         let context = context.clone();
         self.connection
-            .progress_handler(10_000, Some(move || context.check().is_err()));
+            .progress_handler(10_000, Some(move || context.check().is_err()))?;
         Ok(StoreOperation { store: self })
     }
 
@@ -341,7 +341,8 @@ impl Drop for StoreOperation<'_> {
     fn drop(&mut self) {
         // このスコープ所有者より先に、すべてのステートメントが破棄される。
         // 取消後に呼出元でスタックが巻き戻されても、解除によって捕捉した操作を解放する。
-        self.store
+        let _ = self
+            .store
             .connection
             .progress_handler(0, None::<fn() -> bool>);
     }

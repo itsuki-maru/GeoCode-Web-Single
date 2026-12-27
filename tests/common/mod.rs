@@ -5,6 +5,15 @@ use std::{path::PathBuf, sync::Once};
 
 static TEST_ENV: Once = Once::new();
 const TEST_FILES_DIR: &str = "target\\handler-tests";
+// 従来のリクエスト上限（105 MiB）を超える主ファイルもテストする。
+pub const TEST_UPLOAD_MIB: usize = 110;
+
+// フォームのテストで差し替える SQL 識別子は、マーカーと図形の固定接頭辞だけに限定する。
+#[allow(dead_code)]
+pub fn form_sql(kind: &str, template: &'static str) -> sqlx::AssertSqlSafe<String> {
+    assert!(matches!(kind, "marker" | "shape"));
+    sqlx::AssertSqlSafe(template.replace("{kind}", kind))
+}
 
 pub fn init_test_env() {
     TEST_ENV.call_once(|| unsafe {
@@ -15,6 +24,7 @@ pub fn init_test_env() {
         std::fs::create_dir_all(TEST_FILES_DIR).expect("test files directory should be created");
         std::env::set_var("IMAGE_FILES_PATH", TEST_FILES_DIR);
         std::env::set_var("UPLOAD_FILE_PATH", TEST_FILES_DIR);
+        std::env::set_var("MAX_UPLOAD_FILE_SIZE_MB", TEST_UPLOAD_MIB.to_string());
         std::env::set_var("FAILED_ACCOUNT_LOCK", "5");
         std::env::set_var("NEXT_CHALLENGE_MINUTES", "5");
         std::env::set_var("CHALLENGE_LIMIT_TIME_FAILEDCOUNT", "3");

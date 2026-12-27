@@ -25,6 +25,47 @@ use tauri::Manager;
 #[cfg(test)]
 mod camera_settings_tests;
 
+#[test]
+fn upload_limit_from_json_reaches_app_init() {
+    const CHILD: &str = "GEOCODE_UPLOAD_LIMIT_TEST_CHILD";
+    // 起動時の環境変数と CONFIG の初期化は子プロセスだけで行う。
+    if env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "upload_limit_from_json_reaches_app_init",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .env("MAX_UPLOAD_FILE_SIZE_MB", "900")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("geocode-web-single.env.json");
+    let settings = serde_json::json!({
+        "app_title": "アップロード設定テスト", "access_token_exp_minutes": "30",
+        "refresh_token_exp_minutes": "1440", "secret_key": "test-only-secret",
+        "admin_username": "admin", "admin_passwotd": "test-only-password",
+        "failed_account_lock": "5", "next_challenge_minutes": "5",
+        "challenge_limit_time_failed_count": "3", "max_upload_file_size_mb": "300"
+    });
+    std::fs::write(&path, settings.to_string()).unwrap();
+    let env = geocode_web_single::init::read_env_json_readonly(&path).unwrap();
+    unsafe { apply_env_vars(&env, SERVER_ADDR) };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let init = runtime.block_on(geocode_web_single::get_app_init_handler(
+        axum::http::Request::new(axum::body::Body::empty()),
+    ));
+    assert_eq!(init.0.max_upload_file_size_mb, 300);
+    assert_eq!(CONFIG.upload_limits.request_mib(), 306);
+}
+
 const SERVER_ADDR: &str = "127.0.0.1:3000";
 const WINDOW_URL: &str = "http://localhost:3000/index";
 
@@ -78,6 +119,8 @@ unsafe fn apply_env_vars(env: &ApplicationInitSetup, server_addr: &str) {
         env::set_var("SECRET_KEY", &env.secret_key);
         env::set_var("IMAGE_FILES_PATH", &env.image_file_path);
         env::set_var("UPLOAD_FILE_PATH", &env.upload_file_path);
+        // 起動元の環境変数にかかわらず、設定 JSON の実効値を使用する。
+        env::set_var("MAX_UPLOAD_FILE_SIZE_MB", String::from(env.upload_limits));
         env::set_var("FAILED_ACCOUNT_LOCK", &env.failed_account_lock);
         env::set_var("NEXT_CHALLENGE_MINUTES", &env.next_challenge_minutes);
         env::set_var(

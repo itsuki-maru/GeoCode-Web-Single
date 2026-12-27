@@ -151,6 +151,20 @@ pub(crate) fn candidates(
         .collect()
 }
 
+// 公開ガイドの抜粋にある固定値は、回答に使うときだけこの環境の実効上限に置き換える。
+pub(crate) fn help_context(candidates: &[&Passage], upload_mib: usize) -> Value {
+    let mut help = json!(candidates);
+    for (index, passage) in candidates.iter().enumerate() {
+        if passage.id == "guide-section-15-1" {
+            help[index]["excerpt"] = json!(passage.excerpt.replace(
+                "1 ファイルの上限は 100MB です。",
+                &format!("1 ファイルの上限は {upload_mib} MiB です。")
+            ));
+        }
+    }
+    help
+}
+
 pub(crate) fn extend_schema(schema: &mut Value, candidates: &[&Passage]) {
     let ids: Vec<_> = std::iter::once(Value::Null)
         .chain(candidates.iter().map(|p| json!(p.id)))
@@ -219,6 +233,22 @@ mod tests {
             assert_eq!(candidates(message, previous)[0].id, expected, "{message}");
         }
         assert!(candidates("使い方を教えて", None).is_empty());
+    }
+
+    #[test]
+    fn file_help_uses_the_configured_limit_without_modifying_the_index() {
+        let selected = candidates("画像の対応形式と1ファイルの上限", None);
+        let index = selected
+            .iter()
+            .position(|p| p.id == "guide-section-15-1")
+            .unwrap();
+        for size in [500, 100] {
+            let help = help_context(&selected, size);
+            let excerpt = help[index]["excerpt"].as_str().unwrap();
+            assert!(excerpt.contains("PNG"));
+            assert!(excerpt.contains(&format!("{size} MiB")));
+            assert!(!excerpt.contains("100MB"));
+        }
     }
 
     #[test]

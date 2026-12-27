@@ -18,7 +18,7 @@
     "@panzoom/panzoom": "4.6.2",
     "@sparkjsdev/spark": "2.4.0",
     "html2canvas": "1.4.1",
-    "htmlparser2": "10.0.0",
+    "htmlparser2": "11.0.0",
     "jspdf": "4.2.1",
     "maplibre-gl": "6.17.0",
     "three": "0.186.0"

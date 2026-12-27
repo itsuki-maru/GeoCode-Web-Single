@@ -109,10 +109,10 @@ SQLiteでは起動時のマイグレーション11で専用テーブルを自動
 
 ### ファイル管理
 
-アップロード対応形式: **PNG / JPG / JPEG / GIF / WebP / PDF / MP4**
+アップロード対応形式: **PNG / JPG / JPEG / GIF / WebP / PDF / MP4 / SPZ / GLB**
 
 - アップロード・一覧表示・プレビュー・削除
-- アップロード上限は 1 ファイル **100MB**
+- 1ファイルの上限は既定・最低ともに **100 MiB**。300 MiB に変更するには、`~/.geocode-web-single/geocode-web-single.env.json` の `"max_upload_file_size_mb"` に `"300"` を設定し、アプリまたはサーバーを再起動する。[設定と制限の詳細](docs/FILE_MANAGEMENT.md#アップロード上限の変更)
 - 画像は**再エンコードして保存**（EXIF 等のメタデータを除去）
 - 画像サムネイルを生成し、Markdown 表示時は `?thumb=true` で軽量表示
 - MP4 はアップロード時に可能な場合 poster 画像を生成し、動画タグの `poster` として利用
@@ -414,7 +414,7 @@ Ctrl+C でグレースフルシャットダウンする。
 - Node.js 24.x（LTS）
 - npm
 - PowerShell 7 以上
-- `sqlx-cli`
+- `sqlx-cli` 0.9.1（`cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features sqlite`）
 - `tauri-cli`
 - Windows では WebView2 が利用可能であること
 
