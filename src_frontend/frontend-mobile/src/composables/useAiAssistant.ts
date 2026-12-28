@@ -36,6 +36,7 @@ interface MapBridge {
   view(): Promise<AiMapView | null>;
   identity(): string;
   managesReload?: boolean;
+  externalServices?: boolean;
   evaluatePreset?(definition: AiDefinition): AiExecutionResult;
   presetContextKey?(): string;
   preparePresetPage?(presets: SavedMapPreset[], signal: AbortSignal): Promise<void>;
@@ -96,6 +97,10 @@ export function useAiAssistant(
       throw Error("地図の対象が変わりました。現在の地図で再実行してください。");
   };
   const transport: AiTransport = async (path, body, signal) => {
+    if (bridge.externalServices === false) {
+      if (path === "/ai/capabilities") return { enabled: false };
+      throw Error("この環境ではAIを利用できません。");
+    }
     try {
       return body === undefined
         ? (

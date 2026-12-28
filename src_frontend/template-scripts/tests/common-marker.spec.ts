@@ -21,6 +21,7 @@ describe("map common marker", () => {
   });
 
   afterEach(() => {
+    delete document.body.dataset.offline;
     window.dispatchEvent(new Event("beforeunload"));
     vi.restoreAllMocks();
   });
@@ -204,6 +205,25 @@ describe("map common marker", () => {
     success?.(createPosition(35.6812, 139.7671));
 
     expect(setView).not.toHaveBeenCalled();
+  });
+
+  it("オフラインでは現在位置の操作時だけ測位し、拒否後は手動操作と再試行を妨げない", () => {
+    document.body.dataset.offline = "true";
+    const { watchPosition, clearWatch } = mockLocationWatch();
+    const map = locationMap();
+    const alert = vi.spyOn(window, "alert");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    initializeUserLocation(map, { centerOnInitialPosition: true });
+    expect(watchPosition).not.toHaveBeenCalled();
+    const button = map.addControl.mock.calls[0]![0].onAdd().querySelector("button");
+    button.click();
+    watchPosition.mock.calls[0]![1]!({ code: 1 } as GeolocationPositionError);
+    expect(alert).not.toHaveBeenCalled();
+    expect(clearWatch).toHaveBeenCalledWith(42);
+    expect(document.querySelector('[role="status"]')?.textContent).toContain("地図を動かす");
+    expect(map.setView).not.toHaveBeenCalled();
+    button.click();
+    expect(watchPosition).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the backend view when the initial location lookup fails", () => {

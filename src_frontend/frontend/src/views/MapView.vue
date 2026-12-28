@@ -1640,6 +1640,16 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
     :isMasterLayer="isMasterLayer"
     :isHttpsProtocol="isHttpsProtocol"
     :mapObjectQueryFormData="mapObjectQueryFormData"
+    :portableRecords="appInitStore.appInitData.portableRecords"
+    :portableRecordsBlocked="
+      isOpenEditModal ||
+      showImageUploadModal ||
+      uploadProgressState.isOpen ||
+      showJsonUploadModal ||
+      jsonImportRequestBusy ||
+      jsonImportSyncBusy ||
+      jsonExportBusy
+    "
     ref="mapToolbarRef"
     @newLayer="isNewLayerModal = true"
     @imageUpload="openFileUpload()"

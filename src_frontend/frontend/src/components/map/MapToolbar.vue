@@ -8,6 +8,8 @@ import { useWindowSize } from "@/composables/useWindowSize";
 const commonFormsOpen = ref(false);
 
 const props = defineProps<{
+  portableRecords?: boolean;
+  portableRecordsBlocked?: boolean;
   attributeSearchActive?: boolean;
   activeLayer: string;
   masterLayerId: string;
@@ -88,6 +90,17 @@ const selectedLayer = computed({
   set: (val: string) => emit("update:activeLayer", val),
 });
 
+function confirmPortableRecords(event: MouseEvent): void {
+  if (
+    props.portableRecordsBlocked ||
+    !window.confirm(
+      "添付を含む記録の持ち運び画面に移動します。未保存のメモや編集中の内容は失われます。移動しますか？",
+    )
+  ) {
+    event.preventDefault();
+  }
+}
+
 defineExpose({ mapObjectQueryFormData, onMapObjectSearch });
 </script>
 
@@ -158,6 +171,31 @@ defineExpose({ mapObjectQueryFormData, onMapObjectSearch });
       >
         <img :src="`${assetsUrl}upload_24.png`" class="btn-img" alt="upload_24.png" />
       </button>
+      <a
+        v-if="portableRecords === true"
+        class="btn-head-image"
+        :href="portableRecordsBlocked ? undefined : `${baseUrl || ''}/file/portable`"
+        target="_self"
+        :aria-disabled="portableRecordsBlocked"
+        aria-label="添付を含む記録の持ち運び"
+        title="添付を含む記録の持ち運び&#10;記録と添付ファイルをまとめて書き出し・取り込みできます。"
+        @click="confirmPortableRecords"
+      >
+        <svg
+          class="btn-img"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.75"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+          <rect x="2" y="6" width="20" height="15" rx="2" />
+          <path d="M7 11h10l-2-2m2 7H7l2 2" />
+        </svg>
+      </a>
       <button
         type="button"
         @click="emit('printMap')"
@@ -292,6 +330,11 @@ defineExpose({ mapObjectQueryFormData, onMapObjectSearch });
 
 .btn-head-image:hover {
   background: rgb(192, 192, 192);
+}
+
+.btn-head-image[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .btn-head-image-search {

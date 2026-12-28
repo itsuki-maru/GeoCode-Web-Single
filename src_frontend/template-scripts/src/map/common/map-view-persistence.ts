@@ -1,6 +1,7 @@
 export const LAST_MAP_VIEW_STORAGE_KEY = "geocode-web:last-map-view";
 
 export interface StoredMapView {
+  offlineMapId?: string;
   latitude: number;
   longitude: number;
   zoom: number;
@@ -33,12 +34,17 @@ export const isValidMapView = (value: unknown): value is StoredMapView => {
   );
 };
 
-export const loadLastMapView = (storage?: MapViewStorage): StoredMapView | null => {
+export const loadLastMapView = (
+  storage?: MapViewStorage,
+  offlineMapId?: string,
+): StoredMapView | null => {
   try {
     const serialized = (storage ?? window.localStorage).getItem(LAST_MAP_VIEW_STORAGE_KEY);
     if (!serialized) return null;
     const value: unknown = JSON.parse(serialized);
-    return isValidMapView(value) ? value : null;
+    if (!isValidMapView(value)) return null;
+    // 空文字列は同梱地図。従来の保存データにはパックIDがない。
+    return (value.offlineMapId ?? "") === (offlineMapId ?? "") ? value : null;
   } catch (error) {
     console.warn("最後に表示した地図位置を読み込めませんでした。", error);
     return null;
@@ -54,9 +60,19 @@ export const saveLastMapView = (view: StoredMapView, storage?: MapViewStorage): 
   }
 };
 
-export const observeMapView = (map: MapViewReader, storage?: MapViewStorage): void => {
-  map.on("moveend", () => {
+export const observeMapView = (
+  map: MapViewReader,
+  storage?: MapViewStorage,
+  offlineMapId?: string,
+): void => {
+  const save = () => {
     const center = map.getCenter();
-    saveLastMapView({ latitude: center.lat, longitude: center.lng, zoom: map.getZoom() }, storage);
-  });
+    saveLastMapView(
+      { latitude: center.lat, longitude: center.lng, zoom: map.getZoom(), offlineMapId },
+      storage,
+    );
+  };
+  // パックを切り替えて操作せずに閉じた場合も、直前のパックの位置を再利用しない。
+  if (offlineMapId !== undefined) save();
+  map.on("moveend", save);
 };

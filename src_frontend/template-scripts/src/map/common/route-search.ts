@@ -1,4 +1,5 @@
 import { getBasemapController, type BasemapState } from "./basemap-controller";
+import { isOffline } from "./offline";
 import { createGoogleMapLink, googleMapLocationUrl } from "./google-map-link";
 import {
   clearRecentUserLocation,
@@ -109,6 +110,7 @@ export function createRouteSearch({
   let layer: RouteLayer | undefined;
   let displayedRoute: RoutePrintState | undefined;
   let destination: Coordinates | undefined;
+  let manualOrigin: Coordinates | undefined;
   let mode: TravelMode = "DRIVE";
   const consent = new Set<RouteProvider>();
   let disposed = false;
@@ -122,7 +124,7 @@ export function createRouteSearch({
     if (disposed) return;
     const state = basemap();
     if (state.provider === "google") {
-      if (!state.googleRoutesAvailable) return;
+      if (isOffline() || !state.googleRoutesAvailable) return;
       const background = getBasemapController(map)?.getLayer()?.getGoogleRoutesBackground?.();
       if (background) return { ...background, provider: "google", modes: GOOGLE_MODES };
       return;
@@ -153,6 +155,8 @@ export function createRouteSearch({
     cancel();
     removeLine();
     destination = undefined;
+    manualOrigin = undefined;
+    hideOriginPicker();
     panel.hide();
   };
   const checkAvailability = () => {
@@ -182,10 +186,41 @@ export function createRouteSearch({
   const walk = button("徒歩", () => switchMode("WALK"));
   button("経路を消す", clear);
 
+  const crosshair = document.createElement("span");
+  crosshair.className = "route-origin-crosshair";
+  crosshair.setAttribute("aria-hidden", "true");
+  crosshair.textContent = "+";
+  let fromCenter: HTMLButtonElement | undefined;
+  let fromLocation: HTMLButtonElement | undefined;
+  const hideOriginPicker = () => {
+    crosshair.remove();
+    fromCenter?.remove();
+    fromLocation?.remove();
+  };
+  const pickOrigin = (failed = false) => {
+    hideOriginPicker();
+    map.getContainer().append(crosshair);
+    status.textContent =
+      (failed ? "現在位置を取得できません。 " : "") + "出発地を地図中央の＋に合わせてください。";
+    fromCenter = button("地図中心から検索", () => {
+      const { lat, lng } = map.getCenter();
+      if (!destination || !validPoint({ lat, lng })) return;
+      manualOrigin = { lat, lng };
+      void start(destination, mode);
+    });
+    if (navigator.geolocation) {
+      fromLocation = button("現在位置から検索", () => {
+        if (destination) void start(destination, mode, undefined, true);
+      });
+    }
+    map.closePopup();
+  };
+
   async function start(
     point: Coordinates,
     requestedMode?: TravelMode,
     onLocationError?: LocationErrorHandler,
+    useCurrentLocation = false,
   ) {
     const background = getBackground();
     if (!background || !validPoint(point)) return;
@@ -200,14 +235,15 @@ export function createRouteSearch({
       pending.destination.lng === point.lng
     )
       return;
-    if (!navigator.geolocation && onLocationError) {
+    const offline = isOffline();
+    if (!offline && !navigator.geolocation && onLocationError) {
       clearRecentUserLocation(map);
       clear();
       onLocationError(ROUTE_LOCATION_REQUIRED_MESSAGE);
       return;
     }
     const service = ROUTE_SERVICES[provider];
-    if (!consent.has(provider)) {
+    if (!offline && !consent.has(provider)) {
       if (!window.confirm(service.locationNotice)) return;
       consent.add(provider);
     }
@@ -223,6 +259,13 @@ export function createRouteSearch({
     warningList.replaceChildren();
     status.textContent = "経路を検索しています…";
     panel.show();
+    if (offline) {
+      hideOriginPicker();
+      if (!manualOrigin && !useCurrentLocation) {
+        pickOrigin();
+        return;
+      }
+    }
 
     const request: SearchRequest = {
       background,
@@ -233,10 +276,10 @@ export function createRouteSearch({
     };
     pending = request;
     try {
-      let origin = navigator.geolocation ? getRecentUserLocation(map) : undefined;
+      let origin = manualOrigin ?? (navigator.geolocation ? getRecentUserLocation(map) : undefined);
       let locationErrorCode: unknown;
       try {
-        if (origin && navigator.permissions) {
+        if (!manualOrigin && origin && navigator.permissions) {
           const permission = await locationPermission();
           if (!isCurrent(request)) return;
           if (permission === "denied") throw { code: PERMISSION_DENIED };
@@ -260,6 +303,10 @@ export function createRouteSearch({
       }
       if (!isCurrent(request)) return;
       if (!origin) {
+        if (offline) {
+          pickOrigin(true);
+          return;
+        }
         const message =
           locationErrorCode === PERMISSION_DENIED
             ? ROUTE_LOCATION_REQUIRED_MESSAGE
@@ -402,6 +449,7 @@ export function createRouteSearch({
         return { ...displayedRoute, warnings: [...displayedRoute.warnings] };
     },
     search(point: Coordinates, onLocationError: LocationErrorHandler) {
+      manualOrigin = undefined;
       void start(point, undefined, onLocationError);
     },
     cancelPending() {

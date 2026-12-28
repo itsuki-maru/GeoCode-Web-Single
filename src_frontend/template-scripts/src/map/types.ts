@@ -50,6 +50,7 @@ interface MapBootstrapBase {
 }
 
 export interface EditableMapBootstrap extends MapBootstrapBase {
+  offlineMapId?: string;
   osrmModes?: readonly RoutePrintState["travelMode"][];
   tileVisibilityAccountId?: string;
   initialView: InitialMapView;

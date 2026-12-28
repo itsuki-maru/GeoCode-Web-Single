@@ -200,11 +200,13 @@ marked.setOptions({ renderer });
 const xssOptions = createMapXssOptions();
 
 // 保存位置を優先し、なければバックエンド指定の初期位置を使用する
-const lastMapView = loadLastMapView();
+const offline = document.body.dataset.offline === "true";
+const offlineMapId = offline ? (window.__GEOCODE_MAP_BOOTSTRAP__.offlineMapId ?? "") : undefined;
+const lastMapView = loadLastMapView(undefined, offlineMapId);
 const hasExplicitInitialFocus =
   new URLSearchParams(window.location.search).has("latitude") &&
   new URLSearchParams(window.location.search).has("longitude");
-const shouldCenterOnInitialUserLocation = !lastMapView && !hasExplicitInitialFocus;
+const shouldCenterOnInitialUserLocation = !offlineMapId && !lastMapView && !hasExplicitInitialFocus;
 
 // 地図オブジェクトの初期化
 var map = L.map("map", {
@@ -216,8 +218,8 @@ var map = L.map("map", {
   // Leafletの著作権表示に_blank属性を追加するために、デフォルト値を無効化
   attributionControl: false,
 });
-observeMapView(map);
-installMjpegCameras(map);
+observeMapView(map, undefined, offlineMapId);
+if (!offline) installMjpegCameras(map);
 
 // 日本の最南端と最北端の座標を使用して境界を設定
 const southWest = L.latLng(20.25, 122.56), // 最南端の座標
@@ -230,7 +232,9 @@ const initialTileServerId = getInitialTileServerId();
 L.control
   .attribution({ prefix: false })
   .addAttribution(
-    '&copy; <a href="https://leafletjs.com" target="_blank" rel="noopener noreferrer">Leaflet</a>',
+    offline
+      ? "&copy; Leaflet"
+      : '&copy; <a href="https://leafletjs.com" target="_blank" rel="noopener noreferrer">Leaflet</a>',
   )
   .addTo(map);
 
@@ -420,7 +424,7 @@ const routeSearch = createRouteSearch({
 popupContent = createPopupContentRuntime({
   map,
   routeSearch,
-  showGoogleMapLink: true,
+  showGoogleMapLink: !offline,
   getMarkerRecord: (id) => markersFromAxum[id],
   sanitizeHtml: (html) => sanitizeMapHtml(html, filterXSS, xssOptions),
   renderMarkdown: renderMapMarkdown,

@@ -1,4 +1,5 @@
 import type { TileServerRecord } from "../types";
+import { isOffline } from "./offline";
 import { createBasemapController } from "./basemap-controller";
 
 type LeafletMap = {
@@ -97,7 +98,10 @@ export function createReadOnlyMapRuntime({
   const northEast = leaflet.latLng(45.55, 153.59);
   const bounds = leaflet.latLngBounds(southWest, northEast);
 
-  leaflet.control.attribution({ prefix: false }).addAttribution(LEAFLET_ATTRIBUTION).addTo(map);
+  leaflet.control
+    .attribution({ prefix: false })
+    .addAttribution(isOffline() ? "&copy; Leaflet" : LEAFLET_ATTRIBUTION)
+    .addTo(map);
 
   let basemapController: ReturnType<typeof createBasemapController> | undefined;
   let controlElement: HTMLElement | undefined;

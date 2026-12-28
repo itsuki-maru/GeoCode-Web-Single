@@ -1,3 +1,4 @@
+import { isOffline } from "./offline";
 import { resetMapSearchStatus, showMapSearchStatus } from "./search-status";
 export { resetMapSearchStatus } from "./search-status";
 
@@ -455,6 +456,10 @@ export function createMapSearchRuntime({
       moveToSearchResult(latitude, longitude);
       return;
     }
+    if (isOffline()) {
+      showMapSearchStatus("住所検索は利用できません。緯度,経度を入力してください。", true);
+      return;
+    }
     if ([...value].length > 100) {
       showMapSearchStatus("住所は100文字以内で入力してください。", true);
       return;
@@ -531,6 +536,7 @@ export function createMapSearchRuntime({
       options: { position: options.position ?? "topleft" },
       onAdd() {
         if (
+          !isOffline() &&
           document.querySelector<HTMLMetaElement>('meta[name="geocoder-csis"]')?.content === "true"
         ) {
           attributedControl = getMap().attributionControl;
@@ -553,6 +559,11 @@ export function createMapSearchRuntime({
           onSearchCode();
         });
         const input = container.querySelector<HTMLInputElement>("#code-input");
+        if (input && isOffline()) {
+          input.placeholder = "緯度,経度";
+          input.setAttribute("aria-label", "緯度,経度");
+          input.title = "緯度,経度を入力してください。";
+        }
         resultList = container.querySelector<HTMLDivElement>("#address-search-results")!;
         resultDropdown = container.querySelector<HTMLDetailsElement>(".address-results-dropdown")!;
         resultSummary = resultDropdown.querySelector("summary")!;

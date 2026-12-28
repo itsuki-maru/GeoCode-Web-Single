@@ -92,11 +92,41 @@ describe("経路検索", () => {
   });
 
   afterEach(() => {
+    delete document.body.dataset.offline;
     map?.remove();
     L.Browser.svg = originalSvg;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     document.body.replaceChildren();
+  });
+
+  it("オフラインでは道路網のある地域のみ、測位拒否後も地図中央から端末内検索できる", async () => {
+    document.body.dataset.offline = "true";
+    expect(request.isAvailable()).toBe(false);
+    useGoogle = false;
+    expect(request.isAvailable()).toBe(false);
+    osrmModes.push("WALK", "DRIVE");
+    expect(request.isAvailable()).toBe(true);
+    locate.mockImplementation((_, failure) => failure!({ code: 1 } as GeolocationPositionError));
+    request.search(destination, vi.fn());
+    expect(locate).not.toHaveBeenCalled();
+    control("現在位置から検索").click();
+    await settle();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("現在位置を取得できません");
+    map.setView([origin.lat, origin.lng], 14);
+    control("地図中心から検索").click();
+    await settle();
+    control("徒歩").click();
+    await settle();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    for (const [url, init] of fetcher.mock.calls) {
+      expect(url).toBe("/osrm/routes/compute");
+      expect(JSON.parse(String(init?.body))).toMatchObject({ origin, destination });
+    }
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(googleMapsLink()).toBeNull();
+    expect(document.querySelector(".route-origin-crosshair")).toBeNull();
   });
 
   it("Google背景と利用設定が有効なときだけ、同意後に検索する", async () => {

@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import MessageModal from "@/components/common/MessageModal.vue";
 import CommonFormsModal from "@/components/map-object/CommonFormsModal.vue";
 import FormSettings from "@/components/map-object/MapObjectFormSettingsModal.vue";
+import { applicationFeatures } from "@/applicationFeatures";
 import { useAuthStore } from "@/stores/auth";
 import { observeAiSuggestionDataChanges } from "../../../../../template-scripts/src/ai/suggestion-events";
 const api = vi.hoisted(() => ({
@@ -59,6 +60,29 @@ const click = async (wrapper: ReturnType<typeof mount>, text: string) => {
   await button!.trigger("click");
   await flushPromises();
 };
+
+it("オフラインでは公開中の既存データを読んでも本人用フォームだけを保存する", async () => {
+  const wrapper = mount(FormSettings, {
+    props: { isOpen: false, targetType: "marker", targetId: "target" },
+    global: { provide: { applicationFeatures: applicationFeatures({ offline: true }) } },
+  });
+  await wrapper.setProps({ isOpen: true });
+  await flushPromises();
+  expect(wrapper.text()).not.toMatch(/公開|パスワード|URL/);
+  await click(wrapper, "フォーム設定を保存");
+  expect(api.request).toHaveBeenCalledWith(
+    expect.objectContaining({
+      data: expect.objectContaining({
+        enabled: false,
+        password_mode: "keep",
+        form_schema: expect.objectContaining({
+          fields: [expect.objectContaining({ id: "existing" })],
+        }),
+      }),
+    }),
+  );
+  wrapper.unmount();
+});
 
 it("uses the account at save start when invalidating examples after a delayed response", async () => {
   const auth = useAuthStore();

@@ -4,6 +4,7 @@ import { nextTick } from "vue";
 import Input from "../MapObjectFormInputModal.vue";
 import BaseModal from "@/components/common/BaseModal.vue";
 import FormAnswersModal from "@/components/map-object/FormAnswersModal.vue";
+import { applicationFeatures } from "@/applicationFeatures";
 const api = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), isAxiosError: vi.fn(() => false) }));
 vi.mock("@/axiosClient", () => ({ default: api }));
 const field = { id: "amount", label: "現在の項目名", field_type: "number", choices: [] };
@@ -50,8 +51,9 @@ beforeEach(() => {
   }));
   vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {});
 });
-const open = async (props = {}) => {
+const open = async (props = {}, offline = false) => {
   const wrapper = mount(FormAnswersModal, {
+    global: { provide: { applicationFeatures: applicationFeatures({ offline }) } },
     attachTo: document.body,
     props: { isOpen: false, ...props },
   });
@@ -109,6 +111,19 @@ it("CSVの実ダウンロードで401になっても適用済み条件のまま�
   wrapper.unmount();
 });
 describe("登録一覧", () => {
+  it("オフラインでは地図・CSVを出さず回答の詳細と編集を残す", async () => {
+    api.post.mockImplementation(async (url: string) => ({
+      data: url.endsWith("options") ? options : { ...result, editing_supported: true },
+    }));
+    const wrapper = await open({ initialFormId: "common" }, true);
+    expect(wrapper.text()).not.toMatch(/地図で確認|CSV出力|外部公開/);
+    expect(wrapper.find("iframe").exists()).toBe(false);
+    await button(wrapper, "詳細を見る").trigger("click");
+    expect(wrapper.text()).toContain("投稿時の名前");
+    await button(wrapper, "登録内容を編集").trigger("click");
+    expect(wrapper.getComponent(Input).props("answerId")).toBe("answer");
+    wrapper.unmount();
+  });
   it("地図には未反映の変更を混ぜず、一覧の全ページ条件と検索基準日時を渡す", async () => {
     const wrapper = await open({ initialFormId: "common" });
     await select(wrapper, "表示モード").setValue("latest");

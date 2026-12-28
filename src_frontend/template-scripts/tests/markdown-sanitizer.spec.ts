@@ -10,6 +10,27 @@ const anchor = (html: string) => {
 };
 
 describe("表示元によらないHTML・リンクの安全化", () => {
+  it("オフラインでは外部リンク・埋め込み・ダウンロードだけを無効にして本文と端末内添付を残す", () => {
+    document.body.dataset.offline = "true";
+    try {
+      const html = sanitize(
+        '<a href="https://external.test/">資料</a><img src="//external.test/a.jpg">' +
+          '<video src="/local.mp4" poster="https://external.test/p.jpg"></video>' +
+          '<app-youtube video-id="abcdef12345"></app-youtube>' +
+          '<app-camera data-camera-src="https://external.test/camera"></app-camera>' +
+          '<a data-download-href="https://external.test/doc.pdf">外部PDF</a>' +
+          '<img src="/local.jpg" data-preview-src="https://external.test/preview">' +
+          '<a href="/local.pdf" data-download-href="/local.pdf">内部PDF</a>',
+      );
+      expect(html).not.toMatch(/external\.test|video-id|data-camera-src/);
+      expect(html).toContain("資料");
+      expect(html).toContain('src="/local.mp4"');
+      expect(html).toContain('src="/local.jpg"');
+      expect(html).toContain('data-download-href="/local.pdf"');
+    } finally {
+      delete document.body.dataset.offline;
+    }
+  });
   it.each([
     '<a href="https://example.test" target="_blank" rel="opener">資料</a>',
     '<A HREF="https://example.test" TARGET="_BLANK" REL="OpEnEr">資料</A>',

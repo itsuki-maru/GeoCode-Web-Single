@@ -29,6 +29,7 @@ export const useApplicationInitStore = defineStore("appInits", {
   },
   actions: {
     async init(): Promise<void> {
+      this.appInitData.portableRecords = false;
       try {
         const response = await axios.get(getAppIniturl);
         if (response) {
@@ -41,6 +42,7 @@ export const useApplicationInitStore = defineStore("appInits", {
           this.appInitData.passkeyEnabled = response.data.passkey_enabled === true;
           this.appInitData.passkeyOrigin = response.data.passkey_origin ?? null;
           this.appInitData.allowOrigins = response.data["allow_origins"];
+          this.appInitData.portableRecords = response.data.capabilities?.portable_records === true;
         }
       } catch (error) {
         console.error("Init data get error.");

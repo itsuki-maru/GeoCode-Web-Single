@@ -1,4 +1,5 @@
 import { Parser } from "htmlparser2";
+import { isLocalUrl, isOffline } from "./offline";
 
 export interface MapXssOptions {
   onTag(tag: string, html: string): string | undefined;
@@ -70,13 +71,30 @@ export function sanitizeMapHtml(
   options = createMapXssOptions(),
 ): string {
   const safeHtml = filter(html, options);
-  if (!/<a(?:\s|\/?>)/i.test(safeHtml)) return safeHtml;
+  const offline = isOffline();
+  if (!offline && !/<a(?:\s|\/?>)/i.test(safeHtml)) return safeHtml;
 
   const pieces: string[] = [];
   let cursor = 0;
   const parser = new Parser({
     onopentag(name, attributes, implied) {
-      if (name !== "a" || implied || !("target" in attributes || "rel" in attributes)) return;
+      if (implied) return;
+      let changed = false;
+      if (offline) {
+        for (const key of ["href", "src", "poster", "data-preview-src", "data-download-href"]) {
+          const value = attributes[key];
+          if (value !== undefined && !isLocalUrl(value)) {
+            delete attributes[key];
+            changed = true;
+          }
+        }
+        if (name === "app-youtube" || name === "app-camera") {
+          pieces.push(safeHtml.slice(cursor, parser.startIndex), `<${name}>`);
+          cursor = parser.endIndex + 1;
+          return;
+        }
+      }
+      if (!changed && (name !== "a" || !("target" in attributes || "rel" in attributes))) return;
       // 属性はHTMLパーサーで復号・重複整理する。本文や表の断片は再構築しない。
       const target = (attributes.target ?? "").toLowerCase();
       const tokens = (attributes.rel ?? "").split(/[\t\n\f\r ]+/).filter(Boolean);
@@ -95,7 +113,7 @@ export function sanitizeMapHtml(
       const attributesHtml = Object.entries(attributes)
         .map(([key, value]) => ` ${key}="${escapeAttribute(value)}"`)
         .join("");
-      pieces.push(safeHtml.slice(cursor, parser.startIndex), `<a${attributesHtml}>`);
+      pieces.push(safeHtml.slice(cursor, parser.startIndex), `<${name}${attributesHtml}>`);
       cursor = parser.endIndex + 1;
     },
   });

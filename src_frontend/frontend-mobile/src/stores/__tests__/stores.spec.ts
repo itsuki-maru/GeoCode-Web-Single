@@ -135,8 +135,21 @@ describe("認証・アプリケーション初期化ストア", () => {
   it("初期化に失敗してもアップロードの既定値を使える", async () => {
     axiosGet.mockRejectedValue(new Error("offline"));
     const store = useApplicationInitStore();
-    await store.init();
+    expect(await store.init()).toBe(false);
     expect(store.appInitData.maxUploadFileSizeMb).toBe(100);
+  });
+
+  it("初期化応答が壊れていたら起動せず、再取得時の機能設定を反映する", async () => {
+    const data = { app_title: "GeoCode", allow_origins: location.origin };
+    axiosGet
+      .mockResolvedValueOnce({ data: "<html></html>" })
+      .mockResolvedValueOnce({ data: { ...data, capabilities: { offline: "false" } } })
+      .mockResolvedValueOnce({ data: { ...data, capabilities: { offline: true } } });
+    const store = useApplicationInitStore();
+    expect(await store.init()).toBe(false);
+    expect(await store.init()).toBe(false);
+    expect(await store.init()).toBe(true);
+    expect(store.appInitData.capabilities?.offline).toBe(true);
   });
 });
 

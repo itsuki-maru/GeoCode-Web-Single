@@ -6,6 +6,7 @@ import ProgressSpinner from "@/components/common/ProgressSpinner.vue";
 import MapObjectFormInputModal from "./MapObjectFormInputModal.vue";
 import type { MapObjectData, ShapeData } from "@/interface";
 import AnswerMapModal from "./AnswerMapModal.vue";
+import { useApplicationFeatures } from "@/applicationFeatures";
 import AnswerResultsTable from "./AnswerResultsTable.vue";
 import AnswerDeleteModal from "./AnswerDeleteModal.vue";
 import FormValueMarkdown from "./FormValueMarkdown.vue";
@@ -51,6 +52,7 @@ interface Condition {
   upper: string;
   choices: string[];
 }
+const { publicForms, offline } = useApplicationFeatures();
 const props = defineProps<{
   isOpen: boolean;
   initialFormId?: string;
@@ -162,7 +164,7 @@ const exportQuery = ref("");
 const mapOpen = ref(false);
 const mapQuery = ref<Record<string, unknown> | null>(null);
 const openMap = () => {
-  if (busy.value || !applied.value || !total.value) return;
+  if (offline || busy.value || !applied.value || !total.value) return;
   mapQuery.value = { ...applied.value, cursor: null };
   mapOpen.value = true;
 };
@@ -433,7 +435,7 @@ watch([form, target, kind], async () => {
 });
 
 const exportCsv = async () => {
-  if (!applied.value || busy.value) return;
+  if (offline || !applied.value || busy.value) return;
   exporting.value = true;
   stopDownload();
   const sequence = exportSequence;
@@ -494,7 +496,9 @@ const exportCsv = async () => {
       </header>
       <div class="answers-scroll">
         <p class="analysis-scope">
-          フォーム経由の登録内容を分析します（内部入力・外部公開フォームの両方）。本文・メモへの直接入力は含みません。
+          フォーム経由の登録内容を分析します<span v-if="publicForms"
+            >（内部入力・外部公開フォームの両方）</span
+          >。本文・メモへの直接入力は含みません。
         </p>
         <div class="list-toolbar">
           <label
@@ -642,18 +646,21 @@ const exportCsv = async () => {
         <p v-if="message" role="status">{{ message }}</p>
         <div class="result-actions">
           <strong>{{ total }}件</strong
-          ><button :disabled="busy || !applied" @click="exportCsv">CSV出力</button>
+          ><button v-if="!offline" :disabled="busy || !applied" @click="exportCsv">CSV出力</button>
           <button
             type="button"
             class="help-button"
-            aria-label="一覧とCSVについて"
+            :aria-label="offline ? '一覧について' : '一覧とCSVについて'"
             :aria-expanded="usageHelpOpen"
             @click="usageHelpOpen = !usageHelpOpen"
           >
             ?
           </button>
-          <button :disabled="busy || !applied || !total" @click="openMap">地図で確認</button>
+          <button v-if="!offline" :disabled="busy || !applied || !total" @click="openMap">
+            地図で確認
+          </button>
           <button
+            v-if="!offline"
             type="button"
             class="help-button"
             aria-label="地図で確認について"
@@ -663,7 +670,7 @@ const exportCsv = async () => {
             ?
           </button>
         </div>
-        <div v-if="mapHelpOpen" class="usage-help">
+        <div v-if="!offline && mapHelpOpen" class="usage-help">
           <p>
             一覧の全ページの該当対象を、重複を除いて地図に表示します。位置・名前などは現在の情報です。
           </p>
@@ -673,7 +680,7 @@ const exportCsv = async () => {
         </div>
         <div v-if="usageHelpOpen" class="usage-help">
           <p>「最新登録」は、対象・フォームごとの最新1件を選んでから条件で絞り込みます。</p>
-          <p>
+          <p v-if="!offline">
             CSVは一覧に反映済みの条件で全ページを出力します（最大10,000件）。対象名・レイヤ名は現在の情報です。
           </p>
           <p v-if="asOf">検索基準：{{ dateLabel(asOf) }}</p>
@@ -794,8 +801,15 @@ const exportCsv = async () => {
     message="削除しました。"
     @close="deleteResultOpen = false"
   />
-  <iframe ref="exportFrame" :name="downloadFrame" title="登録CSVダウンロード" hidden />
+  <iframe
+    v-if="!offline"
+    ref="exportFrame"
+    :name="downloadFrame"
+    title="登録CSVダウンロード"
+    hidden
+  />
   <AnswerMapModal
+    v-if="!offline"
     class="answer-map-mobile-layout"
     :isOpen="isOpen && mapOpen"
     :query="mapQuery"
@@ -803,6 +817,7 @@ const exportCsv = async () => {
     @close="mapOpen = false"
   />
   <form
+    v-if="!offline"
     ref="exportForm"
     :action="apiUrl('/form-answers/download')"
     :target="downloadFrame"

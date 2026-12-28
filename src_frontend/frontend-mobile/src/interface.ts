@@ -115,6 +115,14 @@ interface ShareLayerCheckList {
 
 // アプリケーションの起動時情報
 interface ApplicationInit {
+  capabilities?: {
+    offline?: boolean;
+    sharing?: boolean;
+    public_forms?: boolean;
+    live?: boolean;
+    external_services?: boolean;
+    local_routing?: boolean;
+  };
   appTitle: string;
   maxUploadFileSizeMb: number;
   allowUserAccountCreate: boolean;

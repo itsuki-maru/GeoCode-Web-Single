@@ -1,3 +1,5 @@
+import { isOffline } from "./offline";
+
 export type RoutePrintState = {
   backgroundId: number;
   provider?: "google" | "osrm";
@@ -73,6 +75,11 @@ export function validPoint(point: { lat: number; lng: number }): boolean {
 export function createOsrmAttribution(doc: Document, print = false): HTMLElement {
   const attribution = doc.createElement("p");
   attribution.className = "route-search-attribution";
+  if (isOffline()) {
+    attribution.textContent =
+      "経路データ © OpenStreetMap contributors (openstreetmap.org/copyright)";
+    return attribution;
+  }
   const source = doc.createElement("a");
   source.href = "https://www.openstreetmap.org/copyright";
   source.target = "_blank";

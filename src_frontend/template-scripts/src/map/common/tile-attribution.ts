@@ -1,3 +1,5 @@
+import { isOffline } from "./offline";
+
 /** 内容を実行しないテンプレート内で、テキストと HTTP(S) のリンクだけを使って出典表示を組み立て直す。 */
 export function formatTileAttribution(value: string): string {
   const source = document.createElement("template");
@@ -23,7 +25,7 @@ export function formatTileAttribution(value: string): string {
     const element = node as Element;
     if (element.namespaceURI !== "http://www.w3.org/1999/xhtml") return;
     if (omittedTags.has(element.tagName)) return;
-    if (element.tagName === "A") {
+    if (element.tagName === "A" && !isOffline()) {
       const href = element.getAttribute("href")?.trim() || "";
       let url: URL | undefined;
       try {

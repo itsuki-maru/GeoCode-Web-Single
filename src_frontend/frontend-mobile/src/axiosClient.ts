@@ -32,7 +32,7 @@ const apiClient: CustomAxiosInstance = axios.create({
 apiClient.isAxiosError = (error: unknown): error is AxiosError => axios.isAxiosError(error);
 
 // 埋め込み地図と通常の通信で同じ更新を待つ。
-function refreshAccessToken(): Promise<void> {
+export function refreshAccessToken(): Promise<void> {
   return refreshSession(useAuthStore(), () => apiClient.post(refreshTokenUrl));
 }
 

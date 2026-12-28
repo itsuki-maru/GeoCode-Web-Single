@@ -1,3 +1,6 @@
+import { isOffline } from "./offline";
+import { showMapSearchStatus } from "./search-status";
+
 interface MarkerLayerRecord {
   marker_icon_filename?: string | null;
 }
@@ -233,13 +236,27 @@ export function initializeUserLocation(
 
   const handleUserLocationError = (error: GeolocationPositionError): void => {
     if (disposed) return;
-    if (error.code === 1) clearRecentUserLocation(map);
+    if (error.code === 1) {
+      clearRecentUserLocation(map);
+      latestUserLatLng = null;
+      if (isOffline() && userLocationWatchId !== null) {
+        geolocation.clearWatch(userLocationWatchId);
+        userLocationWatchId = null;
+      }
+    }
     if (shouldNotifyError && hasShownError) return;
     finishInitialCenter();
     shouldCenterOnNextUpdate = false;
     if (shouldNotifyError) {
       hasShownError = true;
-      window.alert("位置情報の取得に失敗しました");
+      if (isOffline()) {
+        showMapSearchStatus(
+          "現在位置を取得できません。地図を動かすか、緯度,経度を入力してください。",
+          true,
+        );
+      } else {
+        window.alert("位置情報の取得に失敗しました");
+      }
     }
     console.error("Get location error", error);
     if (window.parent !== window) {
@@ -260,6 +277,7 @@ export function initializeUserLocation(
   };
 
   const geoFindMe = (): void => {
+    hasShownError = false;
     shouldNotifyError = true;
     shouldCenterOnNextUpdate = true;
     if (latestUserLatLng) {
@@ -303,7 +321,8 @@ export function initializeUserLocation(
   map.addControl(new UserLocationControl());
   map.on("unload", dispose);
   window.addEventListener("beforeunload", dispose);
-  startUserLocationWatch();
+  // オフラインでは「現在位置」の操作時だけ権限を求める。
+  if (!isOffline()) startUserLocationWatch();
   return userLocationLayer;
 }
 

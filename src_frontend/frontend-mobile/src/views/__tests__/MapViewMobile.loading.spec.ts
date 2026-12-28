@@ -1,4 +1,5 @@
 import { createPinia, setActivePinia } from "pinia";
+import { applicationFeatures } from "@/applicationFeatures";
 import { shallowMount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, ref } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -112,10 +113,14 @@ const frame = defineComponent({
     return () => null;
   },
 });
-function mountView(showSplashScreen = ref(false)) {
+function mountView(showSplashScreen = ref(false), offline = false) {
   wrapper = shallowMount(MapView, {
     global: {
-      provide: { isShowAppHeader: ref(true), showSplashScreen },
+      provide: {
+        isShowAppHeader: ref(true),
+        showSplashScreen,
+        applicationFeatures: applicationFeatures({ offline }),
+      },
       stubs: { MapIframe: frame },
     },
   });
@@ -374,6 +379,17 @@ it.each([false, true])(
     ).toBe(false);
   },
 );
+
+it("オフライン時は共有・ライブを起動せず、端末内データと共通フォームを表示する", async () => {
+  const view = mountView(ref(false), true);
+  await flushPromises();
+  expect(view.find('button[title="共有マップ一覧"]').exists()).toBe(false);
+  expect(view.findComponent({ name: "LiveLocationSharing" }).exists()).toBe(false);
+  expect(view.findComponent({ name: "OnetimeListModal" }).exists()).toBe(false);
+  expect(view.get('a[href="/device"]').text()).toBe("端末内データ");
+  expect(view.find('button[title="共通フォーム作成・管理"]').exists()).toBe(true);
+  expect(api.get.mock.calls.some(([url]) => url === "/ai/capabilities")).toBe(false);
+});
 
 it("地図トップと一覧から同じ詳しい検索を開き、適用状態を共有してレイヤ切替時に閉じる", async () => {
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {

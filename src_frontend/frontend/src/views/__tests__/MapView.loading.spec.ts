@@ -16,6 +16,7 @@ import { useMapObjectStore } from "@/stores/mapobjects";
 import { useLayersStore } from "@/stores/layers";
 import { useShapeStore } from "@/stores/shapes";
 import { useAuthStore } from "@/stores/auth";
+import { useApplicationInitStore } from "@/stores/appInits";
 import { markTokenRotationError } from "../../../../template-scripts/src/auth/authErrors";
 import { mapPersistence } from "@/stores/map-persistence";
 import * as jsonTransfer from "@/utils/json-transfer";
@@ -579,6 +580,22 @@ describe("selected layer startup", () => {
     expect(modal.props("syncFailed")).toBe(false);
     expect([...useShapeStore().shapeList.keys()]).toEqual(["recovered"]);
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("サーバーの許可をツールバーに反映し、JSON送信中の画面遷移を抑止する", async () => {
+    useApplicationInitStore().appInitData.portableRecords = true;
+    mountView();
+    await flushPromises();
+    const toolbar = wrapper!.getComponent({ name: "MapToolbar" });
+    const modal = wrapper!.getComponent({ name: "JsonImportModal" });
+    expect(toolbar.props("portableRecords")).toBe(true);
+    expect(toolbar.props("portableRecordsBlocked")).toBe(false);
+    modal.vm.$emit("showProgress", true);
+    await flushPromises();
+    expect(toolbar.props("portableRecordsBlocked")).toBe(true);
+    modal.vm.$emit("showProgress", false);
+    await flushPromises();
+    expect(toolbar.props("portableRecordsBlocked")).toBe(false);
   });
 
   it("JSON送信終了の通知で表示同期中のスピナーを消さない", async () => {

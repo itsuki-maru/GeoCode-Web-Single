@@ -115,6 +115,7 @@ interface ShareLayerCheckList {
 
 // アプリケーションの起動時情報
 interface ApplicationInit {
+  portableRecords?: boolean;
   appTitle: string;
   maxUploadFileSizeMb: number;
   allowUserAccountCreate: boolean;

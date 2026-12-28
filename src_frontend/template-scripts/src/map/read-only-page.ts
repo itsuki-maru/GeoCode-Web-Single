@@ -1,5 +1,6 @@
 // @ts-nocheck -- この統合境界では Leaflet プラグイン間の型定義に互換性がないため、型チェックを省略する。
 import { evaluateMapAnalysis } from "./common/map-analysis";
+import { isOffline } from "./common/offline";
 import { createAiChat } from "../ai/chat";
 import { createAiLauncher } from "../ai/launcher";
 import {
@@ -337,7 +338,7 @@ export function initializeReadOnlyMapPage(
     ? createPopupContentRuntime({
         map,
         routeSearch,
-        showGoogleMapLink: fullScreenMap || isTemporary,
+        showGoogleMapLink: !isOffline() && (fullScreenMap || isTemporary),
         getMarkerRecord: (id) => markerRecords[id],
         desktopHeightLimit: fullScreenMap ? "marker" : isTemporary && !isMobile ? "all" : undefined,
         sanitizeHtml: (html) => sanitizeMapHtml(html, filterXSS, xssOptions),
@@ -364,7 +365,7 @@ export function initializeReadOnlyMapPage(
       })
     : undefined;
   if (isMobileAnswerMap) map.addControl(new MapUiVisibilityToggleControl!());
-  if (!isPrint) installMjpegCameras(map);
+  if (!isPrint && !isOffline()) installMjpegCameras(map);
   if (persistSettings) observeMapView(map);
 
   let isTooltipVisible = false;

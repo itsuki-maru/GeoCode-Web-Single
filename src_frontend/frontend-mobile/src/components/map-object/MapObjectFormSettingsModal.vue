@@ -5,6 +5,7 @@ import MessageModal from "@/components/common/MessageModal.vue";
 import BaseModal from "@/components/common/BaseModal.vue";
 import apiClient from "@/axiosClient";
 import { useAuthStore } from "@/stores/auth";
+import { useApplicationFeatures } from "@/applicationFeatures";
 import { notifyAiSuggestionDataChanged } from "../../../../template-scripts/src/ai/suggestion-events";
 
 type FieldType =
@@ -76,6 +77,7 @@ const applyMessage = computed(() =>
 const commonVersion = ref<number | null>(null);
 const initialState = ref("");
 const currentState = () => JSON.stringify([formTitle.value, formDescription.value, fields.value]);
+const { publicForms } = useApplicationFeatures();
 const enabled = ref(false);
 const formTitle = ref("");
 const formDescription = ref("");
@@ -138,7 +140,7 @@ const applyConfig = (config: FormConfig): void => {
   appliedTargetCount.value = config.applied_target_count || 0;
   sourceForm.value = config.source_form || null;
   commonVersion.value = config.version || null;
-  enabled.value = props.commonMode ? true : config.enabled;
+  enabled.value = publicForms && (props.commonMode ? true : config.enabled);
   formTitle.value = config.form_title;
   formDescription.value = config.form_description;
   fields.value = config.form_schema.fields.map((field) => ({
@@ -146,7 +148,7 @@ const applyConfig = (config: FormConfig): void => {
     choices: field.choices || [],
     choicesText: (field.choices || []).join("\n"),
   }));
-  publicPath.value = config.public_path;
+  publicPath.value = publicForms ? config.public_path : null;
   isPasswordProtected.value = config.is_password_protected;
   passwordMode.value = "keep";
   password.value = "";
@@ -338,7 +340,7 @@ const persist = async (): Promise<void> => {
         version: commonVersion.value,
         expected_managed_count: managedTargetCount.value,
         expected_applied_count: appliedTargetCount.value,
-        enabled: enabled.value,
+        enabled: publicForms && enabled.value,
         form_title: formTitle.value,
         form_description: formDescription.value,
         form_schema: { fields: normalizeFields() },
@@ -411,6 +413,7 @@ const copyUrl = async (): Promise<void> => {
 };
 
 const rotateUrl = async (): Promise<void> => {
+  if (!publicForms) return;
   if (!window.confirm("以前のフォームURLは利用できなくなります。再発行しますか？")) return;
   try {
     const response = await apiClient.post<FormConfig>(`${formBaseUrl.value}/rotate-url`);
@@ -467,13 +470,17 @@ const rotateUrl = async (): Promise<void> => {
               共通フォームを使用する
             </button>
           </div>
-          <p>読み込むとフォーム名・説明・入力項目を置き換えます。公開設定は維持されます。</p>
+          <p>
+            読み込むとフォーム名・説明・入力項目を置き換えます。<span v-if="publicForms"
+              >公開設定は維持されます。</span
+            >
+          </p>
           <p v-if="sourceForm">
             共通フォームの第{{ sourceForm.version }}版からコピーした設定です。
           </p>
         </section>
         <p v-if="managedLayerId" class="managed-notice">{{ managedMessage }}</p>
-        <label v-if="!commonMode" class="enabled-row">
+        <label v-if="!commonMode && publicForms" class="enabled-row">
           <input v-model="enabled" type="checkbox" />
           公開フォームからの追記を許可する
         </label>
@@ -581,7 +588,7 @@ const rotateUrl = async (): Promise<void> => {
             </div>
           </section>
 
-          <section v-if="!managedLayerId">
+          <section v-if="publicForms && !managedLayerId">
             <h3>パスワード</h3>
             <p class="status">現在: {{ isPasswordProtected ? "設定済み" : "未設定" }}</p>
             <div class="password-actions">
@@ -599,7 +606,7 @@ const rotateUrl = async (): Promise<void> => {
             />
           </section>
         </fieldset>
-        <section v-if="!commonMode && publicUrl" class="url-section">
+        <section v-if="publicForms && !commonMode && publicUrl" class="url-section">
           <h3>公開URL</h3>
           <input :value="publicUrl" type="text" readonly />
           <div class="url-actions">

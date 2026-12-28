@@ -8,6 +8,22 @@ import {
 } from "../src/map/common/map-view-persistence";
 
 describe("map view persistence", () => {
+  it("選択中の地域が変わった場合のみ保存位置を無視し、同じ地域の再表示では復元する", () => {
+    let record = "";
+    const storage = {
+      getItem: () => record,
+      setItem: (_key: string, value: string) => {
+        record = value;
+      },
+    };
+    const map = { getCenter: () => ({ lat: 35, lng: 139 }), getZoom: () => 9, on: vi.fn() };
+    observeMapView(map, storage, "tokyo");
+    expect(loadLastMapView(storage, "tokyo")?.zoom).toBe(9);
+    expect(loadLastMapView(storage, "osaka")).toBeNull();
+    observeMapView(map, storage, "osaka");
+    expect(loadLastMapView(storage, "tokyo")).toBeNull();
+    expect(loadLastMapView(storage, "")).toBeNull();
+  });
   it("loads a valid saved view", () => {
     const storage = {
       getItem: vi.fn(() =>

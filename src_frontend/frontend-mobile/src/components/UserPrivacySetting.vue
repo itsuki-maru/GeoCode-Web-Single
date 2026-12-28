@@ -11,6 +11,7 @@ import PasswordUpdateForm from "../../../template-scripts/src/auth/PasswordUpdat
 import { getUserInfoUrl, userPrivacySettingUrl } from "@/router/urls";
 import apiClient from "@/axiosClient";
 import { useApplicationInitStore } from "@/stores/appInits";
+import { useApplicationFeatures } from "@/applicationFeatures";
 import { useAuthStore } from "@/stores/auth";
 import { invalidateMapAccountRecords } from "@/stores/map-persistence";
 import { useMapObjectStore } from "@/stores/mapobjects";
@@ -26,6 +27,7 @@ const emit = defineEmits<{
 }>();
 
 const appInitStore = useApplicationInitStore();
+const features = useApplicationFeatures();
 const authStore = useAuthStore();
 const router = useRouter();
 const settings = reactive(initialAccountSettings());
@@ -160,7 +162,9 @@ watch(
         @policy="setPasswordPolicy"
       />
       <template v-else>
-        <h2 class="modal-h2">プライバシー設定の変更</h2>
+        <h2 class="modal-h2">
+          {{ features.sharing ? "プライバシー設定の変更" : "アカウント設定" }}
+        </h2>
         <table>
           <thead>
             <tr>
@@ -170,6 +174,7 @@ watch(
           </thead>
           <tbody>
             <AccountSettingRow
+              v-if="features.sharing"
               label="プライバシーモード"
               title="アカウントのプライバシー設定を切り替えます。"
               :enabled="isUserPrivate"

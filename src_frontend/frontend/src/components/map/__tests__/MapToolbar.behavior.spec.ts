@@ -29,6 +29,39 @@ const open = (extra = {}) =>
     },
   });
 describe("検索とレイヤ操作の通知", () => {
+  it("対応サーバーのみ添付込みの導線を表示し、画面を離れる前に未保存の内容を確認する", async () => {
+    const w = open();
+    const selector = 'a[aria-label="添付を含む記録の持ち運び"]';
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      expect(w.find(selector).exists()).toBe(false);
+      await w.setProps({ portableRecords: true });
+      const link = w.get<HTMLAnchorElement>(selector);
+      expect(new URL(link.element.href).pathname).toBe("/file/portable");
+      expect(link.attributes("target")).toBe("_self");
+      const allowed = vi.fn();
+      link.element.addEventListener("click", (event) => {
+        allowed(!event.defaultPrevented);
+        event.preventDefault();
+      });
+      await link.trigger("click");
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining("未保存"));
+      expect(allowed).toHaveBeenLastCalledWith(false);
+      confirm.mockReturnValue(true);
+      await link.trigger("click");
+      expect(allowed).toHaveBeenLastCalledWith(true);
+      await w.setProps({ portableRecordsBlocked: true });
+      expect(link.attributes("href")).toBeUndefined();
+      await link.trigger("click");
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(allowed).toHaveBeenLastCalledWith(false);
+      await w.setProps({ portableRecords: false });
+      expect(w.find(selector).exists()).toBe(false);
+    } finally {
+      confirm.mockRestore();
+      w.unmount();
+    }
+  });
   it("入力は一度検索し、親からの反映は再検索せず、縦向きへの変更で第二条件を消す", async () => {
     const w = open();
     await w.get("#search-textbox1").setValue("first");

@@ -113,6 +113,7 @@ describe("認証・アプリケーション初期化ストア", () => {
     await store.init();
     expect(store.appInitData).toEqual({
       appTitle: "GeoCode",
+      portableRecords: false,
       maxUploadFileSizeMb: 500,
       allowUserAccountCreate: true,
       allowUserUpdatePassword: false,
@@ -120,6 +121,17 @@ describe("認証・アプリケーション初期化ストア", () => {
       passkeyEnabled: true,
       passkeyOrigin: "https://example.com",
     });
+  });
+
+  it("添付を含む記録の持ち運びは明示許可時のみ有効にし、再取得時に引き継がない", async () => {
+    const store = useApplicationInitStore();
+    for (const value of [true, false, true, "true", true, undefined]) {
+      axiosGet.mockResolvedValueOnce({
+        data: value === undefined ? {} : { capabilities: { portable_records: value } },
+      });
+      await store.init();
+      expect(store.appInitData.portableRecords).toBe(value === true);
+    }
   });
 
   it.each([undefined, 50, 100.5, "500", null, Number.MAX_SAFE_INTEGER, 2 ** 33 - 6])(

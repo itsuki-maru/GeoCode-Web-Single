@@ -2,6 +2,7 @@
 import { ref } from "vue";
 import { AxiosError } from "axios";
 import TileOverlayChoices from "./TileOverlayChoices.vue";
+import { useApplicationFeatures } from "@/applicationFeatures";
 import BaseModal from "@/components/common/BaseModal.vue";
 import { useLayersStore } from "@/stores/layers";
 import { addLayerUrl } from "@/router/urls";
@@ -21,6 +22,7 @@ const emit = defineEmits<{
 }>();
 
 const layersStore = useLayersStore();
+const { externalServices } = useApplicationFeatures();
 const newLayerName = ref("");
 const mode = ref("group");
 const tilesSaving = ref(false);
@@ -70,7 +72,7 @@ const layerAdd = async (): Promise<void> => {
 <template>
   <BaseModal :isOpen="isOpen" @close="!tilesSaving && emit('close')">
     <h2 class="modal-h2">新規レイヤ作成</h2>
-    <div class="layer-type" role="radiogroup" aria-label="レイヤの種類">
+    <div v-if="externalServices" class="layer-type" role="radiogroup" aria-label="レイヤの種類">
       <label
         ><input
           type="radio"
@@ -88,7 +90,7 @@ const layerAdd = async (): Promise<void> => {
         />重ね合わせタイル</label
       >
     </div>
-    <div v-if="mode === 'tiles'">
+    <div v-if="externalServices && mode === 'tiles'">
       <TileOverlayChoices
         v-if="isOpen"
         @busy="tilesSaving = $event"

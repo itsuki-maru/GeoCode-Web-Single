@@ -674,6 +674,23 @@ describe("map common search", () => {
     expect(document.getElementById("mode-description")?.getAttribute("role")).toBe("status");
   });
 
+  it("オフラインでは緯度経度の検索を維持し、住所の送信を止める", () => {
+    document.body.dataset.offline = "true";
+    try {
+      const fetcher = vi.fn();
+      vi.stubGlobal("fetch", fetcher);
+      const { search, setView, input, status } = searchFixture();
+      expect(input.placeholder).toBe("緯度,経度");
+      search("東京都");
+      expect(status.textContent).toContain("住所検索は利用できません");
+      search("35,139");
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(setView).toHaveBeenCalledOnce();
+    } finally {
+      delete document.body.dataset.offline;
+    }
+  });
+
   it("100文字を超える住所は送信せず、コードポイントで長さを判定する", () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);

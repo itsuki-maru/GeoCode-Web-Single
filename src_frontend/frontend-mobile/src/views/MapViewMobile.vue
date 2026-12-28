@@ -6,6 +6,7 @@ import { useRouter } from "vue-router";
 import type { MapObjectUpdatePayload, QueryForm, UploadProgressState } from "@/interface";
 import { useMapAnalysisSearch } from "@/composables/useMapAnalysisSearch";
 import { useAiAssistant } from "@/composables/useAiAssistant";
+import { useApplicationFeatures } from "@/applicationFeatures";
 import { useMapObjectStore } from "@/stores/mapobjects";
 import type { RecordOwnership } from "@/stores/map-record-cache";
 import { useShapeStore } from "@/stores/shapes";
@@ -21,7 +22,8 @@ import { useLayersStore } from "@/stores/layers";
 import { useImageStore } from "@/stores/images";
 import { authCheckUrl, getMasterLayerIdUrl, imageDeleteUrl, disableTokenUrl } from "@/router/urls";
 import { baseUrl, assetsUrl } from "@/settingMobile";
-import apiClient from "@/axiosClient";
+import apiClient, { refreshAccessToken } from "@/axiosClient";
+import { watchOfflineResume } from "@/utils/offline-resume";
 import { useApplicationInitStore } from "@/stores/appInits";
 import { isPDF, modelFormat, savedModelFormat } from "@/composables/useFileTypeCheck";
 import type { ModelFormat } from "../../../template-scripts/src/media/model";
@@ -64,6 +66,7 @@ import OnetimeUrlModal from "@/components/share/OnetimeUrlModal.vue";
 
 // --- 初期化 ---
 const appInitStore = useApplicationInitStore();
+const features = useApplicationFeatures();
 const allowedOriginsRef = ref(appInitStore.appInitData.allowOrigins);
 
 const isShowAppHeader = inject("isShowAppHeader") as Ref<boolean>;
@@ -733,6 +736,7 @@ const {
     view: async () => (await mapIframeRef.value?.getMapView()) ?? null,
     identity: () => String(analysisScopeRevision),
     managesReload: true,
+    externalServices: features.externalServices,
     evaluatePreset: (definition) => evaluatePreset(definition),
     presetContextKey: () => presetContextKey(),
     preparePresetPage: (presets, signal) => preparePresetPage(presets, signal),
@@ -975,6 +979,25 @@ const showMessage = (message: string): void => {
   messageText.value = message;
   isMessageModal.value = true;
 };
+
+if (features.offline) {
+  onUnmounted(
+    watchOfflineResume(
+      () =>
+        !disposed &&
+        !showProgressModal.value &&
+        !isMapFrameLoading.value &&
+        authStore.isAuthenticated &&
+        !authStore.isTokenRotationPending &&
+        !authStore.isReauthenticationPending &&
+        initializedAccountId === authStore.accountId
+          ? initializedAccountId
+          : undefined,
+      () => refreshAccessToken(),
+      showMessage,
+    ),
+  );
+}
 
 const closeMessage = (): void => {
   isMessageModal.value = false;
@@ -1302,7 +1325,7 @@ const handleLayerDeleteCancel = (): void => {
 
 // --- ワンタイムURL ---
 const openOnetimeSetting = (): void => {
-  if (shareStep.value !== "closed") return;
+  if (!features.sharing || shareStep.value !== "closed") return;
   shareStep.value = "list";
 };
 
@@ -1400,7 +1423,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
     @openToolbar="isOpenToolbar = !isOpenToolbar"
     @advancedSearch="openAdvancedSearch"
   />
-  <LiveLocationSharing ref="liveLocationSharingRef" />
+  <LiveLocationSharing v-if="features.live" ref="liveLocationSharingRef" />
   <CommonFormsModal :isOpen="commonFormsOpen" @close="commonFormsOpen = false" />
 
   <!-- ツールバーボタン群 -->
@@ -1428,7 +1451,19 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
             alt="code_reader_line24.png"
           />
         </button>
-        <button @click="openOnetimeSetting()" class="btn-function-image" title="共有マップ一覧">
+        <a
+          v-if="features.offline"
+          href="/device"
+          class="btn-function-image device-data"
+          title="端末内データ"
+          >端末内データ</a
+        >
+        <button
+          v-if="features.sharing"
+          @click="openOnetimeSetting()"
+          class="btn-function-image"
+          title="共有マップ一覧"
+        >
           <img
             :src="`${assetsUrl}family_line24.png`"
             class="function-img"
@@ -1685,6 +1720,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
 
   <!-- ワンタイムURL設定モーダル -->
   <OnetimeListModal
+    v-if="features.sharing"
     :isOpen="shareStep === 'list'"
     @create="editSharedUrl(null)"
     @edit="editSharedUrl"
@@ -1693,6 +1729,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
   />
 
   <OnetimeSettingModal
+    v-if="features.sharing"
     :isOpen="shareStep === 'settings'"
     :target="shareTarget"
     :layerList="layerList"
@@ -1703,6 +1740,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
 
   <!-- ワンタイムURL表示モーダル -->
   <OnetimeUrlModal
+    v-if="features.sharing"
     :isOpen="shareStep === 'result'"
     :updated="Boolean(shareTarget)"
     :url="oneTimeUrl"
@@ -1818,6 +1856,15 @@ button:active {
   transition: background-color 0.3s;
   text-align: center;
   box-shadow: 0 5px 3px rgba(0, 0, 0, 0.2);
+}
+
+.device-data {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1.2;
 }
 
 .function-img {
