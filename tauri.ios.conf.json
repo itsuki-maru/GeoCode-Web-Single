@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "GeoCode-Web",
+  "identifier": "com.itsuki.geocode-web-single-ipad",
+  "app": {
+    "windows": [],
+    "withGlobalTauri": false
+  },
+  "bundle": {
+    "targets": "all",
+    "icon": ["icons/icon.png"]
+  }
+}

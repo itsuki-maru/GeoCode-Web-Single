@@ -6,7 +6,9 @@ license = "MIT"
 description = "Windows-first offline/local mapping wiki app built with Rust, Axum, Vue 3, SQLite, and Tauri."
 readme = "README.md"
 
-# その他のキーと定義は https://doc.rust-lang.org/cargo/reference/manifest.html を参照。
+# Xcode は staticlib、既存のデスクトップ実行ファイルとテストは rlib を使用する。
+[lib]
+crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 axum = { version = "0.8", features = ["multipart"] }
@@ -41,7 +43,6 @@ anyhow = "1.0"
 rexif = "0.7.5"
 dirs = "5.0"
 open = "5"
-windows = { version = "0.60", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_Console", "Win32_Storage_FileSystem", "Win32_Security", "Win32_Security_Authorization", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com"] }
 reqwest = "0.12"
 roxmltree = "0.20"
 redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
@@ -66,6 +67,13 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "si
 harfrust = { version = "=0.16.0", default-features = false, features = ["libm"] }
 skrifa = { version = "=0.50.0", default-features = false, features = ["libm"] }
 unicode-segmentation = "=1.13.3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.60", features = ["Win32_UI_WindowsAndMessaging", "Win32_System_Console", "Win32_Storage_FileSystem", "Win32_Security", "Win32_Security_Authorization", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Com"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+# 開発機のディレクトリは実機から参照できない。
+rust-embed = { version = "8.5.0", features = ["debug-embed"] }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

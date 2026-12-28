@@ -1,0 +1,95 @@
+name: iPad Rust check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipad-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    name: iPad simulator and device (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      VITE_IP_ADDRESS: ""
+      VITE_ASSET_PATH: "/assets/"
+      # Tauri 2 の既定値。Xcode プロジェクト生成、アプリの署名・配布は行わない。
+      IPHONEOS_DEPLOYMENT_TARGET: "13.0"
+      CODE_SIGNING_ALLOWED: "NO"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check Xcode and Swift
+        run: |
+          xcodebuild -version
+          xcrun swift --version
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: src_frontend/*/package-lock.json
+
+      - name: Install Rust and iOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.99.1"
+          targets: aarch64-apple-ios-sim,aarch64-apple-ios
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+
+      - name: Prepare isolated SQLite database for SQLx
+        run: |
+          cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features sqlite
+          db_dir="$(mktemp -d "$RUNNER_TEMP/geocode-ipad.XXXXXXXX")"
+          export CREATEDATABASE_PATH="$db_dir/build.sqlite"
+          export DATABASE_URL="sqlite://$CREATEDATABASE_PATH"
+          sqlx database create
+          sqlx migrate run
+          echo "CREATEDATABASE_PATH=$CREATEDATABASE_PATH" >> "$GITHUB_ENV"
+          echo "DATABASE_URL=$DATABASE_URL" >> "$GITHUB_ENV"
+
+      - name: Install frontend dependencies
+        run: |
+          for app in frontend frontend-mobile frontend-admin template-scripts; do
+            npm ci --prefix "src_frontend/$app"
+          done
+
+      - name: Build isolated embedded assets for Rust and Tauri
+        id: assets
+        shell: pwsh
+        run: |
+          $output = "target/ipad-checks/$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT/frontend"
+          ./scripts/build-frontend-assets.ps1 -SkipCargoBuild -OutputRoot $output
+          $assets = (Resolve-Path -LiteralPath $output).Path
+          $tauri = @{ build = @{ frontendDist = $assets } } | ConvertTo-Json -Compress
+          "GEOCODE_FRONTEND_DIST=$assets" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+          "TAURI_CONFIG=$tauri" | Add-Content -Path $env:GITHUB_ENV -Encoding utf8
+
+      - name: Check iPad simulator library
+        run: |
+          SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          export SDKROOT
+          cargo check --lib --locked --target aarch64-apple-ios-sim
+
+      - name: Check iPad device library
+        # シミュレータ固有のエラーが出た場合も、実機向けの結果を同じ実行で確認する。
+        if: ${{ !cancelled() && steps.assets.outcome == 'success' }}
+        run: |
+          SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
+          export SDKROOT
+          cargo check --lib --locked --target aarch64-apple-ios

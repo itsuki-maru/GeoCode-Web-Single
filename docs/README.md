@@ -47,6 +47,10 @@ GeoCode-Web-Singleの主要機能について、利用手順、現在の処理�
 
 サーバ構築・起動・ビルドは[ルートREADME](../README.md)、構成・DB・APIの全体像は[全体仕様](../SPECIFICATION.md)を参照する。フロントエンドの開発・配布は[フロントエンド全体構成](../src_frontend/SPECIFICATION.md)にまとめる。
 
+[Windows・iPad共通化とオフライン移植計画](plans/IPAD_OFFLINE_PORT_PLAN.md)に対象機能と受入条件を、[移植の進捗と検証手順](plans/IPAD_OFFLINE_PORT_PROGRESS.md)にWindowsでの試験結果とiPad実機での確認事項をまとめている。 [試作の使い方](IPAD_OFFLINE_TRIAL.md)では、地図・道路網・添付を含む記録の持ち運びを説明する。
+
+Macでの環境構築、開発署名、実機へのインストールは[P1のiPad実機検証手順](IPAD_P1_MAC.md)を参照。
+
 移植の段階と受入条件は[OSMタイル生成機能の本体移植計画](plans/OSM_TILE_INTEGRATION_PLAN.md)を参照する。現行の利用手順は[ローカル地図](LOCAL_TILES.md)を参照し、計画と実施済み検証を区別する。
 
 タイル管理情報は本体DBから独立したSQLiteへ保存する。[DB分離計画](plans/LOCAL_TILE_CATALOG_DB_SPLIT_PLAN.md)と[実装・検証記録](plans/LOCAL_TILE_CATALOG_DB_SPLIT_PROGRESS.md)を参照する。

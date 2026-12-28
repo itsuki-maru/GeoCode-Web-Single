@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>GeoCode-Web</title>
+    <style nonce="{{nonce}}">
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        min-height: 100dvh;
+        padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+                 max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+        display: flex;
+        background: #f1f6f5;
+        color: #183738;
+        font: 16px/1.55 -apple-system, BlinkMacSystemFont, sans-serif;
+      }
+      main {
+        width: min(100%, 460px);
+        margin: auto;
+        padding: clamp(24px, 5vw, 40px);
+        background: white;
+        border-radius: 20px;
+        box-shadow: 0 8px 40px #143a3810;
+      }
+      header { display: flex; align-items: center; gap: 10px; color: #06685e; font-weight: 700; }
+      h1 { margin: 24px 0 8px; font-size: 1.5rem; }
+      p { color: #4e6467; margin: 12px 0 0; }
+      label { display: block; margin-top: 20px; font-weight: 600; }
+      input, button {
+        width: 100%;
+        min-height: 48px;
+        margin-top: 6px;
+        padding: 10px 14px;
+        border: 1px solid #a0b6b4;
+        border-radius: 10px;
+        font: inherit;
+        color: inherit;
+      }
+      input:focus, button:focus-visible { outline: 3px solid #63cabc; outline-offset: 2px; }
+      small { display: block; margin-top: 6px; color: #4e6467; }
+      button {
+        margin-top: 24px;
+        color: white;
+        background: #06685e;
+        border: 0;
+        font-weight: 600;
+      }
+      button:disabled { opacity: .6; }
+      button.secondary { background: #e8f3f1; color: #065b52; margin-top: 12px; }
+      #recovery-code {
+        display: block; padding: 14px; margin-top: 18px; border-radius: 10px;
+        background: #edf5f4; font: 600 17px/1.6 monospace; overflow-wrap: anywhere;
+        -webkit-user-select: all; user-select: all;
+      }
+      #saved-code { width: 22px; min-height: 22px; vertical-align: middle; margin: 0 8px 0 0; }
+      #error { color: #a12525; overflow-wrap: anywhere; }
+      p:empty { margin: 0; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <svg aria-hidden="true" width="28" height="32" viewBox="0 0 28 32" fill="none">
+          <path d="M14 30S3 19 3 12a11 11 0 1 1 22 0c0 7-11 18-11 18Z" fill="currentColor"/>
+          <circle cx="14" cy="12" r="4.5" fill="white"/>
+        </svg>
+        GeoCode-Web
+      </header>
+      <form id="setup" hidden>
+        <h1>管理者アカウントの作成</h1>
+        <p>このiPadで使うユーザー名とパスワードを決めてください。作成後に同じ情報でログインします。</p>
+        <label for="username">ユーザー名</label>
+        <input id="username" required autocomplete="username" autocapitalize="none"
+               autocorrect="off" spellcheck="false" maxlength="256"
+               pattern="[A-Za-z0-9@_.\x2D]{3,256}" aria-describedby="username-hint" />
+        <small id="username-hint">3〜256文字の半角英数字と記号（@ _ . -）が使えます。</small>
+        <label for="password">パスワード</label>
+        <input type="password" id="password" required minlength="8" autocomplete="new-password"
+               aria-describedby="password-hint" />
+        <small id="password-hint">8文字以上、72バイト以内で入力してください。</small>
+        <label for="confirm">パスワードの確認</label>
+        <input type="password" id="confirm" required autocomplete="new-password" />
+        <button type="submit" id="create">作成して復旧コードを表示</button>
+      </form>
+      <section id="configured" hidden>
+        <h1>このiPadの記録を開く</h1>
+        <button type="button" id="login">ログイン画面へ</button>
+        <button type="button" class="secondary" id="recover">ロック解除・パスワード再設定</button>
+      </section>
+      <form id="reset" hidden>
+        <h1>ロック解除・パスワード再設定</h1>
+        <p>この端末で最後に発行した復旧コードを入力してください。記録はそのまま残り、以前のログインは無効になります。</p>
+        <label for="recovery-input">復旧コード</label>
+        <input id="recovery-input" type="password" autocomplete="off" required maxlength="45"
+               autocapitalize="none" autocorrect="off" spellcheck="false" />
+        <label for="new-password">新しいパスワード</label>
+        <input id="new-password" type="password" autocomplete="new-password" required minlength="8" />
+        <small>8文字以上、72バイト以内で入力してください。</small>
+        <label for="new-confirm">新しいパスワードの確認</label>
+        <input id="new-confirm" type="password" autocomplete="new-password" required />
+        <button type="submit" id="reset-submit">再設定して新しい復旧コードを表示</button>
+        <button type="button" id="cancel" class="secondary">戻る</button>
+      </form>
+      <section id="issued" hidden>
+        <h1>復旧コードを保管してください</h1>
+        <p>ロック解除やパスワード再設定に使います。再表示はできません。紙などに書き写し、このiPadとは別の安全な場所に保管してください。</p>
+        <code id="recovery-code"></code>
+        <p>一度使うと無効になり、新しいコードに切り替わります。他人と共有しないでください。</p>
+        <label><input id="saved-code" type="checkbox" autocomplete="off" />復旧コードを保管しました</label>
+        <button type="button" id="continue" disabled>ログイン画面へ</button>
+      </section>
+      <p role="status" id="status">このiPadの設定を確認しています…</p>
+      <p role="alert" id="error"></p>
+      <button type="button" id="retry" hidden>もう一度試す</button>
+    </main>
+    <script nonce="{{nonce}}">
+      const form = document.getElementById("setup");
+      const username = document.getElementById("username");
+      const password = document.getElementById("password");
+      const confirmation = document.getElementById("confirm");
+      const createButton = document.getElementById("create");
+      const retryButton = document.getElementById("retry");
+      const progress = document.getElementById("status");
+      const error = document.getElementById("error");
+      const configured = document.getElementById("configured");
+      const issued = document.getElementById("issued");
+      const resetForm = document.getElementById("reset");
+      const code = document.getElementById("recovery-code");
+      const saved = document.getElementById("saved-code");
+      const proceed = document.getElementById("continue");
+      let pending = false;
+
+      function showError(message) {
+        progress.textContent = "";
+        error.textContent = message;
+        retryButton.hidden = false;
+      }
+
+      async function start(credentials = null, recovery = null, open = false) {
+        if (pending) return;
+        pending = true;
+        retryButton.hidden = true;
+        form.hidden = configured.hidden = issued.hidden = resetForm.hidden = true;
+        code.textContent = "";
+        createButton.disabled = true;
+        error.textContent = "";
+        progress.textContent = recovery ? "パスワードを再設定しています…" :
+          credentials ? "管理者アカウントを作成しています…" : "起動しています…";
+        try {
+          const result = await window.__TAURI_INTERNALS__.invoke("ipad_start", { credentials, recovery, open });
+          progress.textContent = "";
+          if (result === "needsSetup") {
+            form.hidden = false;
+          } else if (result === "configured") {
+            configured.hidden = false;
+          } else if (typeof result?.recoveryCode === "string" && result.recoveryCode) {
+            saved.checked = false;
+            proceed.disabled = true;
+            code.textContent = result.recoveryCode;
+            issued.hidden = false;
+          } else if (result === "opening") {
+            progress.textContent = "ログイン画面を開いています…";
+            // WebView が遷移要求を受け付けても読み込みが始まらなかった場合。
+            setTimeout(() => showError("ログイン画面を開けませんでした。"), 15000);
+          } else {
+            showError("起動状態を確認できませんでした。");
+          }
+        } catch (reason) {
+          showError(typeof reason === "string" ? reason : "起動に失敗しました。");
+          if (recovery) {
+            retryButton.hidden = true;
+            resetForm.hidden = false;
+          }
+        } finally {
+          pending = false;
+          createButton.disabled = false;
+        }
+      }
+
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        if (password.value !== confirmation.value) {
+          error.textContent = "確認用のパスワードが一致しません。";
+          confirmation.focus();
+          return;
+        }
+        const credentials = { username: username.value, password: password.value };
+        password.value = confirmation.value = "";
+        start(credentials);
+      });
+      document.getElementById("login").addEventListener("click", () => start(null, null, true));
+      document.getElementById("recover").addEventListener("click", () => {
+        configured.hidden = true;
+        resetForm.hidden = false;
+      });
+      document.getElementById("cancel").addEventListener("click", () => {
+        resetForm.reset();
+        error.textContent = "";
+        resetForm.hidden = true;
+        configured.hidden = false;
+      });
+      resetForm.addEventListener("submit", event => {
+        event.preventDefault();
+        const next = document.getElementById("new-password");
+        const confirm = document.getElementById("new-confirm");
+        if (next.value !== confirm.value) {
+          error.textContent = "確認用のパスワードが一致しません。";
+          confirm.focus();
+          return;
+        }
+        const recovery = { code: document.getElementById("recovery-input").value, password: next.value };
+        resetForm.reset();
+        start(null, recovery);
+      });
+      saved.addEventListener("change", () => { proceed.disabled = !saved.checked; });
+      proceed.addEventListener("click", () => {
+        if (saved.checked) start(null, null, true);
+      });
+      retryButton.addEventListener("click", () => start());
+      start();
+    </script>
+  </body>
+</html>
