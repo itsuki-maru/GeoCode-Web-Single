@@ -31,7 +31,7 @@ fn optional_uuid_header(
     Ok(Some(id))
 }
 
-pub(super) fn verify_account(headers: &HeaderMap, user: &str) -> Result<(), AppError> {
+pub(crate) fn verify_account(headers: &HeaderMap, user: &str) -> Result<(), AppError> {
     if optional_uuid_header(headers, ACCOUNT_HEADER_NAME, "X-Import-Account")?
         .is_some_and(|expected| Uuid::parse_str(user).ok() != Some(expected))
     {
@@ -41,13 +41,26 @@ pub(super) fn verify_account(headers: &HeaderMap, user: &str) -> Result<(), AppE
 }
 
 #[derive(Debug)]
-pub(super) struct ImportRequest {
+pub(crate) struct ImportRequest {
     // SQLite は UUID を TEXT で保存するため、受け付けた UUID の表記をバインド前に正規化する。
     id: String,
     payload_sha256: [u8; 32],
 }
 
 impl ImportRequest {
+    // 持ち運び形式ではストリーム受信時に計算したファイル全体の検査値を使う。
+    pub(crate) fn portable(
+        headers: &HeaderMap,
+        payload_sha256: [u8; 32],
+    ) -> Result<Self, AppError> {
+        let id = optional_uuid_header(headers, HEADER_NAME, "Idempotency-Key")?
+            .ok_or_else(|| AppError::Validation("取り込み要求IDがありません。".into()))?;
+        Ok(Self {
+            id: id.to_string(),
+            payload_sha256,
+        })
+    }
+
     pub(super) fn from_headers(
         headers: &HeaderMap,
         payload: &[u8],
@@ -70,7 +83,7 @@ impl ImportRequest {
 }
 
 /// BEGIN IMMEDIATE で書き込み権を取得した後、インポートデータを挿入する前に再確認する。
-pub(super) async fn is_completed<'e, E>(
+pub(crate) async fn is_completed<'e, E>(
     executor: E,
     user: &str,
     request: Option<&ImportRequest>,
@@ -102,7 +115,7 @@ where
 }
 
 /// インポートデータの挿入と同じ BEGIN IMMEDIATE のトランザクションを渡して呼び出す。
-pub(super) async fn record_completion<'e, E>(
+pub(crate) async fn record_completion<'e, E>(
     executor: E,
     user: &str,
     request: Option<&ImportRequest>,

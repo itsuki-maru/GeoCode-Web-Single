@@ -88,6 +88,22 @@ pub(super) fn too_large() -> AppError {
 
 pub(super) async fn export(pool: &Pool, user: &str, layer: &str) -> Result<String, AppError> {
     let mut tx = read_transaction(pool).await?;
+    let (p, _) = snapshot(&mut tx, user, layer).await?;
+    let text = serde_json::to_string(&p).map_err(|_| AppError::InternalServerError)?;
+    if text.len() > TRANSFER_LIMIT {
+        return Err(too_large());
+    }
+    tx.commit().await?;
+    Ok(text)
+}
+
+/// 添付の所有者確認にも同じ読み取りスナップショットを使う。
+/// アイコンのDB識別子はJSON v3に含めない。
+pub(crate) async fn snapshot(
+    tx: &mut sqlx::SqliteConnection,
+    user: &str,
+    layer: &str,
+) -> Result<(TransferPackage, HashMap<String, String>), AppError> {
     let master: bool = sqlx::query_scalar(
         r#"
         SELECT
@@ -117,6 +133,7 @@ pub(super) async fn export(pool: &Pool, user: &str, layer: &str) -> Result<Strin
     };
     let mut budget = Budget(512);
     let mut layer_keys = HashMap::new();
+    let mut layer_icons = HashMap::new();
     let mut target_keys = HashMap::new();
     let mut needed_forms = HashSet::new();
     let mut answer_order = Vec::new();
@@ -127,6 +144,7 @@ pub(super) async fn export(pool: &Pool, user: &str, layer: &str) -> Result<Strin
             SELECT
                 id AS id,
                 layer_name,
+                marker_icon_id,
                 is_master,
                 restrict_free_text,
                 common_form_id AS common_form_id,
@@ -144,6 +162,9 @@ pub(super) async fn export(pool: &Pool, user: &str, layer: &str) -> Result<Strin
         while let Some(row) = rows.try_next().await? {
             let key = format!("l{}", p.layers.len() + 1);
             layer_keys.insert(row.try_get::<String, _>("id")?, key.clone());
+            if let Some(icon) = row.try_get::<Option<String>, _>("marker_icon_id")? {
+                layer_icons.insert(key.clone(), icon);
+            }
             let common_form = row
                 .try_get::<Option<String>, _>("common_form_id")?
                 .map(|id| {
@@ -509,12 +530,7 @@ pub(super) async fn export(pool: &Pool, user: &str, layer: &str) -> Result<Strin
             .ok_or_else(|| invalid("参照先の共通フォームがありません。"))?;
     }
     validate(&p)?;
-    let text = serde_json::to_string(&p).map_err(|_| AppError::InternalServerError)?;
-    if text.len() > TRANSFER_LIMIT {
-        return Err(too_large());
-    }
-    tx.commit().await?;
-    Ok(text)
+    Ok((p, layer_icons))
 }
 
 fn source_db(source: &Option<SourceForm>, forms: &HashMap<&str, Uuid>) -> Option<Json<Value>> {
@@ -547,6 +563,19 @@ pub(super) async fn import(
         tx.rollback().await?;
         return Ok(());
     }
+    insert_records(&mut tx, user, &p, &HashMap::new()).await?;
+    idempotency::record_completion(&mut *tx, user, request).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// 検証済みの転送データを新規IDで挿入する。確定は添付を含めて呼び出し側で行う。
+pub(crate) async fn insert_records(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    user: &str,
+    p: &TransferPackage,
+    icons: &HashMap<String, String>,
+) -> Result<(), AppError> {
     let forms: HashMap<_, _> = p
         .common_forms
         .iter()
@@ -605,7 +634,7 @@ pub(super) async fn import(
         .bind(Json(&f.form_schema))
         .bind(f.created_at.naive_utc())
         .bind(f.updated_at.naive_utc())
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
         for r in &f.revisions {
             sqlx::query(
@@ -620,7 +649,7 @@ pub(super) async fn import(
             .bind(db_id(&forms[f.key.as_str()].to_string())?)
             .bind(r.version)
             .bind(Json(&r.form_schema))
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
         }
     }
@@ -637,8 +666,9 @@ pub(super) async fn import(
                 common_form_id,
                 common_form_version,
                 form_binding_revision,
-                restrict_free_text
-            ) VALUES ($1, $2, $3, false, $4, $5, $6, $7, 1, $8)
+                restrict_free_text,
+                marker_icon_id
+            ) VALUES ($1, $2, $3, false, $4, $5, $6, $7, 1, $8, $9)
             "#,
         )
         .bind(db_id(&layers[l.key.as_str()].to_string())?)
@@ -654,7 +684,8 @@ pub(super) async fn import(
         )
         .bind(l.common_form.as_ref().map(|s| s.version))
         .bind(l.restrict_free_text)
-        .execute(&mut *tx)
+        .bind(icons.get(&l.key))
+        .execute(&mut **tx)
         .await?;
     }
     for m in &p.markers {
@@ -686,7 +717,7 @@ pub(super) async fn import(
         .bind(&m.detail)
         .bind(m.created_at.naive_utc())
         .bind(m.updated_at.naive_utc())
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
     for s in &p.shapes {
@@ -716,7 +747,7 @@ pub(super) async fn import(
         .bind(Json(&s.geojson))
         .bind(s.created_at.naive_utc())
         .bind(s.updated_at.naive_utc())
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
     for c in &p.form_configs {
@@ -752,7 +783,7 @@ pub(super) async fn import(
         )
         .bind(c.created_at.naive_utc())
         .bind(c.updated_at.naive_utc())
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
     // 新規 UUID の並べ替えにより、日時の変更、永続的な順序フィールドの追加、
@@ -787,7 +818,7 @@ pub(super) async fn import(
         .bind(source_db(&s.source_form, &forms))
         .bind(s.form_snapshot.as_ref().map(Json))
         .bind(s.edited_at.map(|t| t.naive_utc()))
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
     for (target, parts) in p
@@ -829,7 +860,7 @@ pub(super) async fn import(
                 })
                 .collect();
             super::super::marker_forms::answer_edit::store_parts(
-                &mut tx,
+                tx,
                 user,
                 &target.kind,
                 &objects[&target].to_string(),
@@ -838,7 +869,5 @@ pub(super) async fn import(
             .await?;
         }
     }
-    idempotency::record_completion(&mut *tx, user, request).await?;
-    tx.commit().await?;
     Ok(())
 }

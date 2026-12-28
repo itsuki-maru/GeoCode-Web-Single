@@ -540,9 +540,18 @@ fn operation_failure(error: anyhow::Error) -> Failure {
     }
 }
 
+pub(crate) const MAX_PNG_BYTES: u64 = 4 * 1024 * 1024;
+
+pub(crate) fn valid_png(bytes: &[u8]) -> bool {
+    bytes.len() as u64 <= MAX_PNG_BYTES
+        && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        && bytes.get(16..24) == Some(&[0, 0, 1, 0, 0, 0, 1, 0])
+        && image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+            .is_ok_and(|image| image.to_rgba8().pixels().all(|pixel| pixel.0[3] == 255))
+}
+
 /// 所有権のないプロセスからの呼出しも含め、上限付きの読取専用処理とする。
 pub fn read_png(path: &Path) -> Result<Option<Vec<u8>>> {
-    const MAX_PNG_BYTES: u64 = 4 * 1024 * 1024;
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -557,12 +566,7 @@ pub fn read_png(path: &Path) -> Result<Option<Vec<u8>>> {
     file.take(MAX_PNG_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(Failure::internal)?;
-    if bytes.len() as u64 <= MAX_PNG_BYTES
-        && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-        && bytes.get(16..24) == Some(&[0, 0, 1, 0, 0, 0, 1, 0])
-        && image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
-            .is_ok_and(|image| image.to_rgba8().pixels().all(|pixel| pixel.0[3] == 255))
-    {
+    if valid_png(&bytes) {
         return Ok(Some(bytes));
     }
     tracing::warn!("Invalid local PNG cache entry ignored");

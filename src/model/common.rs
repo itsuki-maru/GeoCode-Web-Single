@@ -145,9 +145,23 @@ pub struct MessageApi {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Capabilities {
+    pub offline: bool,
+    pub sharing: bool,
+    pub public_forms: bool,
+    pub live: bool,
+    pub external_services: bool,
+    pub local_routing: bool,
+    #[serde(default)]
+    pub portable_records: bool,
+}
+
 // アプリケーション初期情報構造体
 #[derive(Serialize, Deserialize)]
 pub struct AppInit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Capabilities>,
     pub app_title: String,
     pub max_upload_file_size_mb: usize,
     pub allow_user_account_create: bool,

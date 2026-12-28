@@ -1222,12 +1222,16 @@ async fn fetch_public_form(pool: &SqlitePool, public_id: &str) -> Result<PublicF
 
 /// 所有者向けのDB取得結果を、未設定時の既定値を補ったAPIレスポンスへ変換する。
 fn owner_response(row: OwnerFormRow) -> MarkerFormConfigResponse {
-    let public_path = row.public_id.map(|id| format!("/forms/{id}"));
+    let sharing = !crate::config::on_device();
+    let public_path = row
+        .public_id
+        .filter(|_| sharing)
+        .map(|id| format!("/forms/{id}"));
     MarkerFormConfigResponse {
         managed_layer_id: row.managed_layer_id,
         source_form: row.source_form,
         marker_id: row.marker_id,
-        enabled: row.enabled.unwrap_or(false),
+        enabled: sharing && row.enabled.unwrap_or(false),
         form_title: row.form_title.unwrap_or(row.marker_name),
         form_description: row.form_description.unwrap_or_default(),
         form_schema: row.form_schema.map(|schema| schema.0).unwrap_or_default(),
@@ -1290,23 +1294,34 @@ async fn fetch_shape_public_form(
 
 /// 未設定時の既定値を補い、図形フォーム設定APIのレスポンスへ変換する。
 fn shape_owner_response(row: ShapeOwnerFormRow) -> ShapeFormConfigResponse {
+    let sharing = !crate::config::on_device();
     ShapeFormConfigResponse {
         managed_layer_id: row.managed_layer_id,
         source_form: row.source_form,
         shape_id: row.shape_id,
-        enabled: row.enabled.unwrap_or(false),
+        enabled: sharing && row.enabled.unwrap_or(false),
         form_title: row
             .form_title
             .unwrap_or_else(|| row.shape_name.unwrap_or_else(|| "図形入力フォーム".into())),
         form_description: row.form_description.unwrap_or_default(),
         form_schema: row.form_schema.map(|schema| schema.0).unwrap_or_default(),
         is_password_protected: row.is_password_protected.unwrap_or(false),
-        public_path: row.public_id.map(|id| format!("/shape-forms/{id}")),
+        public_path: row
+            .public_id
+            .filter(|_| sharing)
+            .map(|id| format!("/shape-forms/{id}")),
     }
 }
 
 /// フォーム全体の項目数、ID重複、画像項目数などの設定内容を検証する。
 pub(crate) fn validate_config(payload: &MarkerFormConfigUpdate) -> Result<(), AppError> {
+    if crate::config::on_device()
+        && (payload.enabled || payload.password.as_ref().is_some_and(|s| !s.is_empty()))
+    {
+        return Err(AppError::Forbidden(
+            "端末内のフォームは公開できません。".into(),
+        ));
+    }
     if payload.form_title.trim().is_empty() || payload.form_title.chars().count() > 100 {
         return Err(AppError::Validation(
             "フォーム名は1〜100文字で入力してください。".into(),

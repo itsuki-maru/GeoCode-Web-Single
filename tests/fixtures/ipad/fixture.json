@@ -1,0 +1,42 @@
+{
+  "layers": ["Field-North", "Field-South"],
+  "markers": [
+    { "name": "北側入口", "layer": 0, "latitude": 35.012, "longitude": 139.001, "detail": "入口の記録\n![写真](/static/images/field.png)" },
+    { "name": "北側分岐", "layer": 0, "latitude": 35.011, "longitude": 139.002, "detail": "案内板を確認" },
+    { "name": "南側広場", "layer": 1, "latitude": 35.003, "longitude": 139.004, "detail": "[調査票](/static/images/sheet.pdf)" }
+  ],
+  "shapes": [
+    {
+      "name": "北側巡回路",
+      "layer": 0,
+      "shape_type": "polyline",
+      "geojson": {
+        "type": "Feature",
+        "properties": { "memo": "徒歩で調査" },
+        "geometry": { "type": "LineString", "coordinates": [[139.001, 35.012], [139.002, 35.011]] }
+      }
+    },
+    {
+      "name": "南側点検区画",
+      "layer": 1,
+      "shape_type": "polygon",
+      "geojson": {
+        "type": "Feature",
+        "properties": { "memo": "区画の記録" },
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [[[139.003, 35.002], [139.005, 35.002], [139.005, 35.004], [139.003, 35.004], [139.003, 35.002]]]
+        }
+      }
+    }
+  ],
+  "form": {
+    "enabled": false,
+    "form_title": "現地点検",
+    "form_schema": { "fields": [{ "id": "note", "type": "text", "label": "所見", "required": true }] }
+  },
+  "answers": [
+    { "kind": "marker", "index": 0, "values": { "note": "入口の通行に支障なし" } },
+    { "kind": "shape", "index": 1, "values": { "note": "区画の境界を確認" } }
+  ]
+}

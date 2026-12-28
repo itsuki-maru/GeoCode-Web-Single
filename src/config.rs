@@ -117,7 +117,35 @@ pub struct Config {
     pub live_map_password_window_minutes: i64,
 }
 
-pub static CONFIG: Lazy<Config> = Lazy::new(|| Config {
+// iPad はプロセス環境を変更せず、待受ポートが確定してから一度だけ設定を渡す。
+// Windows の起動・既存テストは従来どおり初回参照時に環境変数を読み取る。
+pub struct RuntimeConfig(std::sync::OnceLock<Config>);
+pub static CONFIG: RuntimeConfig = RuntimeConfig(std::sync::OnceLock::new());
+
+impl std::ops::Deref for RuntimeConfig {
+    type Target = Config;
+
+    fn deref(&self) -> &Config {
+        #[cfg(target_os = "ios")]
+        return self.0.get().expect("端末内設定が未初期化です");
+        #[cfg(not(target_os = "ios"))]
+        self.0.get().unwrap_or_else(|| &ENV_CONFIG)
+    }
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn install_device_config(config: Config) -> Result<(), String> {
+    CONFIG
+        .0
+        .set(config)
+        .map_err(|_| "端末内設定は初期化済みです。".into())
+}
+
+pub(crate) fn on_device() -> bool {
+    CONFIG.0.get().is_some()
+}
+
+static ENV_CONFIG: Lazy<Config> = Lazy::new(|| Config {
     local_tiles: crate::local_tiles::config::LocalTileConfig::from_env()
         .unwrap_or_else(|message| panic!("Invalid local tile configuration: {message}")),
     geocoder: crate::geocoding::GeocoderConfig::from_values(

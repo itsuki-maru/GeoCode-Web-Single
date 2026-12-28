@@ -85,7 +85,7 @@ async fn check_media_access(
     .fetch_optional(pool)
     .await?
     .ok_or(missing)?;
-    if owner.user_id != user_id && owner.is_private {
+    if owner.user_id != user_id && (owner.is_private || crate::config::on_device()) {
         return Err(AppError::NotFound);
     }
     Ok(())
@@ -331,17 +331,19 @@ pub async fn serve_image_file(
 // ユーザーのマーカーアイコンを返す。
 pub async fn serve_marker_icon_file(
     Extension(pool): Extension<SqlitePool>,
+    user: Option<Extension<String>>,
     Path(icon_name): Path<String>,
 ) -> Result<Response<Body>, AppError> {
     let safe_file_name = sanitize_filename(&icon_name).ok_or(AppError::NotFound)?;
     let icon_exists = sqlx::query_scalar::<_, bool>(
         r#"
         SELECT EXISTS (
-            SELECT 1 FROM marker_icon_model WHERE uuid_filename = $1
+            SELECT 1 FROM marker_icon_model WHERE uuid_filename = $1 AND ($2 IS NULL OR user_id = $2)
         )
         "#,
     )
     .bind(&safe_file_name)
+    .bind(if crate::config::on_device() { Some(user.ok_or(AppError::NotFound)?.0) } else { None })
     .fetch_one(&pool)
     .await?;
     if !icon_exists {
@@ -379,6 +381,17 @@ fn sanitize_filename(file_name: &str) -> Option<String> {
         return None;
     }
     Some(file_name.to_string())
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) async fn private_image_preview(
+    Extension(user): Extension<String>,
+    Extension(pool): Extension<SqlitePool>,
+    tera: Extension<Arc<Mutex<Tera>>>,
+    Path(image): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    check_media_access(&pool, &user, &image, AppError::NotFound).await?;
+    Ok(image_preview_html_get_handler(tera, Path(image)).await)
 }
 
 // 画像プレビュー用の HTML を返す。

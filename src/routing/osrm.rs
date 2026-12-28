@@ -229,6 +229,17 @@ struct OsrmRoute {
     geometry: String,
 }
 
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn decode_local_route(bytes: &[u8]) -> Result<RouteResult, AppError> {
+    let response: OsrmResponse = serde_json::from_slice(bytes).map_err(|_| AppError::BadGateway)?;
+    response
+        .routes
+        .into_iter()
+        .next()
+        .ok_or(AppError::BadGateway)?
+        .try_into()
+}
+
 impl TryFrom<OsrmRoute> for RouteResult {
     type Error = AppError;
 

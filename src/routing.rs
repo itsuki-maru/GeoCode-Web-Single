@@ -9,6 +9,8 @@ use tokio::sync::{Mutex, Semaphore, SemaphorePermit};
 mod osrm;
 pub(crate) mod osrm_origins;
 
+#[cfg(any(target_os = "ios", test))]
+pub(crate) use osrm::decode_local_route;
 pub use osrm::{LocalRoutingListener, Osrm};
 pub(crate) use osrm::{compute_osrm, osrm_admin_check, osrm_admin_get, osrm_admin_update};
 

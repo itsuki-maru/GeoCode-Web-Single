@@ -20,9 +20,9 @@ use crate::model::transfer::{LEGACY_LIMIT, TRANSFER_LIMIT, TransferPackage};
 use crate::model::{ImportMarkers, ImportPackage, ReturningId};
 use crate::shape_validation::validate_shape_geojson;
 
-mod idempotency;
-mod v3;
-mod validation;
+pub(crate) mod idempotency;
+pub(crate) mod v3;
+pub(crate) mod validation;
 
 const MAX_IMPORT_FILE_SIZE_BYTES: usize = TRANSFER_LIMIT;
 

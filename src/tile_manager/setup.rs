@@ -4,19 +4,15 @@
 //! DB公開と設定公開の間で停止した場合は、receiptと内容hashが一致する自作DBだけを
 //! 次回の初期設定で回収する。設定が存在する場合は復旧も上書きも行わない。
 
+use crate::db::pool::{close_pool, prepare_new_database};
 use crate::init::{SetupForm, build_env_settings, validate_setup_form};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{
-    SqlitePool,
-    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
-};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    time::Duration,
 };
 use tempfile::{Builder, NamedTempFile};
 use uuid::Uuid;
@@ -111,31 +107,11 @@ async fn initialize_setup(
         .suffix(".sqlite.tmp")
         .tempfile_in(&parent)
         .map_err(message)?;
-    let pool = SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(
-            SqliteConnectOptions::new()
-                .filename(staging_database.path())
-                .create_if_missing(false)
-                .foreign_keys(true)
-                .journal_mode(SqliteJournalMode::Delete)
-                .busy_timeout(Duration::from_secs(5)),
-        )
-        .await
-        .map_err(message)?;
-    let prepared = async {
-        crate::db::run_migrations(&pool).await.map_err(message)?;
-        crate::db::seed::check_and_insert_initial_data_with_settings(&pool, &settings)
-            .await
-            .map_err(message)?;
-        crate::db::pool::validate_existing_schema(&pool)
-            .await
-            .map_err(message)
-    }
-    .await;
-    close_pool(&pool).await;
-    prepared?;
-    staging_database.as_file().sync_all().map_err(message)?;
+    prepare_new_database(&staging_database, async |pool| {
+        crate::db::seed::check_and_insert_initial_data_with_settings(pool, &settings).await
+    })
+    .await
+    .map_err(message)?;
     fs::create_dir_all(&settings.image_file_path).map_err(message)?;
 
     let pending = PendingSetup {
@@ -163,15 +139,6 @@ async fn initialize_setup(
     }
     drop(lock);
     Ok(())
-}
-
-async fn close_pool(pool: &SqlitePool) {
-    loop {
-        pool.close().await;
-        if pool.size() == 0 {
-            break;
-        }
-    }
 }
 
 fn reject_existing_config(path: &Path) -> Result<(), String> {
@@ -257,6 +224,7 @@ fn message(error: impl std::fmt::Display) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
     fn form() -> SetupForm {
         SetupForm {

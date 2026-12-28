@@ -10,6 +10,10 @@ use tera::Tera;
 use tokio::sync::Mutex as TokioMutex;
 
 pub mod ai;
+#[cfg(any(target_os = "ios", test))]
+mod app;
+#[cfg(target_os = "ios")]
+pub use app::run;
 pub mod auth;
 pub mod config;
 pub mod db;
@@ -20,15 +24,19 @@ pub mod google_maps;
 pub mod handler;
 pub mod image;
 pub mod init;
+#[cfg(not(target_os = "ios"))]
 pub mod launch;
 pub mod local_routing;
 pub mod local_tiles;
 pub mod middleware;
 pub mod model;
+pub mod offline_maps;
 pub mod passkey;
+pub mod portable_records;
 pub mod router;
 pub mod routing;
 pub mod shape_validation;
+#[cfg(not(target_os = "ios"))]
 pub mod tile_manager;
 pub mod tile_settings;
 pub mod tile_upstream;
@@ -54,24 +62,39 @@ pub async fn health_check_handler() -> Json<MessageApi> {
 }
 
 // アプリケーション初期設定情報の取得ハンドラ
-pub async fn get_app_init_handler(_: Request<Body>) -> Json<AppInit> {
+pub async fn get_app_init_handler(request: Request<Body>) -> Json<AppInit> {
+    let offline = config::on_device();
     Json(AppInit {
         app_title: CONFIG.app_title.clone(),
         max_upload_file_size_mb: CONFIG.upload_limits.file_mib(),
         allow_user_account_create: CONFIG.allow_user_create_account,
         allow_user_update_password: CONFIG.allow_user_update_password,
         allow_origins: CONFIG.allow_origins.clone(),
-        passkey_enabled: passkey::rp_id().is_some(),
-        passkey_origin: passkey::origin().map(str::to_owned),
+        passkey_enabled: !offline && passkey::rp_id().is_some(),
+        passkey_origin: if offline {
+            None
+        } else {
+            passkey::origin().map(str::to_owned)
+        },
+        capabilities: request
+            .extensions()
+            .get::<model::common::Capabilities>()
+            .cloned(),
     })
+}
+
+// iPadのデスクトップ表示用User-Agentでも親画面と地図のレイアウトを揃える。
+fn mobile_layout(headers: &HeaderMap) -> bool {
+    config::on_device()
+        || headers
+            .get("user-agent")
+            .and_then(|ua| ua.to_str().ok())
+            .is_some_and(|ua| ua.contains("Mobile"))
 }
 
 // エントリーポイントの index.html をレスポンス
 pub async fn index_handler(headers: HeaderMap) -> Result<Html<String>, AppError> {
-    let user_agent = headers.get("user-agent").and_then(|ua| ua.to_str().ok());
-    let is_mobile = user_agent.map_or(false, |ua| ua.contains("Mobile"));
-
-    let render_html = if is_mobile {
+    let render_html = if mobile_layout(&headers) {
         "index-mobile.html"
     } else {
         "index.html"

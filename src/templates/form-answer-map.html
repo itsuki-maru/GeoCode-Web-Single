@@ -387,7 +387,7 @@
         </style>
         <link rel="stylesheet" href="/assets/popup-content.css" />
     </head>
-    <body class="answer-preview">
+    <body class="answer-preview" data-offline="{{ offline | default(value=false) }}">
         <div class="folium-map" id="map"></div>
     </body>
     <script type="application/json" id="geocode-map-bootstrap">

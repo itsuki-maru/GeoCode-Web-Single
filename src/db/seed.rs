@@ -7,6 +7,42 @@ use sqlx::query_as;
 use sqlx::sqlite::Sqlite;
 use uuid::Uuid;
 
+#[cfg(any(target_os = "ios", test))]
+pub(crate) const OFFLINE_GRID_URL: &str = "/offline-tiles/grid/{z}/{x}/{y}.png";
+
+/// 新規の端末内DB専用。外部配信先や公開用の背景を作らず、管理者作成は共用する。
+#[cfg(any(target_os = "ios", test))]
+pub(crate) async fn insert_offline_initial_data(
+    pool: &Pool<Sqlite>,
+    form: &crate::init::SetupForm,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"
+        INSERT INTO tileserver_model (
+            id, layer_name, label, url, attribution, min_zoom, max_zoom,
+            allow_temporary_share, allow_live_map, create_at, updated_at
+        ) VALUES (
+            1, '座標グリッド', '座標グリッド', ?, '', 0, 22,
+            FALSE, FALSE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+        )
+        "#,
+    )
+    .bind(OFFLINE_GRID_URL)
+    .execute(pool)
+    .await?;
+    insert_initial_admin_data(
+        pool,
+        &SeedOptions {
+            admin_username: &form.admin_username,
+            admin_password: &form.admin_password,
+            failed_count: &form.failed_account_lock,
+            next_challenge_minutes: &form.next_challenge_minutes,
+            challenge_limit_start: &form.challenge_limit_time_failed_count,
+        },
+    )
+    .await
+}
+
 // 初期データの存在確認
 pub async fn check_and_insert_initial_data(pool: &Pool<Sqlite>) -> Result<(), sqlx::Error> {
     check_and_insert_initial_data_with_options(pool, || SeedOptions {

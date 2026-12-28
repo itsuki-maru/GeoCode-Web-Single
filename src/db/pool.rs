@@ -4,10 +4,12 @@ use crate::model::ReturningId;
 use crate::utils::validate_username;
 use chrono::{TimeDelta, Utc};
 use sqlx::query_as;
-use sqlx::sqlite::SqlitePool;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 use sqlx::{Error, Row};
 use std::path::Path;
 use std::str::FromStr;
+use std::time::Duration;
+use tempfile::NamedTempFile;
 use tracing::info;
 use uuid::Uuid;
 
@@ -629,6 +631,44 @@ const MIGRATIONS: &[Migration] = &[
     },
 ];
 
+/// 初回設定で用意した一時DBに限り、各環境の初期データを入れて公開できる状態にする。
+/// 既存DBの更新・設定ファイルの保存・公開先の選択は呼び出し側で行う。
+pub(crate) async fn prepare_new_database(
+    staging: &NamedTempFile,
+    seed: impl AsyncFnOnce(&SqlitePool) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(staging.path())
+                .create_if_missing(false)
+                .foreign_keys(true)
+                .journal_mode(SqliteJournalMode::Delete)
+                .busy_timeout(Duration::from_secs(5)),
+        )
+        .await?;
+    let prepared = async {
+        run_migrations(&pool).await?;
+        seed(&pool).await?;
+        validate_existing_schema(&pool).await
+    }
+    .await;
+    close_pool(&pool).await;
+    prepared?;
+    staging.as_file().sync_all()?;
+    Ok(())
+}
+
+pub(crate) async fn close_pool(pool: &SqlitePool) {
+    loop {
+        pool.close().await;
+        if pool.size() == 0 {
+            break;
+        }
+    }
+}
+
 /// 設定済みの本体DBを開き、既知の旧版のみ通常のマイグレーションで更新する。
 pub async fn setup_database_pool() -> Result<SqlitePool, Error> {
     open_application_database(Path::new(&CONFIG.database_path), &CONFIG.database_url, true).await
@@ -791,10 +831,14 @@ pub async fn create_user_with_master_layer(
 
 /// CLIでは初期化・migrationをせず、既存本体DBがこの版のschemaかを検査する。
 pub async fn validate_existing_schema(pool: &SqlitePool) -> Result<(), Error> {
-    validate_schema_versions(pool, false).await
+    validate_schema_versions(pool, false).await.map(|_| ())
 }
 
-async fn validate_schema_versions(pool: &SqlitePool, allow_upgrade: bool) -> Result<(), Error> {
+/// 既知のマイグレーション履歴だけを受け付け、未適用の変更の有無を返す。
+pub(crate) async fn validate_schema_versions(
+    pool: &SqlitePool,
+    allow_upgrade: bool,
+) -> Result<bool, Error> {
     let rows: Vec<(i64, String)> = sqlx::query_as(
         r#"
             SELECT
@@ -811,7 +855,7 @@ async fn validate_schema_versions(pool: &SqlitePool, allow_upgrade: bool) -> Res
             "本体DBのschemaがこのアプリの適用済み構成と一致しません。通常起動で更新を確認してください。".into(),
         ));
     }
-    Ok(())
+    Ok(rows.len() < MIGRATIONS.len())
 }
 
 fn known_schema_versions(rows: &[(i64, String)], allow_upgrade: bool) -> bool {

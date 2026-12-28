@@ -116,21 +116,64 @@ pub async fn map_get_handler(
     Query(params): Query<MapReadQueryPrams>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, AppError> {
-    // User-Agent取り出し
-    let user_agent = headers.get("user-agent").and_then(|ua| ua.to_str().ok());
+    render_editor(user_id, pool, tera, params, headers, None).await
+}
 
-    // User-Agentに"Mobile"が含まれているか確認
-    let is_mobile = user_agent.map_or(false, |ua| ua.contains("Mobile"));
+/// 地域地図は端末のカタログだけから選ぶ。外部URLを持つ背景設定は引き継がない。
+pub(crate) struct DeviceView {
+    pub map: Option<crate::offline_maps::MapInfo>,
+    pub modes: Vec<TravelMode>,
+}
 
-    let basemaps =
-        crate::db::load_available_tile_servers(&pool, crate::db::BasemapScope::Normal).await?;
-    let tile_servers = basemaps.tiles;
-
+pub(crate) async fn render_editor(
+    user_id: String,
+    pool: SqlitePool,
+    tera: Arc<Mutex<Tera>>,
+    params: MapReadQueryPrams,
+    headers: HeaderMap,
+    device: Option<DeviceView>,
+) -> Result<impl IntoResponse, AppError> {
+    let is_mobile = crate::mobile_layout(&headers);
+    let offline = device.is_some();
+    let region = device.as_ref().and_then(|device| device.map.as_ref());
+    let (tile_servers, fallback) = if offline {
+        let tile = crate::model::TileServers {
+            id: 1,
+            kind: "raster".into(),
+            provider: "generic".into(),
+            style_url: None,
+            google_map_type: None,
+            enabled: true,
+            allow_temporary_share: false,
+            allow_live_map: false,
+            include_foreign_tiles: true,
+            layer_name: "端末内".into(),
+            label: region.map_or_else(|| "座標グリッド".into(), |m| tera::escape_html(&m.name)),
+            url: format!(
+                "/offline-tiles/{}/{{z}}/{{x}}/{{y}}.png",
+                region.map_or("grid", |m| m.id.as_str())
+            ),
+            attribution: region.map_or_else(String::new, |m| tera::escape_html(&m.attribution)),
+            min_zoom: Some(0),
+            max_zoom: Some(22),
+            create_at: String::new(),
+            updated_at: String::new(),
+        };
+        (vec![tile], Some(1))
+    } else {
+        let catalog =
+            crate::db::load_available_tile_servers(&pool, crate::db::BasemapScope::Normal).await?;
+        (catalog.tiles, catalog.fallback_id)
+    };
     let tile_servers_hash_map = vec_to_hashmap(tile_servers, |t| t.id);
 
     let marker_id = params.marker_id;
-    let latitude = params.latitude.unwrap_or(39.200);
-    let longitude = params.longitude.unwrap_or(138.500);
+    let latitude = params
+        .latitude
+        .unwrap_or_else(|| region.map_or(39.200, |m| (m.bbox[1] + m.bbox[3]) / 2.0));
+    let longitude = params
+        .longitude
+        .unwrap_or_else(|| region.map_or(138.500, |m| (m.bbox[0] + m.bbox[2]) / 2.0));
     let layer = params.layer;
     let is_master = params.is_master.unwrap_or(true);
     let parent_data = params.data_source.as_deref() == Some("parent");
@@ -150,7 +193,7 @@ pub async fn map_get_handler(
         },
         None => {
             context.insert("markerId", "0");
-            6
+            region.map_or(6, |m| m.min_zoom)
         },
     };
 
@@ -283,16 +326,30 @@ pub async fn map_get_handler(
     context.insert("zoom", &zoom);
     context.insert("clusteringMinZoom", &load_clustering_min_zoom(&pool).await?);
     context.insert("tileServers", &tile_servers_hash_map);
-    if let Some(id) = basemaps.fallback_id {
+    if let Some(id) = fallback {
         context.insert("fallbackTileServerId", &id.to_string());
     }
-    context.insert("osrmModes", &osrm_modes(&pool).await);
-    context.insert("geocoderCsis", &crate::config::CONFIG.geocoder.uses_csis());
-    context.insert("tileVisibilityAccountId", &user_id);
+    context.insert("offline", &offline);
+    context.insert("offlineMapId", region.map_or("", |m| m.id.as_str()));
+    let modes = if let Some(device) = device {
+        device.modes
+    } else {
+        osrm_modes(&pool).await
+    };
+    context.insert("osrmModes", &modes);
     context.insert(
-        "tileOverlays",
-        &crate::handler::tile_overlays::selected_tiles(&pool, &user_id).await?,
+        "geocoderCsis",
+        &(!offline && crate::config::CONFIG.geocoder.uses_csis()),
     );
+    context.insert("tileVisibilityAccountId", &user_id);
+    if offline {
+        context.insert("tileOverlays", &serde_json::json!([]));
+    } else {
+        context.insert(
+            "tileOverlays",
+            &crate::handler::tile_overlays::selected_tiles(&pool, &user_id).await?,
+        );
+    }
     context.insert(
         "mapDataSource",
         if parent_data { "parent" } else { "server" },

@@ -219,6 +219,55 @@ fn env_defaults(setup_dir: &std::path::Path) -> EnvDefaults {
     }
 }
 
+/// 端末内のP1試作では、保存先と実際の待受先から設定を再構成する。
+/// 管理者の認証情報は初回のDB作成にだけ使用する。再起動時には再ログインを求める。
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn device_config(
+    root: &std::path::Path,
+    origin: &str,
+) -> Result<crate::config::Config, String> {
+    let defaults = env_defaults(root);
+    Ok(crate::config::Config {
+        local_tiles: defaults.local_tiles,
+        geocoder: crate::geocoding::GeocoderConfig::from_values(None, None, None)?,
+        app_title: "GeoCode-Web".into(),
+        service_name: "GeoCode-Web".into(),
+        database_path: defaults.sqlite_database_path.to_string_lossy().into_owned(),
+        database_url: defaults.database_url,
+        access_token_exp_minutes: 60,
+        refresh_token_exp_minutes: 1440,
+        secret_key: Uuid::new_v4().to_string(),
+        admin_user_name: String::new(),
+        admin_user_password: String::new(),
+        failed_count: "15".into(),
+        next_challenge_minutes: "5".into(),
+        challenge_limit_start: "5".into(),
+        images_path: defaults.image_file_path,
+        upload_file_path: defaults.upload_file_path,
+        upload_limits: Default::default(),
+        cache_control: "no-store".into(),
+        secure_cookie: true,
+        allow_user_create_account: false,
+        allow_user_update_password: false,
+        allow_origins: origin.to_string(),
+        http_image_allowed_origins: Vec::new(),
+        vector_tile_allowed_origins: Vec::new(),
+        redis_url: None,
+        redis_connect_timeout_seconds: 3,
+        tile_cache_ttl_seconds: 0,
+        tile_cache_namespace: defaults.tile_cache_namespace,
+        marker_form_storage_quota_bytes: 1024 * 1024 * 1024,
+        live_location_history_enabled: false,
+        live_location_upload_interval_seconds: 5,
+        live_location_stale_seconds: 20,
+        live_location_offline_seconds: 120,
+        live_map_snapshot_cache_seconds: 2,
+        live_map_viewer_session_minutes: 720,
+        live_map_password_attempt_limit: 5,
+        live_map_password_window_minutes: 10,
+    })
+}
+
 /// アプリケーションのユーザー設定ディレクトリを取得し、存在しなければ作成する。
 /// 設定JSONの作成は行わない。
 pub fn get_application_user_setup_path() -> PathBuf {

@@ -52,7 +52,7 @@ fn definition(
     Ok(schema)
 }
 
-pub(super) fn validate(p: &TransferPackage) -> Result<(), AppError> {
+pub(crate) fn validate(p: &TransferPackage) -> Result<(), AppError> {
     if p.format != "geocode-web" || p.version != 3 || p.image_policy != "references_only" {
         return Err(invalid("対応していない形式・バージョン・画像方針です。"));
     }

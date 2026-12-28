@@ -49,7 +49,7 @@ fn escape_like_query(query: &str) -> String {
 // SPZ の展開と GLB のメッシュ・テクスチャ検査で同じ実行枠を使う（プロセス単位）。
 static MODEL_VALIDATIONS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
-fn validation_permit(
+pub(crate) fn validation_permit(
     extension: &FileAllowExtension,
 ) -> Result<Option<tokio::sync::SemaphorePermit<'static>>, AppError> {
     if !matches!(extension, FileAllowExtension::Spz | FileAllowExtension::Glb) {
@@ -215,7 +215,10 @@ async fn receive_upload(
     Ok((upload, poster))
 }
 
-fn validate_saved_document(path: &StdPath, extension: &FileAllowExtension) -> Result<(), AppError> {
+pub(crate) fn validate_saved_document(
+    path: &StdPath,
+    extension: &FileAllowExtension,
+) -> Result<(), AppError> {
     let mut file = std::fs::File::open(path).map_err(storage_error)?;
     let mut header = [0u8; 16];
     let read = file.read(&mut header).map_err(storage_error)?;

@@ -928,6 +928,12 @@ async fn prepare_http_server(
         }
     });
     passkey::start_cleanup(pool.clone());
+    if geocode_web_single::portable_records::recover(&pool)
+        .await
+        .is_err()
+    {
+        tracing::warn!("記録取り込みの中断処理を完了できません。次回の取り込み時に再試行します。");
+    }
     let mut app_router = router::build_router_with_local_services(
         pool,
         tera,

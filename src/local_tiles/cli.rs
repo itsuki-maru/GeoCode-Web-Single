@@ -99,6 +99,10 @@ pub enum Command {
     Import(ImportRequest),
     Plan(PrecomputeRequest),
     Precompute(PrecomputeRequest),
+    Export {
+        request: PrecomputeRequest,
+        output: PathBuf,
+    },
     Resume {
         job: String,
     },
@@ -192,6 +196,7 @@ pub fn help_text() -> &'static str {
     [--elevation-datum-policy strict|allow-jgd2000-2011]\n\
   precompute plan|run --dataset ID [--render ID] --bbox WEST,SOUTH,EAST,NORTH --min-zoom N --max-zoom N [--max-tiles N]\n\
   precompute resume --job ID\n\
+  export --dataset ID [--render ID] --bbox WEST,SOUTH,EAST,NORTH --min-zoom N --max-zoom N --output ABSOLUTE_PATH.gcmap [--max-tiles N]\n\
   jobs list [--limit N --offset N] / show|watch|cancel --job ID\n\
   url --dataset ID [--render ID] [--base-url http://127.0.0.1:3000]\n\
   background add --dataset ID [--render ID] [--name NAME]\n\
@@ -334,6 +339,22 @@ pub fn parse(args: &[String]) -> Result<Invocation, CliError> {
         },
         ["precompute", "resume"] => Command::Resume {
             job: required(&mut options, "--job")?,
+        },
+        ["export"] => {
+            let output = PathBuf::from(required(&mut options, "--output")?);
+            if !output.is_absolute()
+                || !output
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("gcmap"))
+            {
+                return Err(CliError::usage(
+                    "--outputに.gcmapファイルの絶対パスを指定してください。",
+                ));
+            }
+            Command::Export {
+                request: parse_precompute(&mut options)?,
+                output,
+            }
         },
         ["jobs", "list"] => Command::JobsList {
             limit: number(
@@ -980,6 +1001,50 @@ async fn execute_reader(
             render,
             base_url,
         } => url_value(catalog, dataset, render.as_deref(), base_url.as_deref()).await?,
+        Command::Export { request, output } => {
+            let (record, profile, metadata) =
+                active_profile(catalog, &request.dataset_id, request.render_id.as_deref()).await?;
+            let mut request = request.clone();
+            request.render_id = Some(profile.id);
+            let source = &metadata["attribution"];
+            let mut attribution = source["text"]
+                .as_str()
+                .ok_or_else(|| CliError::new(1, "出典がありません。"))?
+                .to_owned();
+            if let Some(url) = source["copyright_url"].as_str() {
+                attribution.push_str(&format!(" {url}"));
+            }
+            if let Some(extra) = source["additional"].as_array() {
+                for item in extra {
+                    let (name, url): (String, String) =
+                        serde_json::from_value(item.clone()).map_err(catalog_error)?;
+                    attribution.push_str(&format!(" / {name} {url}"));
+                }
+            }
+            let cache = config.cache_path.clone();
+            let destination = output.clone();
+            let cancel = cancellation.clone();
+            let info = tokio::task::spawn_blocking(move || {
+                crate::offline_maps::export(
+                    &cache,
+                    &request,
+                    record.name,
+                    attribution,
+                    &destination,
+                    &cancel,
+                )
+            })
+            .await
+            .map_err(catalog_error)?
+            .map_err(|err| {
+                if cancellation.is_cancelled() {
+                    CliError::new(130, "書き出しを取り消しました。")
+                } else {
+                    catalog_error(err)
+                }
+            })?;
+            json!({"output":output,"map":info})
+        },
         _ => return Err(CliError::new(1, "照会コマンドの分類が不正です。")),
     };
     Ok(CommandOutput::success(value))
@@ -1056,12 +1121,11 @@ async fn watch_job(
     }
 }
 
-async fn url_value(
+async fn active_profile(
     catalog: &TileCatalog,
     dataset: &str,
     render: Option<&str>,
-    base_url: Option<&str>,
-) -> Result<Value, CliError> {
+) -> Result<(DatasetRecord, catalog::ProfileRecord, Value), CliError> {
     let record = catalog::get_dataset(catalog, dataset)
         .await
         .map_err(catalog_error)?
@@ -1092,6 +1156,16 @@ async fn url_value(
             "対象の描画世代が未準備です。datasets prepare --dataset IDを実行してください。",
         )
     })?;
+    Ok((record, profile, info))
+}
+
+async fn url_value(
+    catalog: &TileCatalog,
+    dataset: &str,
+    render: Option<&str>,
+    base_url: Option<&str>,
+) -> Result<Value, CliError> {
+    let (record, profile, info) = active_profile(catalog, dataset, render).await?;
     let relative_url = tile_url(dataset, &profile.id);
     let url = if let Some(base) = base_url {
         let parsed = reqwest::Url::parse(base)

@@ -221,6 +221,42 @@ async fn run_search<T: Send + 'static>(
         .map_err(|_| Failure::Unavailable)?
 }
 
+// アプリ内では同じ探索・取消・形状の簡略化を利用し、HTTPの再接続を行わない。
+#[cfg(any(target_os = "ios", test))]
+pub(crate) async fn device_route(
+    permit: OwnedSemaphorePermit,
+    graph: PathBuf,
+    mode: TravelMode,
+    start: Coord,
+    end: Coord,
+) -> Result<Option<crate::routing::RouteResult>, crate::error::AppError> {
+    use crate::error::AppError;
+    let result = run_search(permit, SEARCH_BUDGET, move |check| {
+        let route =
+            super::search_with_check(&graph, mode, start, end, || check().map_err(Into::into))
+                .map_err(|error| match error.downcast_ref::<SearchError>() {
+                    Some(SearchError::NoSnap) => Failure::NoSegment,
+                    Some(SearchError::NoRoute) => Failure::NoRoute,
+                    None => error
+                        .downcast_ref::<Failure>()
+                        .copied()
+                        .unwrap_or(Failure::Unavailable),
+                })?;
+        geometry::response(start, end, &route, check)
+    })
+    .await;
+    match result {
+        Ok(bytes) => crate::routing::decode_local_route(&bytes).map(Some),
+        Err(Failure::NoRoute | Failure::NoSegment) => Ok(None),
+        Err(Failure::Timeout) => Err(AppError::ServiceUnavailable(
+            "経路検索が時間内に完了しませんでした。".into(),
+        )),
+        Err(_) => Err(AppError::ServiceUnavailable(
+            "道路網を読み込めません。".into(),
+        )),
+    }
+}
+
 #[derive(Debug, Copy, Clone, Eq, PartialEq, thiserror::Error)]
 #[error("{self:?}")]
 enum Failure {
