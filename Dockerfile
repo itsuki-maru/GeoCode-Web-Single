@@ -1,18 +1,17 @@
-FROM rust:latest
+FROM node:24-bookworm-slim AS node
+FROM rust:1.99.1-bookworm
+COPY --from=node /usr/local/ /usr/local/
 
-RUN apt update && apt install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
-    curl \
     pkg-config \
     libssl-dev \
     libgtk-3-dev \
+    libxdo-dev \
     libsoup-3.0-dev \
     libwebkit2gtk-4.1-dev \
     libayatana-appindicator3-dev \
     librsvg2-dev \
-    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
-    && apt install -y nodejs \
-    && apt clean \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /web
@@ -24,17 +23,13 @@ ENV VITE_ASSET_PATH=/assets/
 
 COPY . .
 
-WORKDIR /web/src_frontend/scripts
-
-RUN chmod +x frontends-builder.sh && ./frontends-builder.sh
-
-WORKDIR /web
+# コンテナ内の新規 dist に集約する。PC版の型検査より先に共有TSの依存を準備する。
+RUN npm ci --prefix src_frontend/template-scripts \
+    && bash src_frontend/scripts/frontends-builder.sh
 
 RUN rustc --version && cargo --version && node --version && npm --version
 
 RUN cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features sqlite
-
-RUN cargo install tauri-cli --version "^2.0.0" --locked
 
 RUN sqlx database create
 
@@ -42,6 +37,7 @@ RUN sqlx migrate run
 
 RUN cargo sqlx prepare
 
-RUN cargo tauri build
+# Docker は開発用の Linux バイナリだけを生成する。.deb は Ubuntu で別途作成する。
+RUN cargo build --locked --release
 
 CMD ["/bin/sh"]

@@ -216,7 +216,7 @@ GET         /live-api/maps/{public_id}/positions
 
 `LIVE_LOCATION_HISTORY_ENABLED=true` の場合のみ、共有開始時と正常に受理した位置更新を SQLite の `live_location_history` に追加保存します。未設定・`false` は従来どおり最新位置のみ保存します。不正な値は起動エラーになります。
 
-通常のデスクトップ起動では `~/.geocode-web-single/geocode-web-single.env.json` の `"live_location_history_enabled"` を文字列 `"true"` に変更し、アプリを再起動してください。設定JSONから環境変数へ反映するため、通常起動ではこのJSON設定が優先されます。古い設定には `"false"` が補完されます。
+通常のデスクトップ起動では `~/.geocode-web-single/geocode-web-single.env.json` の `"live_location_history_enabled"` を文字列 `"true"` に変更し、アプリを再起動してください。通常起動ではこのJSON設定が優先されます。古い設定には `"false"` が補完されます。
 
 - 履歴テーブルは起動時のDB移行で追加されます。既存位置の履歴への補完は行いません。
 - マップ掲載の有無によらず、許可されたアカウントから受理した位置を記録します。

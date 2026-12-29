@@ -9,6 +9,10 @@ on:
       tag_name:
         description: "Release tag (e.g. v1.0.0)"
         required: true
+      include_ubuntu:
+        description: "Ubuntu Desktop 24.04 amd64 の検証済み .deb もドラフトに追加する"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -162,18 +166,26 @@ jobs:
           $binary = (Resolve-Path target/release/geocode_web_single.exe).Path
           $buildInfo = & $binary local-tiles build-info --json | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { throw '配布用exeのビルド情報を取得できません。' }
+          if ($buildInfo.execution.target -ne 'x86_64-pc-windows-msvc' -or -not $buildInfo.execution.standard.verified -or -not $buildInfo.execution.osm.verified) { throw 'Windows x64 の認定対象と一致しません。' }
           if (-not $buildInfo.execution.verified) { throw "描画実行構成が未認定です: $($buildInfo.execution.reason)" }
           if (-not $buildInfo.standard_generation_verified) { throw '標準地図・地形の実行構成が未認定です。' }
           if (-not $buildInfo.osm_generation_verified) { throw '名称付き地図の実行構成が未認定です。' }
           $buildInfo | ConvertTo-Json -Depth 5
           $env:GEOCODE_TEST_CLI_EXE = $binary
+          # 旧版を別途取得しない CI でも、旧版で固定した ID と画素を照合する。
+          $env:GEOCODE_TEST_BASELINE_EXE = $binary
+          $road = cargo test --locked --test local_tile_cli use_only_temporary_configuration_for_binary_import_and_return_json_and_exit_codes -- --exact
+          $road
+          if ($LASTEXITCODE -ne 0 -or -not ($road -match 'test result: ok. 1 passed;')) { throw '配布用exeの道路地図CLI試験に失敗しました。' }
           $distributionTests = @(
             'generate_terrain_register_backgrounds_and_resume_with_the_selected_distribution_binary',
-            'import_the_new_format_and_render_with_another_configuration_after_removing_sources'
+            'import_the_new_format_and_render_with_another_configuration_after_removing_sources',
+            'preserve_local_map_across_binary_upgrade'
           )
           foreach ($distributionTest in $distributionTests) {
-            cargo test --locked --test local_tile_standard_exe $distributionTest -- --ignored --exact
-            if ($LASTEXITCODE -ne 0) { throw "配布用exeの標準地図CLI試験に失敗しました: $distributionTest" }
+            $result = cargo test --locked --test local_tile_standard_exe $distributionTest -- --ignored --exact
+            $result
+            if ($LASTEXITCODE -ne 0 -or -not ($result -match 'test result: ok. 1 passed;')) { throw "配布用exeの地図CLI試験に失敗しました: $distributionTest" }
           }
 
       - name: Collect artifacts
@@ -193,8 +205,48 @@ jobs:
           path: release-pkg/
           if-no-files-found: error
 
+  build-ubuntu:
+    # 実機受入が終わるまでは手動の配布候補だけで試す。タグ push は Windows のみ。
+    if: github.event_name == 'workflow_dispatch' && inputs.include_ubuntu
+    needs: validate-release-source
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag_name }}
+      - uses: ./.github/actions/prepare-ubuntu
+
+      - name: Build Ubuntu package
+        run: |
+          cargo install tauri-cli --version '2.13.1' --locked
+          cargo tauri build --config target/tauri-frontend-config.json --bundles deb -- --locked
+
+      - name: Install and verify packaged application
+        run: |
+          packages=(target/release/bundle/deb/*_amd64.deb)
+          test "${#packages[@]}" -eq 1 && test -f "${packages[0]}" || exit 1
+          sudo apt-get install -y "./${packages[0]}" xvfb xauth python3-xlib dbus-daemon fonts-noto-cjk
+          binary=/usr/bin/geocode_web_single
+          bash scripts/verify-ubuntu-binary.sh "$binary"
+          /usr/bin/python3 tests/ubuntu-desktop-smoke.py "$binary"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu-amd64
+          path: target/release/bundle/deb/*_amd64.deb
+          if-no-files-found: error
+
   release:
-    needs: build
+    needs: [build, build-ubuntu]
+    # Ubuntu の未選択・失敗時も、成功した Windows の配布を継続できるようにする。
+    if: "${{ !cancelled() && needs.build.result == 'success' }}"
     runs-on: ubuntu-latest
 
     steps:
@@ -213,15 +265,41 @@ jobs:
           name: windows
           path: artifacts
 
+      - name: Download Ubuntu artifacts
+        if: needs.build-ubuntu.result == 'success'
+        id: ubuntu
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ubuntu-amd64
+          path: ubuntu
+
+      - name: Include complete Ubuntu package only
+        if: steps.ubuntu.outcome == 'success'
+        run: |
+          packages=(ubuntu/*_amd64.deb)
+          if [[ ${#packages[@]} == 1 ]] && dpkg-deb --info "${packages[0]}" >/dev/null; then
+            cp "${packages[0]}" artifacts/
+          else
+            echo '::warning::Ubuntu package unavailable. Building a Windows-only draft.'
+          fi
+
       - name: List collected files
         run: ls -lh artifacts/
 
       - name: Generate SHA-256 checksums
         run: |
           cd artifacts
-          find . -maxdepth 1 -type f -exec sha256sum {} + > checksums.txt
+          shopt -s nullglob
+          files=(./*.exe ./*.msi ./*.deb)
+          test "${#files[@]}" -gt 0
+          sha256sum "${files[@]}" > checksums.txt
+          sha256sum --check checksums.txt
           echo "=== checksums.txt ==="
           cat checksums.txt
+          if compgen -G '*.deb' >/dev/null; then
+            echo 'UBUNTU_ASSET=artifacts/*.deb' >> "$GITHUB_ENV"
+          fi
 
       - name: Create GitHub Release and upload assets
         uses: softprops/action-gh-release@v2
@@ -235,3 +313,4 @@ jobs:
             artifacts/*.exe
             artifacts/*.msi
             artifacts/checksums.txt
+            ${{ env.UBUNTU_ASSET }}

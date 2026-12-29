@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["deb"],
+    "publisher": "GeoCode-Web",
+    "icon": [
+      "icons/icon-32x32.png",
+      "icons/icon-48x48.png",
+      "icons/icon-128x128.png",
+      "icons/icon-256x256.png",
+      "icons/icon-512x512.png"
+    ],
+    "linux": {
+      "deb": {
+        "depends": ["libssl3", "xdg-utils"]
+      }
+    }
+  }
+}

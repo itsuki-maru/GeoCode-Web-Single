@@ -174,11 +174,7 @@ fn certify_render_execution(manifest_root: &Path) {
                 .and_then(|m| {
                     let bytes = fs::read(manifest_root.join("res/fonts/NotoSansCJKjp-Regular.otf"))
                         .map_err(|_| "固定フォントを確認できません。".to_owned())?;
-                    let actual = format!("{:x}", Sha256::digest(bytes));
-                    if m["font_sha256"].as_str() != Some(&actual) {
-                        return Err("固定フォントの内容が認定と一致しません。".into());
-                    }
-                    render_execution::assess(m, &config, hash)
+                    render_execution::assess_osm(m, &config, hash, &bytes)
                 })
         });
     let reason = assessed.as_ref().err().map(String::as_str);
@@ -216,6 +212,9 @@ fn certify_render_execution(manifest_root: &Path) {
     }
     if let Err(reason) = standard_assessed {
         println!("cargo:warning=標準地図の新規生成は未認定構成のため停止します: {reason}");
+    }
+    if let Err(reason) = osm_assessed {
+        println!("cargo:warning=名称付き地図の新規生成は未認定構成のため停止します: {reason}");
     }
 }
 

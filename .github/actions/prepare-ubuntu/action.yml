@@ -1,0 +1,66 @@
+name: Prepare Ubuntu Desktop build
+description: Ubuntu x86_64 のビルド環境、検証用 SQLite、隔離した埋め込み資材を CI と配布で共有する
+runs:
+  using: composite
+  steps:
+    - name: Install desktop dependencies
+      shell: bash
+      run: |
+        test "$(dpkg --print-architecture)" = amd64
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev \
+          libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: src_frontend/*/package-lock.json
+
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        toolchain: "1.99.1"
+        components: rustfmt
+
+    - uses: swatinem/rust-cache@v2
+      with:
+        key: ubuntu-24.04-x86_64-unknown-linux-gnu
+        workspaces: . -> target
+
+    - name: Prepare isolated SQLite database
+      shell: bash
+      run: |
+        cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features sqlite
+        export CREATEDATABASE_PATH="$(mktemp -d "$RUNNER_TEMP/geocode.XXXXXXXX")/ci.sqlite"
+        export DATABASE_URL="sqlite:$CREATEDATABASE_PATH"
+        sqlx database create
+        sqlx migrate run
+        echo "CREATEDATABASE_PATH=$CREATEDATABASE_PATH" >> "$GITHUB_ENV"
+        echo "DATABASE_URL=$DATABASE_URL" >> "$GITHUB_ENV"
+        rustc -Vv
+        node --version
+        npm --version
+        sqlx --version
+        pwsh --version
+        pkg-config --modversion gtk+-3.0 webkit2gtk-4.1 openssl
+
+    - name: Build and verify embedded assets
+      shell: pwsh
+      run: |
+        $output = "target/frontend-dist-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+        ./scripts/build-frontend-assets.ps1 -SkipCargoBuild -InstallDependencies -OutputRoot $output
+        node --test tests/frontend-compat.test.mjs tests/build-frontend-assets.test.mjs tests/frontend-vendor-assets.test.mjs tests/tile-manager-paths.test.mjs tests/tile-manager-ui.test.mjs
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $assets = (Resolve-Path -LiteralPath $output).Path
+        "GEOCODE_FRONTEND_DIST=$assets" | Add-Content -Path $env:GITHUB_ENV
+        $tauri = @{ build = @{ frontendDist = $assets } } | ConvertTo-Json -Compress
+        "TAURI_CONFIG=$tauri" | Add-Content -Path $env:GITHUB_ENV
+        $tauri | Set-Content -LiteralPath target/tauri-frontend-config.json -Encoding utf8
+
+    - name: Check renderer and import compatibility
+      shell: bash
+      run: |
+        cargo test --locked --manifest-path scripts/render-compatibility/Cargo.toml --target-dir target/render-identity-verification/tools
+        node scripts/check-render-compatibility.mjs --target x86_64-unknown-linux-gnu
+        cargo test --locked --release -j 2 --test render_golden --test standard_tile_render \
+          --test carto_tile_render --test tilegen_core_import_store -- --test-threads=1

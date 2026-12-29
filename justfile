@@ -1,5 +1,8 @@
 set shell := ["pwsh", "-NoProfile", "-Command"]
 
+npm_command := if os() == "windows" { "npm.cmd" } else { "npm" }
+binary_suffix := if os() == "windows" { ".exe" } else { "" }
+
 # Rust と Tauri に同じ埋め込み資材を渡す。
 export GEOCODE_FRONTEND_DIST := 'target/frontend-dist'
 export TAURI_CONFIG := '{"build":{"frontendDist":"' + GEOCODE_FRONTEND_DIST + '"}}'
@@ -15,8 +18,8 @@ default:
 
 # 指定したフロントエンドを整形してテストする
 ui $project:
-    npm.cmd --prefix "src_frontend/$env:project" run format
-    npm.cmd --prefix "src_frontend/$env:project" run {{ if project == "template-scripts" { "test" } else { "test:run" } }}
+    {{npm_command}} --prefix "src_frontend/$env:project" run format
+    {{npm_command}} --prefix "src_frontend/$env:project" run {{ if project == "template-scripts" { "test" } else { "test:run" } }}
 
 # PC、管理、モバイル、テンプレートの順に整形してテストする
 frontends: (ui "frontend") (ui "frontend-admin") (ui "frontend-mobile") (ui "template-scripts")
@@ -39,4 +42,4 @@ verify: frontends backend build
 
 # 検証に成功したら Tauri デスクトップアプリを起動する
 dev: verify
-    & (Join-Path $env:CARGO_TARGET_DIR 'release/geocode_web_single.exe')
+    & (Join-Path $env:CARGO_TARGET_DIR 'release/geocode_web_single{{binary_suffix}}')

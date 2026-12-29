@@ -1,32 +1,43 @@
 {
-  "format": 1,
+  "format": 2,
   "series": "roads-soft-math-raster-v1",
-  "description": "固定基準画像と投影・LOD回帰で認定するWindows x64の取り込み・描画構成。ビルド来歴と世代は独立する。",
-  "compilers": [
-    "rustc 1.99.1 (58cf8f9c3 2026-10-13)"
-  ],
-  "targets": [
-    "x86_64-pc-windows-msvc"
-  ],
-  "opt_levels": [
-    "0",
-    "3"
-  ],
-  "target_feature_sets": [
-    [
-      "cmpxchg16b",
-      "fxsr",
-      "sse",
-      "sse2",
-      "sse3"
-    ]
-  ],
-  "rustflag_sets": [
-    []
-  ],
-  "application_feature_sets": [
-    []
-  ],
+  "description": "固定基準画像と投影・LOD回帰で認定する取り込み・描画構成。ビルド来歴と世代は独立する。",
+  "configurations": {
+    "x86_64-pc-windows-msvc": {
+      "compiler": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+      "opt_levels": [
+        "0",
+        "3"
+      ],
+      "target_features": [
+        "cmpxchg16b",
+        "fxsr",
+        "sse",
+        "sse2",
+        "sse3"
+      ],
+      "rustflags": [],
+      "application_features": [],
+      "compiler_wrapper": false,
+      "dependency_fingerprint": "288a4b2956749ee38ad3b887df21f28d841abe3f67f39f9a2c6730af657ea5ba"
+    },
+    "x86_64-unknown-linux-gnu": {
+      "compiler": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+      "opt_levels": [
+        "0",
+        "3"
+      ],
+      "target_features": [
+        "fxsr",
+        "sse",
+        "sse2"
+      ],
+      "rustflags": [],
+      "application_features": [],
+      "compiler_wrapper": false,
+      "dependency_fingerprint": "77c1c749d0ddc9b380bdcd051be28ac470dd880ca860f16c7d4d52d8fcbc7aa1"
+    }
+  },
   "dependency_roots": [
     "tiny-skia",
     "libm",
@@ -37,37 +48,47 @@
     "protobuf",
     "flate2"
   ],
-  "dependency_fingerprint": "288a4b2956749ee38ad3b887df21f28d841abe3f67f39f9a2c6730af657ea5ba",
   "validation_reference": "tests/fixtures/render-golden/manifest.json",
   "standard": {
-    "format": 1,
+    "format": 2,
     "series": "standard-terrain-soft-math-v1",
-    "description": "標準地図の依存と数値演算・描画を道路系列から独立して認定する。初期基準画像と回帰試験の確認後に認定指紋を記録する。",
-    "compilers": [
-      "rustc 1.99.1 (58cf8f9c3 2026-10-13)"
-    ],
-    "targets": [
-      "x86_64-pc-windows-msvc"
-    ],
-    "opt_levels": [
-      "0",
-      "3"
-    ],
-    "target_feature_sets": [
-      [
-        "cmpxchg16b",
-        "fxsr",
-        "sse",
-        "sse2",
-        "sse3"
-      ]
-    ],
-    "rustflag_sets": [
-      []
-    ],
-    "application_feature_sets": [
-      []
-    ],
+    "description": "標準地図の依存と数値演算・描画を道路系列から独立して認定する。",
+    "configurations": {
+      "x86_64-pc-windows-msvc": {
+        "compiler": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+        "opt_levels": [
+          "0",
+          "3"
+        ],
+        "target_features": [
+          "cmpxchg16b",
+          "fxsr",
+          "sse",
+          "sse2",
+          "sse3"
+        ],
+        "rustflags": [],
+        "application_features": [],
+        "compiler_wrapper": false,
+        "dependency_fingerprint": "cdf13d4ddcc8750c9535097642e7fc850f6efbf78b885f59f80678a81e6701c9"
+      },
+      "x86_64-unknown-linux-gnu": {
+        "compiler": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+        "opt_levels": [
+          "0",
+          "3"
+        ],
+        "target_features": [
+          "fxsr",
+          "sse",
+          "sse2"
+        ],
+        "rustflags": [],
+        "application_features": [],
+        "compiler_wrapper": false,
+        "dependency_fingerprint": "daa642d972888c0f8f6850763ab7d2ab51d414d77538d9d56ec099a7c1d60f15"
+      }
+    },
     "dependency_roots": [
       "tiny-skia",
       "libm",
@@ -80,38 +101,48 @@
       "quick-xml",
       "crc32fast"
     ],
-    "dependency_fingerprint": "cdf13d4ddcc8750c9535097642e7fc850f6efbf78b885f59f80678a81e6701c9",
     "validation_reference": "tests/fixtures/standard-render-golden/manifest.json"
   },
   "osm": {
-    "format": 1,
+    "format": 2,
     "series": "osm-label-soft-math-v1",
-    "description": "固定フォント・名称配置・OSM標準風描画を独立して確認するWindows x64系列。",
-    "compilers": [
-      "rustc 1.99.1 (58cf8f9c3 2026-10-13)"
-    ],
-    "targets": [
-      "x86_64-pc-windows-msvc"
-    ],
-    "opt_levels": [
-      "0",
-      "3"
-    ],
-    "target_feature_sets": [
-      [
-        "cmpxchg16b",
-        "fxsr",
-        "sse",
-        "sse2",
-        "sse3"
-      ]
-    ],
-    "rustflag_sets": [
-      []
-    ],
-    "application_feature_sets": [
-      []
-    ],
+    "description": "固定フォント・名称配置・OSM標準風描画を独立して確認する。",
+    "configurations": {
+      "x86_64-pc-windows-msvc": {
+        "compiler": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+        "opt_levels": [
+          "0",
+          "3"
+        ],
+        "target_features": [
+          "cmpxchg16b",
+          "fxsr",
+          "sse",
+          "sse2",
+          "sse3"
+        ],
+        "rustflags": [],
+        "application_features": [],
+        "compiler_wrapper": false,
+        "dependency_fingerprint": "11fee4d4a7961c22bbbe1c60b02789112e7364767c3bea9667adcd43f077c523"
+      },
+      "x86_64-unknown-linux-gnu": {
+        "compiler": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+        "opt_levels": [
+          "0",
+          "3"
+        ],
+        "target_features": [
+          "fxsr",
+          "sse",
+          "sse2"
+        ],
+        "rustflags": [],
+        "application_features": [],
+        "compiler_wrapper": false,
+        "dependency_fingerprint": "2cabc8d2201f28c5bf906bb63ec40c2a0a4a1003603ee2b202bae58f9dbb16cc"
+      }
+    },
     "dependency_roots": [
       "tiny-skia",
       "libm",
@@ -127,7 +158,6 @@
       "skrifa",
       "unicode-segmentation"
     ],
-    "dependency_fingerprint": "11fee4d4a7961c22bbbe1c60b02789112e7364767c3bea9667adcd43f077c523",
     "validation_reference": "tests/fixtures/carto-render-golden/manifest.json",
     "font_sha256": "68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5"
   }

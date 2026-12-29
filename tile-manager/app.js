@@ -696,6 +696,7 @@
     const storageRequest = request => nativeInvoke('tile_manager_storage', { request });
     const storageInput = key => $('storage-' + key);
     let storageInfo = null, storageRead = 0, storageRevision = 0, storageLoading = false, storageBusy = '';
+    let checkedStorage = null;
 
     function joinedPath(root, leaf) {
       const separator = root.includes('\\') ? '\\' : '/';
@@ -721,6 +722,7 @@
       }
     }
     function resetStorageInputs() {
+      checkedStorage = null;
       const paths = storageInfo.current;
       setPath(storageInput('database'), paths.database);
       setPath(storageInput('tiles'), tilesRoot(paths));
@@ -782,6 +784,7 @@
       }
     }
     for (const key of storageFields) storageInput(key).addEventListener('input', () => {
+      if (['database', 'tiles', 'catalog'].includes(key)) checkedStorage = null;
       if (key === 'tiles') updateTileInputs();
       if (Object.hasOwn(tileDirectories, key)) {
         if (storageInput(key).value) customDirectories.add(key); else customDirectories.delete(key);
@@ -835,9 +838,12 @@
         const request = { action };
         if (action === 'apply' || action === 'check') request.selection = readStorageSelection();
         if (action === 'apply' || action === 'initialize_catalog') request.expected = storageInfo.expected;
+        if (action === 'apply' && checkedStorage) request.expected = checkedStorage;
         const result = await storageRequest(request);
         if (action === 'check' && revision !== storageRevision) return;
         if (action === 'check' || result.state === 'needs_files') {
+          // Unix では確認した本体・管理 DB の置換も保存直前に照合する。
+          if (result.checked_against === storageInfo.expected) checkedStorage = result.expected;
           showStorageFiles(result.maps);
           const missing = result.maps.filter(map => map.error).length;
           setText('storage-status', missing ? '完成DBを確認できない地図が' + missing + '件あります。該当する地図のファイルを選んでください。'

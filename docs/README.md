@@ -47,6 +47,8 @@ GeoCode-Web-Singleの主要機能について、利用手順、現在の処理�
 
 サーバ構築・起動・ビルドは[ルートREADME](../README.md)、構成・DB・APIの全体像は[全体仕様](../SPECIFICATION.md)を参照する。フロントエンドの開発・配布は[フロントエンド全体構成](../src_frontend/SPECIFICATION.md)にまとめる。
 
+[Ubuntu Desktop（x86_64）対応の実装計画](plans/UBUNTU_DESKTOP_SUPPORT_PLAN.md)と[実装・検証記録](plans/UBUNTU_DESKTOP_SUPPORT_PROGRESS.md)に、Windows 版の互換性、タイル生成の認定、配布前の受入条件と検証結果をまとめる。現在の正式サポートは Windows のみ。
+
 移植の段階と受入条件は[OSMタイル生成機能の本体移植計画](plans/OSM_TILE_INTEGRATION_PLAN.md)を参照する。現行の利用手順は[ローカル地図](LOCAL_TILES.md)を参照し、計画と実施済み検証を区別する。
 
 タイル管理情報は本体DBから独立したSQLiteへ保存する。[DB分離計画](plans/LOCAL_TILE_CATALOG_DB_SPLIT_PLAN.md)と[実装・検証記録](plans/LOCAL_TILE_CATALOG_DB_SPLIT_PROGRESS.md)を参照する。

@@ -114,6 +114,35 @@ HTTP試験はローカルの模擬サーバーと、プロキシを使用しな�
 
 `cargo clippy` には既存コード由来の警告が残っているため、導入・全体解消は別途段階的に進める想定です。テストコードは現状、整備が進んでいるとは言えませんが、整備を行う方針です。
 
+### Ubuntu Desktop 24.04 x86_64 での検証
+
+現在の正式サポートは Windows です。Ubuntu の[実装計画](docs/plans/UBUNTU_DESKTOP_SUPPORT_PLAN.md)と[実装・検証記録](docs/plans/UBUNTU_DESKTOP_SUPPORT_PROGRESS.md)に受入範囲をまとめています。作業用の新しいチェックアウトを使い、既存の設定や本体 DB は持ち込まないでください。
+
+Rust 1.99.1、Node 24、PowerShell 7、SQLx CLI 0.9.1、Tauri CLI 2.13.1 と [Ubuntu の準備手順](.github/actions/prepare-ubuntu/action.yml)にある開発パッケージを用意します。以下はリポジトリのルートで Bash から実行します。
+
+```bash
+set -euo pipefail
+export VITE_IP_ADDRESS="" VITE_ASSET_PATH=/assets/
+mkdir -p target
+run=$(mktemp -d "$PWD/target/ubuntu.XXXXXXXX")
+export CREATEDATABASE_PATH="$run/ci.sqlite"
+export DATABASE_URL="sqlite:$CREATEDATABASE_PATH"
+sqlx database create
+sqlx migrate run
+pwsh -NoProfile -File scripts/build-frontend-assets.ps1 -SkipCargoBuild -InstallDependencies -OutputRoot "$run/dist"
+export GEOCODE_FRONTEND_DIST="$run/dist"
+export TAURI_CONFIG="$(node -p 'JSON.stringify({build:{frontendDist:process.env.GEOCODE_FRONTEND_DIST}})')"
+printf '%s\n' "$TAURI_CONFIG" > "$run/tauri-assets.json"
+node scripts/check-render-compatibility.mjs --target x86_64-unknown-linux-gnu
+cargo fmt --check
+cargo check --locked --all-targets -j 2
+cargo test --locked -j 2 --no-fail-fast -- --test-threads=1
+cargo tauri build --config "$run/tauri-assets.json" --bundles deb -- --locked
+bash scripts/verify-ubuntu-binary.sh target/release/geocode_web_single
+```
+
+描画の確認記録は Windows と Linux の対象別です。共通部分を変更した場合は両方の回帰試験と記録更新を行います。導入後は `bash scripts/verify-ubuntu-binary.sh /usr/bin/geocode_web_single` でも確認します。旧版との比較には `GEOCODE_TEST_BASELINE_EXE` で旧版の絶対パスを渡せます。配布候補の導入・画面試験には専用環境を使い、[仮想画面での検査](tests/ubuntu-desktop-smoke.py) と通常のデスクトップでの受入を分けます。
+
 ## プルリクエスト
 
 - PR は許可済みユーザーからのみ受け付けます
