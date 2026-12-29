@@ -82,7 +82,9 @@ impl Osrm {
         static OSRM: LazyLock<Arc<Osrm>> = LazyLock::new(|| {
             Arc::new(Osrm::new(
                 UpstreamPolicy::from_env(),
-                std::env::var("OSRM_ENCRYPTION_KEY").ok().as_deref(),
+                crate::config::runtime::value("OSRM_ENCRYPTION_KEY")
+                    .ok()
+                    .as_deref(),
             ))
         });
         Arc::clone(&OSRM)

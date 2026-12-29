@@ -63,28 +63,30 @@ pub struct CameraConfig {
 impl CameraConfig {
     pub fn from_env() -> Self {
         Self {
-            provider: std::env::var("CAMERA_TURN_PROVIDER").unwrap_or_default(),
-            cloudflare_key_id: std::env::var("CAMERA_CLOUDFLARE_TURN_KEY_ID").unwrap_or_default(),
-            cloudflare_api_token: std::env::var("CAMERA_CLOUDFLARE_TURN_API_TOKEN")
+            provider: crate::config::runtime::value("CAMERA_TURN_PROVIDER").unwrap_or_default(),
+            cloudflare_key_id: crate::config::runtime::value("CAMERA_CLOUDFLARE_TURN_KEY_ID")
+                .unwrap_or_default(),
+            cloudflare_api_token: crate::config::runtime::value("CAMERA_CLOUDFLARE_TURN_API_TOKEN")
                 .unwrap_or_default(),
             cloudflare_turn_client: CloudflareTurnClient::default(),
-            enabled: std::env::var("CAMERA_SHARING_ENABLED").as_deref() == Ok("true"),
-            urls: std::env::var("CAMERA_TURN_URLS")
+            enabled: crate::config::runtime::value("CAMERA_SHARING_ENABLED").as_deref()
+                == Ok("true"),
+            urls: crate::config::runtime::value("CAMERA_TURN_URLS")
                 .unwrap_or_default()
                 .split(',')
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
                 .collect(),
-            secret: std::env::var("CAMERA_TURN_SECRET").unwrap_or_default(),
-            stun_urls: std::env::var("CAMERA_STUN_URLS")
+            secret: crate::config::runtime::value("CAMERA_TURN_SECRET").unwrap_or_default(),
+            stun_urls: crate::config::runtime::value("CAMERA_STUN_URLS")
                 .unwrap_or_default()
                 .split(',')
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
                 .collect(),
-            relay_only: std::env::var("CAMERA_RELAY_ONLY").as_deref() == Ok("true"),
+            relay_only: crate::config::runtime::value("CAMERA_RELAY_ONLY").as_deref() == Ok("true"),
         }
     }
     pub fn available(&self) -> bool {

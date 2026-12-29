@@ -198,9 +198,139 @@ async fn tile_manager_pick_path(
             .map_err(|e| e.to_string())?;
         receive.await.map_err(|e| e.to_string())?
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let manager = window.clone();
+        // GTK のオブジェクトはメインスレッド内だけで扱い、応答待ちもイベントループを止めない。
+        window
+            .run_on_main_thread(move || {
+                gtk::glib::MainContext::default().spawn_local(async move {
+                    let _ = send.send(linux_picker::pick(&manager, &kind).await);
+                });
+            })
+            .map_err(super::message)?;
+        receive.await.map_err(super::message)?
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         Err("ファイルの絶対パスを入力してください。".into())
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux_picker {
+    use gtk::{FileChooserAction, FileChooserNative, FileFilter, ResponseType, prelude::*};
+    use std::path::PathBuf;
+
+    fn options(kind: &str) -> (FileChooserAction, &'static str, &'static [&'static str]) {
+        use FileChooserAction::{Open, SelectFolder};
+        match kind {
+            "pbf" => (Open, "OSM PBF", &["*.pbf", "*.PBF"]),
+            "landmask" => (Open, "陸域 Shapefile", &["*.shp", "*.SHP"]),
+            "database" => (
+                Open,
+                "SQLite データベース",
+                &[
+                    "*.sqlite",
+                    "*.sqlite3",
+                    "*.db",
+                    "*.SQLITE",
+                    "*.SQLITE3",
+                    "*.DB",
+                ],
+            ),
+            "elevation" => (SelectFolder, "標高資料のフォルダー", &[]),
+            _ => (SelectFolder, "フォルダーの選択", &[]),
+        }
+    }
+
+    fn selection(response: ResponseType, path: Option<PathBuf>) -> Result<Option<String>, String> {
+        if response != ResponseType::Accept {
+            return Ok(None);
+        }
+        let path = path
+            .filter(|p| p.is_absolute())
+            .ok_or("ローカルの絶対パスを取得できませんでした。")?;
+        // 表現できない文字を置換すると別のファイルを指す可能性がある。
+        let path = path
+            .into_os_string()
+            .into_string()
+            .map_err(|_| "UTF-8で表現できるパスを選択してください。")?;
+        Ok(Some(path))
+    }
+
+    pub(super) async fn pick(
+        window: &tauri::WebviewWindow,
+        kind: &str,
+    ) -> Result<Option<String>, String> {
+        let parent = window.gtk_window().map_err(|e| e.to_string())?;
+        let (action, title, patterns) = options(kind);
+        let dialog = FileChooserNative::new(
+            Some(title),
+            Some(&parent),
+            action,
+            Some("選択"),
+            Some("キャンセル"),
+        );
+        dialog.set_modal(true);
+        dialog.set_local_only(true);
+        if !patterns.is_empty() {
+            let filter = FileFilter::new();
+            filter.set_name(Some(title));
+            for pattern in patterns {
+                filter.add_pattern(pattern);
+            }
+            dialog.add_filter(filter);
+            let all = FileFilter::new();
+            all.set_name(Some("すべてのファイル"));
+            all.add_pattern("*");
+            dialog.add_filter(all);
+        }
+        let response = dialog.run_future().await;
+        let result = selection(response, dialog.filename());
+        dialog.destroy();
+        result
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+        #[test]
+        fn match_file_filters_and_folder_modes_without_a_display() {
+            for (kind, pattern) in [
+                ("pbf", "*.pbf"),
+                ("landmask", "*.shp"),
+                ("database", "*.sqlite"),
+                ("database", "*.sqlite3"),
+                ("database", "*.db"),
+            ] {
+                let (action, _, patterns) = options(kind);
+                assert_eq!(action, FileChooserAction::Open);
+                assert!(patterns.contains(&pattern));
+            }
+            for kind in ["folder", "elevation"] {
+                let (action, _, patterns) = options(kind);
+                assert_eq!(action, FileChooserAction::SelectFolder);
+                assert!(patterns.is_empty());
+            }
+        }
+
+        #[test]
+        fn keep_absolute_paths_intact_and_ignore_stale_selection_after_cancel() {
+            let path = "/tmp/資料 1/道路%20#1.osm.pbf";
+            let selected = selection(ResponseType::Accept, Some(path.into())).unwrap();
+            assert_eq!(selected.as_deref(), Some(path));
+            for response in [ResponseType::Cancel, ResponseType::DeleteEvent] {
+                assert_eq!(selection(response, Some(path.into())).unwrap(), None);
+            }
+            assert!(selection(ResponseType::Accept, None).is_err());
+            assert!(selection(ResponseType::Accept, Some("relative".into())).is_err());
+            let invalid = OsString::from_vec(vec![b'/', 0xff]);
+            assert!(selection(ResponseType::Accept, Some(invalid.into())).is_err());
+        }
     }
 }
 

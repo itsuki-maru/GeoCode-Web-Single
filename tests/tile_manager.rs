@@ -1,7 +1,7 @@
 //! 専用管理画面のbackendを、利用者データに触れず隔離設定で検証する。
 #[path = "standard_tile_fixture/mod.rs"]
 mod fixture;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[path = "support/worker_cleanup.rs"]
 mod worker_cleanup;
 
@@ -11,7 +11,7 @@ use geocode_web_single::{
 };
 use serde_json::{Value, json};
 use std::path::Path;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::time::{Duration, Instant};
 
 fn form() -> SetupForm {
@@ -80,7 +80,6 @@ async fn keep_configuration_database_and_generation_ownership_unchanged_after_in
     );
 }
 
-#[cfg(windows)]
 #[tokio::test]
 async fn use_independent_databases_after_a_drive_move_or_a_same_path_replacement() {
     use geocode_web_single::local_tiles::catalog::rebind::storage;
@@ -144,7 +143,6 @@ async fn use_independent_databases_after_a_drive_move_or_a_same_path_replacement
     assert!(!local.join("tiles").exists());
 }
 
-#[cfg(windows)]
 #[tokio::test]
 async fn invalid_or_missing_selected_files_leave_settings_and_existing_databases_intact() {
     use geocode_web_single::local_tiles::catalog::rebind::storage;
@@ -190,7 +188,50 @@ async fn invalid_or_missing_selected_files_leave_settings_and_existing_databases
     assert_eq!(fs::read(&unrelated).unwrap(), unrelated_before);
 }
 
-#[cfg(windows)]
+#[cfg(unix)]
+#[tokio::test]
+async fn request_reselection_of_windows_dataset_paths_without_rewriting_them() {
+    use geocode_web_single::local_tiles::catalog::rebind::storage;
+    use std::fs;
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("設定.json");
+    setup::initialize(&config, form()).await.unwrap();
+    let settings = geocode_web_single::init::read_env_json_readonly(&config).unwrap();
+    let saved = r"one\data.sqlite";
+    let catalog = &settings.tile_catalog_database_path;
+    rusqlite::Connection::open(catalog).unwrap().execute(
+        "INSERT INTO local_tile_datasets VALUES ('one', '道路', 'managed', ?, 'key', '{}', '2026', FALSE)",
+        [saved],
+    ).unwrap();
+    let before = fs::read(&config).unwrap();
+    let request = json!({"action":"check","selection":{}});
+    let status = storage::run(&config, serde_json::from_value(request).unwrap()).unwrap();
+    assert_eq!(status["state"], "needs_files");
+    assert_eq!(status["maps"][0]["path"], saved);
+    assert!(
+        status["maps"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("Windows")
+    );
+    assert!(!Path::new(&settings.tile_dataset_path).join(saved).exists());
+    assert!(
+        !Path::new(&settings.tile_dataset_path)
+            .join("one/data.sqlite")
+            .exists()
+    );
+    assert_eq!(fs::read(&config).unwrap(), before);
+    let stored: String = rusqlite::Connection::open(catalog)
+        .unwrap()
+        .query_row(
+            "SELECT database_path FROM local_tile_datasets WHERE id='one'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, saved);
+}
+
 #[tokio::test]
 async fn create_a_catalog_only_after_explicitly_choosing_an_empty_location() {
     use geocode_web_single::local_tiles::catalog::rebind::storage;
@@ -224,7 +265,7 @@ async fn create_a_catalog_only_after_explicitly_choosing_an_empty_location() {
     assert!(manager.snapshot().await.unwrap()["error"].is_null());
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 async fn terminal(manager: &Manager, request_id: &str) -> Value {
     tokio::time::timeout(Duration::from_secs(90), async {
         loop {
@@ -280,9 +321,9 @@ async fn prepare_isolated_fixtures_for_manual_gui_verification() {
     std::fs::write(root.join("fixture.json"), serde_json::to_vec_pretty(&json!({"config_path":config_path,"input":input,"dem":dem,"snapshot":manager.snapshot().await.unwrap()})).unwrap()).unwrap();
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
-#[ignore = "Windowsの所有process handleで回収。GEOCODE_TILE_MANAGER_TEST_EXEに生成認定済みexeを指定して別プロセス経路を検証"]
+#[ignore = "所有ハンドルまたはpidfdで回収。GEOCODE_TILE_MANAGER_TEST_EXEに生成認定済みexeを指定して別プロセス経路を検証"]
 async fn complete_independent_worker_jobs_after_dropping_the_manager_and_support_reconnect_cancel_and_resume()
  {
     let exe = std::path::PathBuf::from(
@@ -354,7 +395,7 @@ async fn complete_independent_worker_jobs_after_dropping_the_manager_and_support
     cleanup.finish().unwrap();
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 async fn routing_worker_reconnects_and_publishes_only_complete_generations() {
     let exe = std::env::var_os("GEOCODE_TILE_MANAGER_TEST_EXE")
@@ -401,6 +442,10 @@ async fn routing_worker_reconnects_and_publishes_only_complete_generations() {
     };
     let path = manager.query("route_search", route(&id)).await.unwrap();
     assert!(path["distance_m"].as_f64().unwrap() > 100.);
+    let mut foot = route(&id);
+    foot["mode"] = json!("foot");
+    let walk = manager.query("route_search", foot).await.unwrap();
+    assert!(walk["distance_m"].as_f64().unwrap() > 100.);
     let second_id = uuid::Uuid::new_v4().to_string();
     cleanup
         .submit(&manager, "route_build", payload.clone(), second_id.clone())
@@ -441,9 +486,10 @@ async fn routing_worker_reconnects_and_publishes_only_complete_generations() {
     cleanup.finish().unwrap();
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[tokio::test]
 async fn worker_cleanup_reaps_owned_processes_after_panic_and_timeout() {
+    #[cfg(windows)]
     use std::os::windows::process::CommandExt;
     use std::process::{Child, Command, Stdio};
     const CHILD: &str = "GEOCODE_WORKER_CLEANUP_TEST_CHILD";
@@ -472,8 +518,11 @@ async fn worker_cleanup_reaps_owned_processes_after_panic_and_timeout() {
         let fixture = tempfile::tempdir().unwrap();
         let ready = fixture.path().join("child-ready");
         let before = worker_cleanup::process_clock();
+        let mut command = Command::new(&executable);
+        #[cfg(windows)]
+        command.creation_flags(0x08000000);
         let mut child = TestChild(
-            Command::new(&executable)
+            command
                 .args([
                     "--exact",
                     "worker_cleanup_reaps_owned_processes_after_panic_and_timeout",
@@ -484,7 +533,6 @@ async fn worker_cleanup_reaps_owned_processes_after_panic_and_timeout() {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .creation_flags(0x08000000)
                 .spawn()
                 .unwrap(),
         );

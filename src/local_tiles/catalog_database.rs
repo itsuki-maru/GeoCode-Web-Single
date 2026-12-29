@@ -196,9 +196,12 @@ impl TileCatalog {
         })
         .await
         .map_err(message)??;
-        let pool = SqlitePoolOptions::new()
+        let builder = SqlitePoolOptions::new()
             .max_connections(4)
-            .acquire_timeout(Duration::from_secs(5))
+            .acquire_timeout(Duration::from_secs(5));
+        #[cfg(unix)]
+        let builder = crate::db::usage::protect_pool(builder, &path, access == Access::Writer)?;
+        let pool = builder
             .connect_with(
                 SqliteConnectOptions::new()
                     .filename(&path)
@@ -375,41 +378,62 @@ fn handle_identity(file: &File) -> Result<FileIdentity, String> {
     })
 }
 
+// Windows は削除共有を禁止したハンドルを保持する。Unix は別の FD を
+// 閉じると同一プロセスの SQLite ロックが解除され得るため stat だけを使う。
+#[cfg(windows)]
+type CatalogFile = File;
 #[cfg(unix)]
-fn handle_identity(file: &File) -> Result<FileIdentity, String> {
+type CatalogFile = fs::Metadata;
+
+#[cfg(unix)]
+fn handle_identity(metadata: &CatalogFile) -> Result<FileIdentity, String> {
     use std::os::unix::fs::MetadataExt;
-    let metadata = file.metadata().map_err(message)?;
     Ok(FileIdentity {
         id: format!("unix:{}:{}", metadata.dev(), metadata.ino()),
         links: metadata.nlink(),
     })
 }
 
+fn path_identity(path: &Path) -> Result<FileIdentity, String> {
+    #[cfg(windows)]
+    let file = File::open(path).map_err(message)?;
+    #[cfg(unix)]
+    let file = fs::metadata(path).map_err(message)?;
+    handle_identity(&file)
+}
+
 // 旧版の署名付き移設記録を検証するときだけ、識別子を必須とする。
 fn file_identity(path: &Path) -> Result<FileIdentity, String> {
-    let info = handle_identity(&File::open(path).map_err(message)?)?;
+    let info = path_identity(path)?;
     if info.id.is_empty() {
         return Err("この媒体では旧版の移設記録に必要なファイル識別子を取得できません。".into());
     }
     Ok(info)
 }
 
-fn open_catalog_file(path: &Path) -> Result<File, String> {
-    if !fs::metadata(path).map_err(message)?.is_file() {
+fn open_catalog_file(path: &Path) -> Result<CatalogFile, String> {
+    #[cfg(windows)]
+    let metadata = fs::metadata(path).map_err(message)?;
+    #[cfg(unix)]
+    let metadata = fs::symlink_metadata(path).map_err(message)?;
+    if !metadata.is_file() {
         return Err(format!(
             "タイル管理DBの保存先が通常のファイルではありません。「データの保存先」で選び直してください。 {}",
             path.display()
         ));
     }
-    let mut options = OpenOptions::new();
-    options.read(true);
+    #[cfg(unix)]
+    let file = metadata;
     #[cfg(windows)]
-    {
+    let file = {
         use std::os::windows::fs::OpenOptionsExt;
         use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
-        options.share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0);
-    }
-    let file = options.open(path).map_err(message)?;
+        OpenOptions::new()
+            .read(true)
+            .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0)
+            .open(path)
+            .map_err(message)?
+    };
     if handle_identity(&file)?.links > 1 {
         return Err(
             "タイル管理DBのhard linkを使用できません。独立したファイルを指定してください。".into(),
@@ -418,7 +442,7 @@ fn open_catalog_file(path: &Path) -> Result<File, String> {
     Ok(file)
 }
 
-fn same_open_file(file: &File, path: &Path) -> Result<bool, String> {
+fn same_open_file(file: &CatalogFile, path: &Path) -> Result<bool, String> {
     let previous = handle_identity(file)?;
     let current = handle_identity(&open_catalog_file(path)?)?;
     Ok(previous.id.is_empty() || current.id.is_empty() || previous.id == current.id)
@@ -606,7 +630,7 @@ fn prepare(
     roots: &[PathBuf],
     app_path: &str,
     allow_create: bool,
-) -> Result<(PathBuf, File), String> {
+) -> Result<(PathBuf, CatalogFile), String> {
     validate_filename(configured)?;
     if !allow_create && !configured.try_exists().map_err(message)? {
         return Err(missing_catalog_message(configured));
@@ -698,7 +722,7 @@ fn prepare(
     let app_id = if app_path.as_os_str().is_empty() {
         String::new()
     } else {
-        handle_identity(&File::open(&app_path).map_err(message)?)?.id
+        path_identity(&app_path)?.id
     };
     tx.execute(
         r#"

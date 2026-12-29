@@ -669,6 +669,13 @@ async fn open_application_database(
     {
         return Err(Error::Protocol("設定JSONの本体DBと接続URLが別のファイルを指しています。「データの保存先」で選び直してください。".into()));
     }
+    #[cfg(unix)]
+    let pool =
+        super::usage::protect_pool(sqlx::sqlite::SqlitePoolOptions::new(), path, allow_upgrade)
+            .map_err(Error::Protocol)?
+            .connect_with(options)
+            .await?;
+    #[cfg(not(unix))]
     let pool = SqlitePool::connect_with(options).await?;
     if let Err(error) = validate_schema_versions(&pool, allow_upgrade).await {
         pool.close().await;

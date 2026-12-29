@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
@@ -29,6 +29,31 @@ function marker(output, owner = workspace) {
   mkdirSync(output, { recursive: true });
   writeFileSync(join(output, '.geocode-frontend-output.json'), JSON.stringify({ kind: 'geocode-web-single-frontend-output', workspace: owner }));
 }
+
+test('クリーンビルドではPC版の型検査前に全構成の依存が揃う', { skip: !available }, () => {
+  const base = fixture();
+  try {
+    mkdirSync(join(base, 'scripts'));
+    copyFileSync(wrapper, join(base, 'scripts', 'build-frontend-assets.ps1'));
+    const apps = ['frontend', 'frontend-mobile', 'frontend-admin', 'template-scripts'];
+    for (const app of apps) mkdirSync(join(base, 'src_frontend', app), { recursive: true });
+    // 隔離した空プロジェクトで npm 呼出しを記録し、最初の型検査で停止する。
+    const result = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', `
+      function npm {
+        Write-Output "$(Split-Path -Leaf (Get-Location)) $args"
+        if ($args[0] -eq 'run') { throw 'test-stop' }
+        $global:LASTEXITCODE = 0
+      }
+      try { ./scripts/build-frontend-assets.ps1 -SkipCargoBuild }
+      catch { if ($_.Exception.Message -ne 'test-stop') { throw } }
+      exit 0
+    `], { cwd: base, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.trim().split(/\r?\n/), [
+      ...apps.map(app => app + ' ci'), 'frontend run type-check',
+    ]);
+  } finally { cleanup(base); }
+});
 
 test('3Dビューア両形式のHTML・JS・CSSと一覧アイコンの欠落を検出する', { skip: !available }, () => {
   const base = fixture();

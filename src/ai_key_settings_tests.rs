@@ -1,6 +1,7 @@
-use super::apply_env_vars;
+use super::initialize_settings;
 use axum::{Extension, body::to_bytes, http::StatusCode, response::IntoResponse};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use geocode_web_single::config::runtime::value as setting;
 use geocode_web_single::{
     ai::settings::{self, AiSettingsInput},
     db::{create_user_with_master_layer, run_migrations},
@@ -53,7 +54,7 @@ fn startup_key_configuration_and_saved_credentials_survive_restart() {
         "restart" | "wrong_key" => {
             let configuration = read_env_json(&directory.to_path_buf()).unwrap();
             // 非同期ランタイムを作成する前の、単独の専用プロセスでだけ適用する。
-            unsafe { apply_env_vars(&configuration, "127.0.0.1:3000") };
+            initialize_settings(&configuration, "127.0.0.1:3000").unwrap();
             runtime().block_on(async {
                 let pool = open_pool(&configuration, false).await;
                 if case == "wrong_key" {
@@ -122,8 +123,8 @@ fn startup_key_configuration_and_saved_credentials_survive_restart() {
             assert_redacted(&format!("{configuration:?}"), &configuration);
             let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             assert!(saved["ai_encryption_key"].as_str() == Some(key));
-            unsafe { apply_env_vars(&configuration, "127.0.0.1:3000") };
-            assert!(std::env::var("AI_ENCRYPTION_KEY").unwrap() == key);
+            initialize_settings(&configuration, "127.0.0.1:3000").unwrap();
+            assert!(setting("AI_ENCRYPTION_KEY").unwrap() == key);
         },
         "generated" | "env_migration" | "env_precedence" => {
             let mut value = minimum_settings(directory);
@@ -155,8 +156,8 @@ fn startup_key_configuration_and_saved_credentials_survive_restart() {
             assert_redacted(&format!("{configuration:?}"), &configuration);
             let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             assert!(saved["ai_encryption_key"].as_str() == Some(key));
-            unsafe { apply_env_vars(&configuration, "127.0.0.1:3000") };
-            let effective = std::env::var("AI_ENCRYPTION_KEY").unwrap();
+            initialize_settings(&configuration, "127.0.0.1:3000").unwrap();
+            let effective = setting("AI_ENCRYPTION_KEY").unwrap();
             assert!(
                 effective
                     == if case == "env_precedence" {
@@ -374,7 +375,7 @@ fn assert_redacted(text: &str, configuration: &ApplicationInitSetup) {
             "JSON用の暗号鍵をレスポンスやDebugへ出さない"
         );
     }
-    if let Ok(key) = std::env::var("AI_ENCRYPTION_KEY") {
+    if let Ok(key) = setting("AI_ENCRYPTION_KEY") {
         assert!(
             !text.contains(&key),
             "有効な暗号鍵をレスポンスやDebugへ出さない"

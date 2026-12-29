@@ -1,10 +1,11 @@
-use super::apply_env_vars;
+use super::initialize_settings;
 use axum::{
     Router,
     body::{Body, to_bytes},
     http::{Method, Request, StatusCode, header},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use geocode_web_single::config::runtime::value as setting;
 use geocode_web_single::{
     auth::create_token,
     build_tera_extension,
@@ -148,12 +149,12 @@ fn exercise_startup(case: &str, directory: &Path) {
         assert!(!format!("{configuration:?}").contains(key));
     }
     // 他のテストと分離したプロセスで、ランタイムを作成する前に起動時と同じ設定を適用する。
-    unsafe { apply_env_vars(&configuration, "127.0.0.1:3000") };
+    initialize_settings(&configuration, "127.0.0.1:3000").unwrap();
     assert_eq!(
-        std::env::var("OSRM_ALLOWED_ORIGINS").unwrap(),
+        setting("OSRM_ALLOWED_ORIGINS").unwrap(),
         configuration.osrm_allowed_origins
     );
-    assert!(std::env::var("OSRM_ENCRYPTION_KEY").ok().as_deref() == Some(effective));
+    assert!(setting("OSRM_ENCRYPTION_KEY").ok().as_deref() == Some(effective));
     let create = matches!(case, "save" | "legacy-save");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

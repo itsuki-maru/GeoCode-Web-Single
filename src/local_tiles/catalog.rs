@@ -34,6 +34,10 @@ impl DatasetRecord {
     /// 本体管理の登録情報を、現在設定されているデータセット保存先からの相対位置で解決する。
     pub fn resolve_path(&self, dataset_root: &Path) -> Result<PathBuf, String> {
         let path = Path::new(&self.database_path);
+        #[cfg(unix)]
+        if crate::init::looks_like_windows_path(path) {
+            return Err("登録されたタイルDBがWindows形式のパスです。「データの保存先」で選び直してください。".into());
+        }
         match self.storage_kind.as_str() {
             "external" if path.is_absolute() => Ok(path.to_path_buf()),
             "managed"

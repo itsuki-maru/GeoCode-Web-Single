@@ -141,7 +141,7 @@ struct OriginsView {
 
 impl TileSettings {
     pub fn from_env() -> Self {
-        let cipher = std::env::var("TILE_SETTINGS_ENCRYPTION_KEY")
+        let cipher = crate::config::runtime::value("TILE_SETTINGS_ENCRYPTION_KEY")
             .ok()
             .and_then(|value| {
                 let cipher = ApiKeyCipher::from_base64(&value);

@@ -16,7 +16,11 @@ pub(super) struct UpstreamPolicy {
 
 impl UpstreamPolicy {
     pub(super) fn from_env() -> Self {
-        Self::new(std::env::var("OSRM_ALLOWED_ORIGINS").ok().as_deref())
+        Self::new(
+            crate::config::runtime::value("OSRM_ALLOWED_ORIGINS")
+                .ok()
+                .as_deref(),
+        )
     }
 
     pub(super) fn new(origins: Option<&str>) -> Self {

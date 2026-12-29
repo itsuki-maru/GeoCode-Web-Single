@@ -97,7 +97,7 @@ pub fn invalid(message: &str) -> AppError {
 }
 
 fn cipher() -> Result<LessSafeKey, AppError> {
-    let raw = std::env::var("AI_ENCRYPTION_KEY")
+    let raw = crate::config::runtime::value("AI_ENCRYPTION_KEY")
         .map_err(|_| invalid("AI設定の鍵保存にはAI_ENCRYPTION_KEYが必要です。"))?;
     cipher_from_base64(&raw)
 }

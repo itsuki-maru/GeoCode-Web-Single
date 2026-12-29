@@ -1,4 +1,4 @@
-//! Windowsの試験が受け付けたworkerだけを、所有handleで終了・回収する。
+//! 試験が受け付けたworkerだけを、所有するハンドルまたはpidfdで終了・回収する。
 use geocode_web_single::{
     init::read_env_json_readonly, local_tiles::config::LocalTileConfig, tile_manager::Manager,
 };
@@ -6,38 +6,59 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
-    ffi::{OsString, c_void},
     io::{self, Write},
-    mem::size_of,
-    os::windows::{
-        ffi::OsStringExt,
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    },
     path::{Path, PathBuf},
     process::Child,
     sync::mpsc,
     time::Duration,
 };
 
+#[cfg(target_os = "linux")]
+#[path = "worker_cleanup_linux.rs"]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::ProcessHandle;
+#[cfg(target_os = "linux")]
+pub use linux::process_clock;
+
+#[cfg(windows)]
+use std::{
+    ffi::{OsString, c_void},
+    mem::size_of,
+    os::windows::{
+        ffi::OsStringExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
+};
+
+#[cfg(windows)]
 type Handle = *mut c_void;
+#[cfg(windows)]
 const PROCESS_TERMINATE: u32 = 0x0001;
+#[cfg(windows)]
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+#[cfg(windows)]
 const SYNCHRONIZE: u32 = 0x0010_0000;
+#[cfg(windows)]
 const WAIT_OBJECT_0: u32 = 0;
+#[cfg(windows)]
 const WAIT_TIMEOUT: u32 = 258;
 
+#[cfg(windows)]
 #[repr(C)]
 #[derive(Default)]
 struct FileTime {
     low: u32,
     high: u32,
 }
+#[cfg(windows)]
 impl FileTime {
     fn ticks(&self) -> u64 {
         (u64::from(self.high) << 32) | u64::from(self.low)
     }
 }
 
+#[cfg(windows)]
 #[repr(C)]
 struct ProcessEntry {
     size: u32,
@@ -52,6 +73,7 @@ struct ProcessEntry {
     image: [u16; 260],
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     #[link_name = "OpenProcess"]
@@ -85,13 +107,16 @@ unsafe extern "system" {
     fn process32_next_w(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
 }
 
+#[cfg(windows)]
 pub fn process_clock() -> u64 {
     let mut time = FileTime::default();
     unsafe { get_system_time_precise_as_file_time(&mut time) };
     time.ticks()
 }
 
+#[cfg(windows)]
 struct ProcessHandle(OwnedHandle);
+#[cfg(windows)]
 impl ProcessHandle {
     fn capture(pid: u32, executable: &Path, before: u64, after: u64) -> io::Result<Option<Self>> {
         let raw = unsafe {
@@ -185,6 +210,7 @@ impl ProcessHandle {
     }
 }
 
+#[cfg(windows)]
 fn parent_pid(pid: u32) -> io::Result<u32> {
     let raw = unsafe { create_toolhelp32_snapshot(2, 0) }; // TH32CS_SNAPPROCESS
     if raw.is_null() || raw == -1_isize as Handle {

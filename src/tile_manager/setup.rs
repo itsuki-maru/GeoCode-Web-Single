@@ -4,7 +4,7 @@
 //! DB公開と設定公開の間で停止した場合は、receiptと内容hashが一致する自作DBだけを
 //! 次回の初期設定で回収する。設定が存在する場合は復旧も上書きも行わない。
 
-use crate::init::{SetupForm, build_env_settings, validate_setup_form};
+use crate::init::{SetupForm, build_env_settings, setup_directory_builder, validate_setup_form};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -54,7 +54,8 @@ async fn initialize_setup(
     validate_setup_form(&form)?;
     reject_existing_config(config_path)?;
     let parent = config_path.parent().ok_or("設定の保存先がありません。")?;
-    fs::create_dir_all(parent).map_err(message)?;
+    let directories = setup_directory_builder(true);
+    directories.create(parent).map_err(message)?;
     let parent = fs::canonicalize(parent).map_err(message)?;
     let config_path = parent.join(config_path.file_name().unwrap());
     let lock_path = parent.join(LOCK_FILE);
@@ -92,7 +93,9 @@ async fn initialize_setup(
                 .map_err(message)?;
             close_pool(&pool).await;
             crate::local_tiles::catalog::initialize_setup_catalog(&settings)?;
-            fs::create_dir_all(&settings.image_file_path).map_err(message)?;
+            directories
+                .create(&settings.image_file_path)
+                .map_err(message)?;
             staging_config
                 .persist_noclobber(&config_path)
                 .map_err(message)?
@@ -136,7 +139,9 @@ async fn initialize_setup(
     close_pool(&pool).await;
     prepared?;
     staging_database.as_file().sync_all().map_err(message)?;
-    fs::create_dir_all(&settings.image_file_path).map_err(message)?;
+    directories
+        .create(&settings.image_file_path)
+        .map_err(message)?;
 
     let pending = PendingSetup {
         version: 1,
@@ -307,9 +312,33 @@ mod tests {
     #[tokio::test]
     async fn initialize_database_and_admin_from_explicit_settings_at_custom_path() {
         let root = tempfile::tempdir().unwrap();
+        #[cfg(not(unix))]
         let path = root.path().join("日本語 空白").join("manager.json");
+        #[cfg(unix)]
+        let path = root.path().join("日本語 Maps %20 #?").join("manager.json");
         initialize(&path, form()).await.unwrap();
         let settings = crate::init::read_env_json_readonly(&path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let options = settings
+                .database_url
+                .parse::<SqliteConnectOptions>()
+                .unwrap();
+            let expected = path.parent().unwrap().join("geocode-web.sqlite");
+            assert_eq!(options.get_filename(), expected.as_path());
+            assert_eq!(settings.sqlite_database_path, expected);
+            assert!(expected.is_file());
+            for dir in [path.parent().unwrap(), Path::new(&settings.image_file_path)] {
+                assert_eq!(
+                    fs::metadata(dir).unwrap().permissions().mode() & 0o777,
+                    0o700
+                );
+            }
+            for file in [&path, &expected] {
+                assert_eq!(fs::metadata(file).unwrap().permissions().mode() & 0o077, 0);
+            }
+        }
         assert_eq!(settings.admin_username, "manager-admin");
         assert_eq!(settings.local_tile_workers, "4");
         assert!(Path::new(&settings.tile_catalog_database_path).is_file());

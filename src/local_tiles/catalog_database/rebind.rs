@@ -247,6 +247,8 @@ fn pin(path: &Path, freeze: bool) -> Result<Vec<File>> {
 }
 
 fn pin_components(path: &Path, freeze: bool) -> Result<Vec<File>> {
+    #[cfg(not(windows))]
+    let _ = freeze;
     #[cfg(windows)]
     {
         use std::path::{Component, Prefix};

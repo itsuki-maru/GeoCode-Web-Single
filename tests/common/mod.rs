@@ -4,7 +4,7 @@ use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
 use std::{path::PathBuf, sync::Once};
 
 static TEST_ENV: Once = Once::new();
-const TEST_FILES_DIR: &str = "target\\handler-tests";
+const TEST_FILES_DIR: &str = "target/handler-tests";
 // 従来のリクエスト上限（105 MiB）を超える主ファイルもテストする。
 pub const TEST_UPLOAD_MIB: usize = 110;
 

@@ -1,6 +1,9 @@
 // Windowsでコンソールを非表示にする設定処理
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+use geocode_web_single::config::runtime::initialize as initialize_settings;
+#[cfg(windows)]
+use geocode_web_single::utils;
 use geocode_web_single::{
     build_tera_from_embed,
     config::CONFIG,
@@ -10,7 +13,6 @@ use geocode_web_single::{
     passkey, router,
     routing::LocalRoutingListener,
     tile_settings::TileSettings,
-    utils,
 };
 use std::env;
 use std::sync::{Arc, Mutex};
@@ -28,7 +30,7 @@ mod camera_settings_tests;
 #[test]
 fn upload_limit_from_json_reaches_app_init() {
     const CHILD: &str = "GEOCODE_UPLOAD_LIMIT_TEST_CHILD";
-    // 起動時の環境変数と CONFIG の初期化は子プロセスだけで行う。
+    // 起動設定と CONFIG の初期化は子プロセスだけで行う。
     if env::var_os(CHILD).is_none() {
         let status = std::process::Command::new(env::current_exe().unwrap())
             .args([
@@ -55,7 +57,9 @@ fn upload_limit_from_json_reaches_app_init() {
     });
     std::fs::write(&path, settings.to_string()).unwrap();
     let env = geocode_web_single::init::read_env_json_readonly(&path).unwrap();
-    unsafe { apply_env_vars(&env, SERVER_ADDR) };
+    initialize_settings(&env, SERVER_ADDR).unwrap();
+    assert_eq!(env::var("MAX_UPLOAD_FILE_SIZE_MB").unwrap(), "900");
+    assert!(initialize_settings(&env, SERVER_ADDR).is_err());
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -64,6 +68,15 @@ fn upload_limit_from_json_reaches_app_init() {
     ));
     assert_eq!(init.0.max_upload_file_size_mb, 300);
     assert_eq!(CONFIG.upload_limits.request_mib(), 306);
+    assert!(
+        CONFIG
+            .allow_origins
+            .ends_with(&format!(",http://{SERVER_ADDR}"))
+    );
+    assert_eq!(
+        CONFIG.local_tiles.dataset_path,
+        std::path::Path::new(&env.tile_dataset_path)
+    );
 }
 
 const SERVER_ADDR: &str = "127.0.0.1:3000";
@@ -98,163 +111,6 @@ struct DesktopTileShutdown {
     phase: std::sync::atomic::AtomicU8,
 }
 
-/// 環境変数を設定する（unsafe: シングルスレッドの初期化フェーズ限定）。
-/// `server_addr` は ALLOW_ORIGINS に追加するバインドアドレス（例: "127.0.0.1:3000"）。
-unsafe fn apply_env_vars(env: &ApplicationInitSetup, server_addr: &str) {
-    unsafe {
-        geocode_web_single::local_tiles::config::apply_env(env);
-    }
-    // Rust 2024: unsafe fn 内でも unsafe ブロックが必要
-    unsafe {
-        env::set_var(
-            "HTTP_IMAGE_ALLOWED_ORIGINS",
-            &env.http_image_allowed_origins,
-        );
-        env::set_var("APP_TITLE", &env.app_title);
-        env::set_var(
-            "CREATEDATABASE_PATH",
-            env.sqlite_database_path.to_string_lossy().as_ref(),
-        );
-        env::set_var("DATABASE_URL", &env.database_url);
-        env::set_var("SECRET_KEY", &env.secret_key);
-        env::set_var("IMAGE_FILES_PATH", &env.image_file_path);
-        env::set_var("UPLOAD_FILE_PATH", &env.upload_file_path);
-        // 起動元の環境変数にかかわらず、設定 JSON の実効値を使用する。
-        env::set_var("MAX_UPLOAD_FILE_SIZE_MB", String::from(env.upload_limits));
-        env::set_var("FAILED_ACCOUNT_LOCK", &env.failed_account_lock);
-        env::set_var("NEXT_CHALLENGE_MINUTES", &env.next_challenge_minutes);
-        env::set_var(
-            "CHALLENGE_LIMIT_TIME_FAILEDCOUNT",
-            &env.challenge_limit_time_failed_count,
-        );
-        env::set_var("ADMIN_USERNAME", &env.admin_username);
-        env::set_var("ADMIN_PASSWORD", &env.admin_passwotd);
-        env::set_var("ACCESS_TOKEN_EXP_MINUTUES", &env.access_token_exp_minutes);
-        env::set_var("REFRESH_TOKEN_EXP_MINUTUES", &env.refresh_token_exp_minutes);
-        env::set_var("CACHE_CONTROL", &env.cache_control);
-        env::set_var("SECURE_COOKIE", &env.secure_cookie);
-        env::set_var("SERVICE_NAME", &env.service_name);
-        env::set_var("RUST_LOG", &env.rust_log);
-        env::set_var("ALLOW_USER_CREATE_ACCOUNT", &env.allow_user_create_account);
-        env::set_var(
-            "ALLOW_USER_UPDATE_PASSWORD",
-            &env.allow_user_update_password,
-        );
-        env::set_var(
-            "ALLOW_ORIGINS",
-            format!("{},http://{}", &env.allow_origins, server_addr),
-        );
-        env::set_var(
-            "VECTOR_TILE_ALLOWED_ORIGINS",
-            &env.vector_tile_allowed_origins,
-        );
-        env::set_var(
-            "TILE_PROXY_ALLOWED_ORIGINS",
-            &env.tile_proxy_allowed_origins,
-        );
-        env::set_var("OSRM_ALLOWED_ORIGINS", &env.osrm_allowed_origins);
-        env::set_var(
-            "TILE_SETTINGS_ENCRYPTION_KEY",
-            &env.tile_settings_encryption_key,
-        );
-        // 従来の配備環境変数を優先し、未指定の場合だけ設定JSONの暗号鍵を使う。
-        // 設定の読込時に検証・永続化を済ませてから、単一スレッドの起動処理で反映する。
-        for (name, key) in [
-            (
-                "GOOGLE_MAPS_ENCRYPTION_KEY",
-                env.google_maps_encryption_key
-                    .as_ref()
-                    .map(|key| key.as_str()),
-            ),
-            (
-                "AI_ENCRYPTION_KEY",
-                env.ai_encryption_key.as_ref().map(|key| key.as_str()),
-            ),
-            (
-                "OSRM_ENCRYPTION_KEY",
-                env.osrm_encryption_key.as_ref().map(|key| key.as_str()),
-            ),
-        ] {
-            if env::var_os(name).is_none()
-                && let Some(key) = key
-            {
-                env::set_var(name, key);
-            }
-        }
-        for (name, value) in [
-            // 設定元はJSONだけ。未指定項目は削除し、外部環境変数を引き継がない。
-            ("CAMERA_SHARING_ENABLED", &env.camera_sharing_enabled),
-            ("CAMERA_TURN_PROVIDER", &env.camera_turn_provider),
-            ("CAMERA_STUN_URLS", &env.camera_stun_urls),
-            ("CAMERA_TURN_URLS", &env.camera_turn_urls),
-            ("CAMERA_TURN_SECRET", &env.camera_turn_secret),
-            ("CAMERA_RELAY_ONLY", &env.camera_relay_only),
-            (
-                "CAMERA_CLOUDFLARE_TURN_KEY_ID",
-                &env.camera_cloudflare_turn_key_id,
-            ),
-            (
-                "CAMERA_CLOUDFLARE_TURN_API_TOKEN",
-                &env.camera_cloudflare_turn_api_token,
-            ),
-            ("GEOCODER_PROVIDER", &env.geocoder_provider),
-            ("GEOCODER_URL", &env.geocoder_url),
-            ("GEOCODER_API_KEY", &env.geocoder_api_key),
-        ] {
-            match value {
-                Some(value) => env::set_var(name, value),
-                None => env::remove_var(name),
-            }
-        }
-        match &env.redis_url.as_deref() {
-            Some(url) => env::set_var("REDIS_URL", url),
-            None => env::remove_var("REDIS_URL"),
-        }
-        env::set_var(
-            "REDIS_CONNECT_TIMEOUT_SECONDS",
-            &env.redis_connect_timeout_seconds,
-        );
-        env::set_var("TILE_CACHE_TTL_SECONDS", &env.tile_cache_ttl_seconds);
-        env::set_var("TILE_CACHE_NAMESPACE", &env.tile_cache_namespace);
-        env::set_var(
-            "MARKER_FORM_STORAGE_QUOTA_BYTES",
-            &env.marker_form_storage_quota_bytes,
-        );
-        env::set_var(
-            "LIVE_LOCATION_HISTORY_ENABLED",
-            &env.live_location_history_enabled,
-        );
-        env::set_var(
-            "LIVE_LOCATION_UPLOAD_INTERVAL_SECONDS",
-            &env.live_location_upload_interval_seconds,
-        );
-        env::set_var(
-            "LIVE_LOCATION_STALE_SECONDS",
-            &env.live_location_stale_seconds,
-        );
-        env::set_var(
-            "LIVE_LOCATION_OFFLINE_SECONDS",
-            &env.live_location_offline_seconds,
-        );
-        env::set_var(
-            "LIVE_MAP_SNAPSHOT_CACHE_SECONDS",
-            &env.live_map_snapshot_cache_seconds,
-        );
-        env::set_var(
-            "LIVE_MAP_VIEWER_SESSION_MINUTES",
-            &env.live_map_viewer_session_minutes,
-        );
-        env::set_var(
-            "LIVE_MAP_PASSWORD_ATTEMPT_LIMIT",
-            &env.live_map_password_attempt_limit,
-        );
-        env::set_var(
-            "LIVE_MAP_PASSWORD_WINDOW_MINUTES",
-            &env.live_map_password_window_minutes,
-        );
-    }
-}
-
 // 詳細ログを有効にしても認証器の応答や検証中の状態を出力しない。
 fn application_log(metadata: &tracing::Metadata<'_>) -> bool {
     !metadata.target().starts_with("webauthn_rs")
@@ -262,12 +118,12 @@ fn application_log(metadata: &tracing::Metadata<'_>) -> bool {
 
 // ログの初期化（複数回呼ばれても安全）
 static LOG_INIT: std::sync::Once = std::sync::Once::new();
-fn init_tracing() {
+fn init_tracing(filter: &str) {
     LOG_INIT.call_once(|| {
         tracing_subscriber::registry()
             .with(tracing_subscriber::filter::filter_fn(application_log))
             .with(
-                tracing_subscriber::EnvFilter::try_from_default_env()
+                tracing_subscriber::EnvFilter::try_new(filter)
                     .unwrap_or_else(|_| "Middleware Debug".into()),
             )
             .with(tracing_subscriber::fmt::layer())
@@ -317,15 +173,12 @@ async fn complete_setup(
     let env = read_env_json(&setup_dir).map_err(|error| error.to_string())?;
     passkey::check_config(&env)?;
 
-    // 環境変数を設定（Rust 2024: unsafeが必要）
-    unsafe {
-        apply_env_vars(&env, SERVER_ADDR);
-    }
+    initialize_settings(&env, SERVER_ADDR)?;
     // JSON設定を反映してから、待受開始前にCSPを生成する。
     geocode_web_single::middleware::security::content_security_policy();
 
-    // ログ設定（RUST_LOG 設定後に呼ぶ）
-    init_tracing();
+    // ログ設定（設定JSONの指定を反映）
+    init_tracing(&env.rust_log);
     tracing::info!("==================== Server Startup (after setup) ====================");
 
     // DB接続・初期データ投入
@@ -356,7 +209,7 @@ async fn complete_setup(
         *guard = Some(shutdown_tx);
     }
 
-    // メインウィンドウを作成（CONFIG は env 設定後にはじめてアクセスする）
+    // メインウィンドウを作成（CONFIG は起動設定の確定後にはじめてアクセスする）
     tauri::WebviewWindowBuilder::new(
         &app,
         "main",
@@ -422,13 +275,14 @@ fn run_server_mode(bind_addr: String) {
             eprintln!("パスキー設定エラー: {reason}");
             std::process::exit(1);
         }
-        unsafe {
-            apply_env_vars(&env, &bind_addr);
+        if let Err(reason) = initialize_settings(&env, &bind_addr) {
+            eprintln!("{reason}");
+            std::process::exit(1);
         }
         // JSON設定を反映してから、待受開始前にCSPを生成する。
         geocode_web_single::middleware::security::content_security_policy();
 
-        init_tracing();
+        init_tracing(&env.rust_log);
         tracing::info!("==================== Server Mode Startup ====================");
 
         let pool = match setup_database_pool_with_settings(&env).await {
@@ -555,15 +409,12 @@ fn main() {
                 passkey::check_config(&env).map_err(|reason| {
                     tauri::Error::Anyhow(anyhow::anyhow!("パスキー設定エラー: {reason}"))
                 })?;
-                // 環境変数設定
-                unsafe {
-                    apply_env_vars(&env, SERVER_ADDR);
-                }
+                initialize_settings(&env, SERVER_ADDR).map_err(std::io::Error::other)?;
                 // JSON設定を反映してから、待受開始前にCSPを生成する。
                 geocode_web_single::middleware::security::content_security_policy();
 
                 // ログ設定
-                init_tracing();
+                init_tracing(&env.rust_log);
                 tracing::info!("==================== Server Startup ====================");
 
                 // axum 起動完了通知チャネル
@@ -857,8 +708,10 @@ async fn open_existing_cli_database(
                 .into(),
         );
     }
-    let pool = SqlitePoolOptions::new()
-        .max_connections(4)
+    let builder = SqlitePoolOptions::new().max_connections(4);
+    #[cfg(unix)]
+    let builder = geocode_web_single::db::usage::protect(builder, options.get_filename())?;
+    let pool = builder
         .connect_with(
             options
                 .read_only(!writable)

@@ -20,7 +20,7 @@ const MAX_TILE_BYTES: usize = 4 * 1024 * 1024;
 // 運用者はLANのオリジンを明示的に許可できる。管理画面で入力した公開オリジンには、
 // HTTPSと、許可されたソケットアドレスを返す名前解決処理を使用する。
 static TRUSTED_ORIGINS: Lazy<Vec<String>> = Lazy::new(|| {
-    std::env::var("TILE_PROXY_ALLOWED_ORIGINS")
+    crate::config::runtime::value("TILE_PROXY_ALLOWED_ORIGINS")
         .unwrap_or_default()
         .split(',')
         .map(str::trim)

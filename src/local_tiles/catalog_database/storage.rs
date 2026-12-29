@@ -1,9 +1,13 @@
 //! 選択した本体DBと地図の保存先を検査し、管理画面の設定に反映する。
 use super::*;
+#[cfg(unix)]
+use crate::db::usage::{Pin as Held, Switch};
 use crate::{
     init, local_routing::catalog as graphs, model::ApplicationInitSetup, tilegen::dataset::Dataset,
 };
 use std::path::Component;
+#[cfg(windows)]
+type Held = File;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -125,7 +129,7 @@ pub(super) fn maps(
     old: &Locations,
     paths: &Locations,
     files: &BTreeMap<String, PathBuf>,
-) -> Result<(Vec<MapFile>, Vec<File>)> {
+) -> Result<(Vec<MapFile>, Vec<Held>)> {
     let mut stmt = db
         .prepare(
             r#"
@@ -148,13 +152,19 @@ pub(super) fn maps(
             row.get(5).map_err(message)?,
         );
         let saved = PathBuf::from(saved);
-        let previous = if kind == "managed" {
+        #[cfg(unix)]
+        let foreign = init::looks_like_windows_path(&saved);
+        #[cfg(not(unix))]
+        let foreign = false;
+        let previous = if kind == "managed" && !foreign {
             old.datasets.join(&saved)
         } else {
             saved.clone()
         };
         let path = match (kind.as_str(), files.get(&id)) {
             (_, Some(selected)) => selected.clone(),
+            // 別 OS の登録は保存先に連結しない。未解決の行として表示し、明示選択を待つ。
+            ("managed" | "external", None) if foreign => saved.clone(),
             ("managed", None)
                 if saved
                     .components()
@@ -169,6 +179,9 @@ pub(super) fn maps(
             continue;
         }
         let checked = (|| {
+            if foreign && !files.contains_key(&id) {
+                return Err("Windows形式のパスです。対応する完成DBを選び直してください。".into());
+            }
             if !path.is_absolute() {
                 return Err("完成DBには絶対ファイルパスを指定してください。".into());
             }
@@ -200,7 +213,7 @@ pub(super) fn validate_roots(
     next: &Locations,
     warnings: &mut Vec<String>,
     settings: &ApplicationInitSetup,
-) -> Result<Vec<File>> {
+) -> Result<Vec<Held>> {
     let mut pins = Vec::new();
     let catalog = super::super::physical_path(&next.catalog)?;
     let mut roots = Vec::<PathBuf>::new();
@@ -312,23 +325,29 @@ struct Journal {
 struct Checked {
     maps: Vec<MapFile>,
     warnings: Vec<String>,
-    _handles: Vec<File>,
+    _handles: Vec<Held>,
+    _previous_owner: Option<File>,
     owner: Option<File>,
 }
 
 // ハンドルはこの操作の間だけ保持する。外付け媒体の永続的なファイルIDは使用しない。
-fn hold_file(path: &Path, freeze: bool) -> Result<File> {
+#[cfg(windows)]
+fn hold_file(path: &Path, freeze: bool) -> Result<Held> {
     let mut opts = OpenOptions::new();
     opts.read(true);
-    #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
         opts.share_mode(if freeze { 1 } else { 3 })
             .custom_flags(0x02000000);
     }
-    #[cfg(not(windows))]
-    let _ = freeze;
     opts.open(path).map_err(|e| format!("保存先を開けません。使用中のアプリ・生成処理を終了し、ドライブを確認してください。 {}　{e}", path.display()))
+}
+
+#[cfg(unix)]
+fn hold_file(path: &Path, _freeze: bool) -> Result<Held> {
+    // DB 利用との排他は Switch が取得する。ここでは SQLite の FD を増やさず、
+    // 完成 DB・ディレクトリも含めて保存直前に再照合する。
+    Held::capture(path)
 }
 
 fn catalog_owner(catalog: &Path, create: bool) -> Result<Option<File>> {
@@ -399,7 +418,7 @@ fn verify_application(
     app: &Path,
     url: &str,
     freeze: Option<bool>,
-) -> Result<(Option<File>, Option<String>)> {
+) -> Result<(Option<Held>, Option<String>)> {
     validate_filename(app)?;
     if !app.is_file() {
         return Err(missing("本体DB", app));
@@ -512,15 +531,21 @@ fn check(
             maps: Vec::new(),
             warnings,
             _handles: handles,
+            _previous_owner: None,
             owner: None,
         });
     }
     LocalTileConfig::from_setup(&test)?;
     validate_filename(&next.catalog)?;
-    if apply && old.catalog.is_file() && old.catalog.canonicalize().map_err(message)? != catalog {
+    let previous_owner = if apply
+        && old.catalog.is_file()
+        && old.catalog.canonicalize().map_err(message)? != catalog
+    {
         handles.push(hold_file(&old.catalog, true)?);
-        handles.extend(catalog_owner(&old.catalog, false)?);
-    }
+        catalog_owner(&old.catalog, false)?
+    } else {
+        None
+    };
     for (label, explicit) in [
         ("データセット", &selection.datasets),
         ("PNG", &selection.cache),
@@ -558,6 +583,7 @@ fn check(
         maps,
         warnings,
         _handles: handles,
+        _previous_owner: previous_owner,
         owner,
     })
 }
@@ -574,12 +600,16 @@ fn edits(
         }
         let file = map.path.canonicalize().map_err(message)?;
         let root = super::super::physical_path(&next.datasets)?;
-        let after = match file.strip_prefix(root) {
-            Ok(relative) => Reference {
+        let relative = file.strip_prefix(root).ok();
+        // Unix で明示選択した名前にバックスラッシュ等がある場合は絶対パスのまま記録する。
+        #[cfg(unix)]
+        let relative = relative.filter(|path| !init::looks_like_windows_path(path));
+        let after = match relative {
+            Some(relative) => Reference {
                 kind: "managed".into(),
                 path: relative.to_owned(),
             },
-            Err(_) => Reference {
+            None => Reference {
                 kind: "external".into(),
                 path: file,
             },
@@ -656,15 +686,42 @@ fn document_hash(doc: &Value) -> Result<String> {
     Ok(bytes_hash(&bytes))
 }
 
+struct Validation<'a> {
+    config: &'a Path,
+    expected: &'a str,
+    #[cfg(unix)]
+    pin: &'a Held,
+    #[cfg(unix)]
+    usage: &'a Switch,
+    #[cfg(unix)]
+    handles: &'a [Held],
+}
+
+impl Validation<'_> {
+    fn verify(&self) -> Result<()> {
+        #[cfg(unix)]
+        {
+            self.pin.verify()?;
+            if bytes_hash(&fs::read(self.config).map_err(message)?) != self.expected {
+                return Err("確認中に設定が変更されました。保存先を開き直してください。".into());
+            }
+            self.usage.verify()?;
+            self.handles.iter().try_for_each(Held::verify)?;
+        }
+        Ok(())
+    }
+}
+
 fn save(
-    config: &Path,
+    validation: Validation<'_>,
     doc: &Value,
     changed: bool,
     next: &Locations,
     changes: &[Edit],
-    expected: &str,
     resume: bool,
 ) -> Result<()> {
+    let config = validation.config;
+    validation.verify()?;
     let pending = relocation::pending_path(config);
     if changed && !resume {
         init::backup_configuration(config, &config.with_added_extension("bak")).map_err(message)?;
@@ -677,12 +734,13 @@ fn save(
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(message)?;
         apply_edits(&tx, changes)?;
+        validation.verify()?;
         if changed && !resume {
             save_journal(
                 &pending,
                 &Journal {
                     storage_version: 1,
-                    config_before: expected.into(),
+                    config_before: validation.expected.into(),
                     config_after: document_hash(doc)?,
                     next: next.clone(),
                     edits: changes.to_vec(),
@@ -690,9 +748,11 @@ fn save(
                 config,
             )?;
         }
+        validation.verify()?;
         tx.commit().map_err(message)?;
     }
     if changed {
+        validation.verify()?;
         init::write_to_json_file(config.to_owned(), doc).map_err(|e| {
             if changes.is_empty() {
                 e.to_string()
@@ -707,6 +767,32 @@ fn save(
         fs::remove_file(pending).map_err(message)?;
     }
     Ok(())
+}
+
+// 表示時の設定と DB、個別確認をしたときは選択先 DB の置換も検出する。
+// 媒体の識別子は JSON や復旧記録に保存しない。
+#[cfg(unix)]
+fn revision(config_hash: &str, old: &Locations, next: Option<&Locations>) -> String {
+    use std::os::unix::fs::MetadataExt;
+    let mut hash = Sha256::new();
+    hash.update(config_hash);
+    for locations in std::iter::once(old).chain(next) {
+        for path in [&locations.database, &locations.catalog] {
+            hash.update(path.as_os_str().as_encoded_bytes());
+            hash.update([0]);
+            if let Ok(meta) = fs::symlink_metadata(path) {
+                hash.update(meta.dev().to_le_bytes());
+                hash.update(meta.ino().to_le_bytes());
+                hash.update(meta.nlink().to_le_bytes());
+            }
+        }
+    }
+    format!("{:x}", hash.finalize())
+}
+
+#[cfg(windows)]
+fn revision(config_hash: &str, _: &Locations, _: Option<&Locations>) -> String {
+    config_hash.to_owned()
 }
 
 pub fn run(config: &Path, action: Action) -> Result<Value> {
@@ -736,28 +822,44 @@ pub fn run(config: &Path, action: Action) -> Result<Value> {
     let old = Locations::current(&settings);
     if matches!(action, Action::Current) {
         let pending = pending.try_exists().map_err(message)?;
+        let expected = revision(&expected, &old, None);
         return Ok(json!({"current":old,"pending":pending,"expected":expected,
            "catalog_missing":!old.catalog.is_file(),"can_initialize_catalog":!pending && can_initialize(&old, config)}));
     }
     if !matches!(action, Action::Recover) {
         init::ensure_no_pending_move(config).map_err(message)?;
     }
+    let mut apply_revision = None;
     let (selection, journal) = match action {
         Action::Check { selection } => (selection, None),
         Action::Apply {
             selection,
             expected: was,
-        } if was == expected => (selection, None),
-        Action::InitializeCatalog { expected: was } if was == expected => {
+        } if cfg!(unix) || was == expected => {
+            apply_revision = Some(was);
+            (selection, None)
+        },
+        Action::InitializeCatalog { expected: was } if was == revision(&expected, &old, None) => {
             if !can_initialize(&old, config) {
                 return Err(
                     "タイル管理DBを新規作成できません。使用する保存先を確認してください。".into(),
                 );
             }
+            #[cfg(unix)]
+            let usage = Switch::acquire([old.database.as_path()])?;
             let (_app, warning) =
                 verify_application(&old.database, &settings.database_url, Some(true))?;
             let warnings: Vec<_> = warning.into_iter().collect();
             let cfg = LocalTileConfig::from_setup(&settings)?;
+            #[cfg(unix)]
+            Validation {
+                config,
+                expected: &expected,
+                pin: &pin,
+                usage: &usage,
+                handles: &[],
+            }
+            .verify()?;
             crate::local_tiles::catalog::create_empty_catalog(
                 &cfg.catalog_database_path,
                 &[cfg.dataset_path, cfg.cache_path, cfg.work_path],
@@ -777,6 +879,16 @@ pub fn run(config: &Path, action: Action) -> Result<Value> {
             }
             if expected != j.config_before {
                 return Err("中断後に設定JSONが変更されました。保存先を確認してください。".into());
+            }
+            #[cfg(unix)]
+            if j.edits
+                .iter()
+                .any(|edit| init::looks_like_windows_path(&edit.after.path))
+            {
+                return Err(
+                    "中断記録にWindows形式のパスがあります。元の環境で保存を再開してください。"
+                        .into(),
+                );
             }
             let files = j
                 .edits
@@ -812,21 +924,47 @@ pub fn run(config: &Path, action: Action) -> Result<Value> {
         .as_ref()
         .map(|j| j.next.clone())
         .unwrap_or_else(|| proposed(&old, &selection));
+    #[cfg(unix)]
+    let usage = if write {
+        // 古い媒体が外されている場合も、新しい保存先への切替を可能にする。
+        let databases = [&old.database, &old.catalog, &next.database, &next.catalog];
+        Some(Switch::acquire(
+            databases
+                .into_iter()
+                .map(PathBuf::as_path)
+                .filter(|path| path.is_file()),
+        )?)
+    } else {
+        None
+    };
+    let preview = revision(&expected, &old, Some(&next));
+    if let Some(was) = apply_revision
+        && was != preview
+        && was != revision(&expected, &old, None)
+    {
+        return Err(
+            "表示後に設定または保存先が変更されました。「データの保存先」を開き直してください。"
+                .into(),
+        );
+    }
     let checked = check(&settings, &old, &next, &selection, write)?;
-    if checked.maps.iter().any(|m| m.error.is_some()) {
-        if journal.is_some() {
+    let needs_files = checked.maps.iter().any(|m| m.error.is_some());
+    if needs_files || !write {
+        if needs_files && journal.is_some() {
             return Err(
                 "登録済みの完成DBを開けません。媒体を確認して保存を再開してください。".into(),
             );
         }
-        return Ok(
-            json!({"state":"needs_files","current":old,"target":next,"maps":checked.maps,"warnings":checked.warnings,"expected":expected}),
-        );
-    }
-    if !write {
-        return Ok(
-            json!({"state":"checked","current":old,"target":next,"maps":checked.maps,"warnings":checked.warnings,"expected":expected}),
-        );
+        let state = if needs_files {
+            "needs_files"
+        } else {
+            "checked"
+        };
+        let mut result = json!({"state":state,"current":old,"target":next,"maps":checked.maps,"warnings":checked.warnings,"expected":preview});
+        if cfg!(unix) {
+            result["checked_against"] = json!(revision(&expected, &old, None));
+        }
+        return Ok(result);
     }
     let doc = next_document(&old, &next, original.clone(), &settings.database_url)?;
     let changed = doc != original;
@@ -843,14 +981,25 @@ pub fn run(config: &Path, action: Action) -> Result<Value> {
     } else {
         None
     };
+    #[cfg(windows)]
     drop(pin);
     save(
-        config,
+        Validation {
+            config,
+            expected: &expected,
+            #[cfg(unix)]
+            pin: &pin,
+            #[cfg(unix)]
+            usage: usage
+                .as_ref()
+                .expect("write operations hold the database locks"),
+            #[cfg(unix)]
+            handles: &checked._handles,
+        },
         &doc,
         changed,
         &next,
         &changes,
-        &expected,
         journal.is_some(),
     )?;
     Ok(json!({"state":"succeeded","current":next,"maps":checked.maps,"warnings":checked.warnings}))
