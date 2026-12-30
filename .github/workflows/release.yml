@@ -185,6 +185,20 @@ jobs:
             Copy-Item -Destination release-pkg
           Get-ChildItem target\release -File -Filter *.exe |
             Copy-Item -Destination release-pkg
+          # 実行ファイルに埋め込んだものと同じソース・ライセンスを配布する。
+          $assets = Join-Path $env:GEOCODE_FRONTEND_DIST 'assets'
+          $notices = @(
+            (Join-Path $assets 'mov-ffmpeg-sources-0.13.0.zip')
+            (Join-Path $assets 'geocode-frontend-sources.zip')
+            (Join-Path $assets 'template-third-party-licenses.txt')
+            'LICENSE'
+            'THIRD_PARTY_NOTICES.md'
+          )
+          foreach ($path in $notices) {
+            $file = Get-Item -LiteralPath $path -ErrorAction Stop
+            if ($file.PSIsContainer -or $file.Length -eq 0) { throw "配布用のソースまたはライセンスが空です: $path" }
+            Copy-Item -LiteralPath $file.FullName -Destination release-pkg
+          }
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -219,7 +233,7 @@ jobs:
       - name: Generate SHA-256 checksums
         run: |
           cd artifacts
-          find . -maxdepth 1 -type f -exec sha256sum {} + > checksums.txt
+          find . -maxdepth 1 -type f ! -name checksums.txt -exec sha256sum {} + > checksums.txt
           echo "=== checksums.txt ==="
           cat checksums.txt
 
@@ -234,4 +248,9 @@ jobs:
           files: |
             artifacts/*.exe
             artifacts/*.msi
+            artifacts/mov-ffmpeg-sources-0.13.0.zip
+            artifacts/geocode-frontend-sources.zip
+            artifacts/template-third-party-licenses.txt
+            artifacts/LICENSE
+            artifacts/THIRD_PARTY_NOTICES.md
             artifacts/checksums.txt

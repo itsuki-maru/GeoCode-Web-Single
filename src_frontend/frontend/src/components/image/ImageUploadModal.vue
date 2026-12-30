@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import FileUploadDialog from "../../../../template-scripts/src/media/FileUploadDialog.vue";
 import type { UploadProgressState } from "@/interface";
-import { savedModelFormat } from "@/composables/useFileTypeCheck";
+import { isMP4, savedModelFormat } from "@/composables/useFileTypeCheck";
 import { baseUrl } from "@/setting";
 
 const props = defineProps<{
@@ -26,7 +26,7 @@ async function handleUploaded(markdown: string, filename: string) {
       emit("message", "3D空間のリンクを挿入しました。変更を保存すると反映されます。");
     } else {
       emit("uploaded", markdown);
-      emit("message", "画像を挿入しました。");
+      emit("message", isMP4(filename) ? "動画のリンクを挿入しました。" : "画像を挿入しました。");
     }
     return;
   }

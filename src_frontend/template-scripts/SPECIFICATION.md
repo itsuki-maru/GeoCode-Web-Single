@@ -84,6 +84,17 @@ Leafletの `L`、marked、filterXSS等はTera HTMLが先に読み込む。npm管
 
 ベクタ背景を選ぶ場合だけMapLibre本体・CSS・Workerを読み込む。bridgeも既存の `window.L` を使用し、Workerは既存の `/assets/{uri}` に合わせた単一階層のJSとして配信する。`template-third-party-licenses.txt` はViteのモジュール一覧に加え、MapLibre本体・Workerの同梱source mapに現れる依存と実行時依存も収録する。依存や提供元のライセンス本文を取得できない場合はビルドを失敗させ、無言で省略しない。
 
+MOV選択時に、PC・モバイルの共通処理が `/assets/mov-ffmpeg-0.13.0.js` を読み込む。[build-mov-assets.ts](build-mov-assets.ts) が変換処理と専用Workerを別々のESモジュールにまとめ、シングルスレッド版の `@ffmpeg/core` のJSとWasmを合わせて4ファイルを出力する。バージョンを変更するときは、[読込元](src/media/mov.ts)、[変換処理](src/entries/mov-ffmpeg.ts)、サーバーが専用CSPを付けるWorker名とライセンスの参照先も合わせる。
+
+#### 対応ソースの配布
+
+通常のViteビルドで [build-sources.ts](build-sources.ts) が次のZIPを生成し、ライセンス画面（`/licanses`）から同じ配布元の `/assets/` にリンクする。利用者がダウンロードを選ぶまでZIPは読み込まない。
+
+- `geocode-frontend-sources.zip` はこの版のPC・モバイル・管理画面・共通スクリプト・HTMLテンプレート、依存ロック、[ビルド手順](licenses/Frontend-SOURCES.md)とMIT全文。収録対象はフロントエンドのビルド入力に限定し、サーバー実装、環境変数ファイル、ローカルのnpm設定は収録しない。配布にはクリーンな作業ツリーを使う。
+- `mov-ffmpeg-sources-0.13.0.zip` は [上流のビルド定義](https://github.com/ffmpegwasm/ffmpeg.wasm/blob/v0.13.0/Dockerfile) に対応するソース、パッチ、ビルドスクリプト、[再ビルド手順](licenses/FFmpeg-SOURCES.md)、バイナリのSHA-256。両ZIPに `template-third-party-licenses.txt` を収録し、MIT・GPL本文や第三者の著作権表示を単独でも提供する。
+
+初回は[取得先とSHA-256の一覧](licenses/ffmpeg-sources.json)に従い約127 MBを取得し、リポジトリ直下の `target/mov-sources/downloads/` に保存する。既存の対応ソースZIPを展開した `sources/` の絶対パスを環境変数 `GEOCODE_FFMPEG_SOURCE_DIR` に指定するとソース取得の通信は発生しない。欠損やハッシュ不一致時はビルドが失敗する。コア更新時はnpmのロック、JS・Wasmのハッシュ、ライブラリのリビジョン・ライセンスと再ビルド手順、ZIP名と各リンク、配布処理を一緒に見直す。過去の配布版に対応するZIPもその版と一緒に保管する。
+
 ## 4. 初期データ
 
 | データ                                  | 利用画面                   | 主な項目                                                                                              |

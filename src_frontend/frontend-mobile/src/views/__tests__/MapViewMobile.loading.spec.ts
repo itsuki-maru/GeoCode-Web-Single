@@ -1611,6 +1611,17 @@ describe("地図画面のレイヤ・編集・共有操作", () => {
     );
   });
 
+  it("動画を登録すると編集中のオブジェクトにMP4のリンクを挿入したことを通知する", async () => {
+    await operationsReady();
+    operationComponent("MapObjectTable").vm.$emit("editObject", "marker", "a");
+    await flushPromises();
+    const link = "?[旅行.mp4](https://example.test/file.mp4)";
+    operationComponent("ImageUploadModal").vm.$emit("uploaded", link, "file.mp4");
+    await flushPromises();
+    expect(insertMarkdown).toHaveBeenCalledExactlyOnceWith(link);
+    expect(operationMessage()).toContain("動画のリンクを挿入しました。");
+  });
+
   it("3D空間の登録を取り消した後は通常のファイル追加に戻れる", async () => {
     await operationsReady();
     operationComponent("MapObjectTable").vm.$emit("editObject", "marker", "a");

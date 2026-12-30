@@ -435,6 +435,7 @@ JSON として不正な場合、または必須項目が欠落している場合
 - `POST /images/upload` の主ファイルは設定JSONの `max_upload_file_size_mb` まで、リクエスト全体は動画ポスターとmultipartの付加分を含めてその上限＋6 MiBまで。超過時はHTTP 413を返す。他のAPIの上限は変更しない
 - 画像は再エンコードされ、EXIF 等を除去して保存される
 - 画像アップロード時はサムネイルを生成する
+- PC・モバイルでMOVを選択した場合は、ブラウザー内のFFmpeg.wasmでMP4に変換する。WebAssemblyの実行許可は変換専用Workerに限り、サーバーへは変換済みのMP4を送る
 - MP4 アップロード時はフロントエンドで poster 画像を生成し、サーバーは `thumb/<uuid>.jpg` として保存する
 - `/static/images/{image_name}?thumb=true` は画像のサムネイルまたは動画 poster を優先し、存在しない場合は元ファイルへフォールバックする。3D空間では404を返す
 - GLB・SPZは専用画面と本体で保存名、所有者の公開設定、実体の有無を確認する。部分取得・条件付き取得も同じ認可を行い、`Cache-Control: private, no-store` を付ける。各形式の描画に必要なCSPはその専用画面だけに適用する
@@ -1066,6 +1067,7 @@ API エラーは原則 JSON で返る。
 - `scripts/build-frontend-assets.ps1 -SkipCargoBuild -OutputRoot target/frontend-dist` で、既存distを変更せず隔離したフロントエンド成果物を生成する
 - `GEOCODE_FRONTEND_DIST`とTauriの`build.frontendDist`を同じ隔離資材へ設定し、`cargo tauri build --config target/tauri-frontend-config.json`でWindowsインストーラを生成する
 - `target/release/bundle` 配下の `.exe` / `.msi` を成果物として収集する
+- アプリ内の「OSS Licenses」（`/licanses`）から取得できるフロントエンドとFFmpeg.wasmの対応ソースZIP 2点、ライセンス文書を同じビルドから収集し、`LICENSE` と `THIRD_PARTY_NOTICES.md` とともに添付する
 
 ### 15.4 リリース処理
 
