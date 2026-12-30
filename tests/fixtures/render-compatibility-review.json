@@ -11,7 +11,7 @@
     "flate2"
   ],
   "files": {
-    "build.rs": "25454d269729f8f0ba727e0fadcd83941605734b6aaabee5ec74514ec96ca8ca",
+    "build.rs": "c9755f3f50a71435d01f8a8ab27d3d1601405b71829ad50be12a9d89702e325b",
     "build_support/render_execution.rs": "2b864ceae72e5aa020cbeaf6d123b4b907332c97de1a4ebad92e4dd6dc2bb732",
     "res/fonts/NotoSansCJKjp-Regular.otf": "68a3fc98800b2a27b371f2fb79991daf3633bd89309d4ffaa6946fd587f375b5",
     "res/fonts/OFL.txt": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
@@ -73,7 +73,7 @@
   ],
   "review": {
     "baseline_ref": "9c30ae1",
-    "reason": "serde_json 1.0.157、rusqlite 0.41.1、SQLite 3.54.1 への更新に合わせ、取り込みと描画の進捗通知で登録エラーを処理するようにした。道路・標準・名称付き地図の全画素が固定画像と一致し、取り込み・SDK・世代管理の回帰試験も通ったため、描画世代を維持する。",
+    "reason": "MOV対応で静的ファイルの重複埋め込みを解消するため、build.rs から StaticAsset を削除し、同じファイルを Asset の assets/ 配下から取得するようにした。描画処理と依存関係に変更はなく、道路35枚・標準地図7枚・名称付き地図2枚の全画素が基準と一致し、取り込み・SDK・世代管理の回帰試験も通ったため、描画世代を維持する。",
     "required_validation": "render_golden、standard_tile_render、carto_tile_render、取り込み・SDK・世代管理の回帰試験"
   },
   "source_scope": "src/tilegen/**/*.rs + render-profile-policy + execution-certification + fixed-golden-inputs + font-assets",
