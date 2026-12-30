@@ -105,10 +105,18 @@ async function stop(row: SharedUrlSummary) {
   >
     <div class="share-list">
       <header class="list-header">
-        <h2>共有マップ一覧</h2>
+        <h2>共有マップ<wbr />一覧</h2>
         <div class="list-actions">
-          <button class="list-create" :disabled="stopping" @click="emit('create')">新規発行</button>
-          <button :disabled="stopping" @click="emit('close')">閉じる</button>
+          <button
+            class="list-create compact-modal-action"
+            :disabled="stopping"
+            @click="emit('create')"
+          >
+            新規発行
+          </button>
+          <button class="compact-modal-close" :disabled="stopping" @click="emit('close')">
+            閉じる
+          </button>
         </div>
       </header>
       <p v-if="loading" role="status">共有URLを読み込んでいます…</p>
@@ -183,7 +191,7 @@ async function stop(row: SharedUrlSummary) {
 .list-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: center;
+  align-items: start;
   gap: 12px;
   padding-bottom: 12px;
   border-bottom: 1px solid #ccc;
@@ -191,6 +199,7 @@ async function stop(row: SharedUrlSummary) {
 }
 .list-header h2 {
   grid-column: 2;
+  align-self: center;
   margin: 0;
 }
 .list-header h2,
@@ -251,20 +260,37 @@ async function stop(row: SharedUrlSummary) {
   display: block;
   margin-top: 4px;
 }
-@media (600px < width <= 760px) {
-  .list-actions button {
-    padding-inline: 0.25em;
-  }
-}
 @media (max-width: 600px) {
   .list-header {
-    grid-template-columns: 1fr;
+    container-type: inline-size;
+    grid-template-columns: 5.5em minmax(0, 1fr) 5.5em;
+    column-gap: 0;
   }
   .list-header h2 {
-    grid-column: 1;
+    grid-column: 1 / -1;
   }
   .list-actions {
+    grid-area: 1 / 1 / auto / -1;
     justify-content: space-between;
+  }
+  /* 左右の列は幅の広い「新規発行」に合わせ、見出しを中央に保つ。 */
+  @container (min-width: 16em) {
+    .list-header h2 {
+      grid-area: 1 / 2;
+      font-size: clamp(1rem, 5cqi, 1.5rem);
+      line-height: 1.25;
+      word-break: keep-all;
+    }
+    .list-actions {
+      display: contents;
+    }
+    .list-actions button {
+      grid-row: 1;
+      justify-self: end;
+    }
+    .list-actions .list-create {
+      justify-self: start;
+    }
   }
 }
 </style>

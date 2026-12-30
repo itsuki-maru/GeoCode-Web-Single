@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../../template-scripts/src/common/compact-modal-close.css";
 import { useRouter } from "vue-router";
 import { provide, onMounted, onUnmounted, ref } from "vue";
 import { assetsUrl } from "@/setting";
@@ -6,6 +7,7 @@ import { disableTokenUrl, externalSiteUrl } from "@/router/urls";
 import { useAuthStore } from "./stores/auth";
 import { useApplicationInitStore } from "./stores/appInits";
 import apiClient from "@/axiosClient";
+import ModalHeader from "../../template-scripts/src/common/ModalHeader.vue";
 import ExternalSiteUrlSettingModal from "@/components/site/ExternalSiteUrlSettingModal.vue";
 import MessageModal from "@/components/common/MessageModal.vue";
 
@@ -200,9 +202,12 @@ onMounted(() => {
     <transition>
       <div id="overlay-memo" v-show="showMemoContent">
         <div id="content-memo">
-          <h1 class="memo-title">MEMO</h1>
+          <ModalHeader title="MEMO" wrap-when-narrow>
+            <button type="button" class="compact-modal-close" @click="onOpenCloseMemoModal">
+              閉じる
+            </button>
+          </ModalHeader>
           <textarea name="memo-textarea" id="memo-textarea"></textarea>
-          <button v-on:click="onOpenCloseMemoModal()">閉じる</button>
         </div>
       </div>
     </transition>
@@ -274,28 +279,26 @@ a {
 /* メモモーダルのコンテンツ */
 #content-memo {
   z-index: 11;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
   height: 100%;
-  width: 80%;
+  width: clamp(14rem, 30%, 100%);
   padding: 1em;
-  margin-left: 70%;
+  margin-left: auto;
   background: whitesmoke;
   overflow-y: auto;
-  text-align: right;
 }
 
-.memo-title {
+#content-memo :deep(.modal-h2) {
   color: rgb(56, 56, 56);
-  text-align: center;
-  padding: 5px;
-  font-size: 40px;
-  margin-bottom: -1%;
+  font-size: clamp(1.5rem, 18cqi, 2.5rem);
 }
 
 #memo-textarea {
-  width: 100%;
-  height: 80%;
+  flex: 1;
+  min-height: 0;
   font-size: 22px;
-  margin-bottom: 10px;
 }
 
 #memo-textarea:focus {
@@ -305,15 +308,8 @@ a {
 }
 
 @media (orientation: portrait) {
-  #overlay-memo {
-    justify-content: flex-end;
-  }
-
   #content-memo {
-    box-sizing: border-box;
-    flex: 0 0 60vw;
     width: 60vw;
-    margin-left: 0;
   }
 }
 

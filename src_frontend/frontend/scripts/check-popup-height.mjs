@@ -156,7 +156,7 @@ const server = await createServer({
             const full = url.searchParams.get("view") === "fullscreen";
             res.setHeader("Content-Type", "text/html; charset=utf-8");
             res.end(
-              `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><iframe id="map-frame" src="/frame?${url.searchParams}" style="display:block;border:0;width:100%;height:${full ? "95vh;padding:16px;box-sizing:border-box" : "82vh"}"></iframe><script>function fit(){if(${full})return;document.querySelector('iframe').style.height=innerHeight>=innerWidth?(innerHeight>947?'88vh':'87vh'):(innerHeight>947?'83vh':'82vh')}fit();addEventListener('resize',fit)</script></body></html>`,
+              `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><iframe id="map-frame" src="/frame?${url.searchParams}" style="display:block;border:0;width:100%;height:${full ? "100dvh" : "82vh"}"></iframe><script>function fit(){if(${full})return;document.querySelector('iframe').style.height=innerHeight>=innerWidth?(innerHeight>947?'88vh':'87vh'):(innerHeight>947?'83vh':'82vh')}fit();addEventListener('resize',fit)</script></body></html>`,
             );
           } else if (url.pathname === "/frame") {
             res.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -362,6 +362,10 @@ try {
       await frame.evaluate(() => window.popupCheck.focus());
       await page.waitForTimeout(700);
       const first = await snapshot(frame);
+      if (test.fullscreen) {
+        assert.equal(first.mapWidth, test.width, `${test.name}: map fills viewport width`);
+        assert.equal(first.mapHeight, test.height, `${test.name}: map fills viewport height`);
+      }
       checkVisible(first, test.name);
       if (test.ascii) {
         const title = await frame.evaluate(() => {

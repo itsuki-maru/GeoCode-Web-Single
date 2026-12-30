@@ -1556,66 +1556,71 @@ onBeforeUnmount(() => {
     aria-label="地図で分析・検索・出力"
     v-bind="$attrs"
   >
-    <button
-      type="button"
-      class="fullscreen-close-btn"
-      :disabled="childModalOpen"
-      @click="emit('close')"
-    >
-      閉じる
-    </button>
     <div class="content-fullscreen-map" :inert="childModalOpen || undefined">
       <header>
-        <strong>地図で分析・検索・出力</strong
-        ><span v-if="!loading && !error">{{ summary }}（一致登録{{ answerCount }}件）</span>
-        <button
-          v-if="printEnabled"
-          type="button"
-          :disabled="
-            loading ||
-            !!error ||
-            busy ||
-            !scopeReady ||
-            !visibleCount ||
-            preparingPrint ||
-            csvPreparing
-          "
-          @click="openPrint"
-        >
-          {{ preparingPrint ? "印刷準備中…" : "地図を印刷" }}
-        </button>
-        <button
-          v-if="printEnabled"
-          type="button"
-          :disabled="
-            loading ||
-            !!error ||
-            busy ||
-            !scopeReady ||
-            !visibleCount ||
-            preparingPrint ||
-            csvPreparing
-          "
-          @click="exportCsv"
-        >
-          {{ csvPreparing ? "CSV準備中…" : "CSV出力" }}
-        </button>
         <button
           type="button"
-          :disabled="
-            loading ||
-            !!error ||
-            busy ||
-            !scopeReady ||
-            preparingPrint ||
-            csvPreparing ||
-            !!printSnapshot ||
-            presetModalOpen
-          "
-          @click="openPresets"
+          class="fullscreen-close-btn compact-modal-close"
+          :disabled="childModalOpen"
+          @click="emit('close')"
         >
-          保存した検索条件
+          閉じる
         </button>
+        <strong>地図で分析・検索・出力</strong>
+        <div class="answer-map-controls">
+          <span v-if="!loading && !error">{{ summary }}（一致登録{{ answerCount }}件）</span>
+          <button
+            v-if="printEnabled"
+            type="button"
+            class="compact-modal-action"
+            :disabled="
+              loading ||
+              !!error ||
+              busy ||
+              !scopeReady ||
+              !visibleCount ||
+              preparingPrint ||
+              csvPreparing
+            "
+            @click="openPrint"
+          >
+            {{ preparingPrint ? "印刷準備中…" : "地図を印刷" }}
+          </button>
+          <button
+            v-if="printEnabled"
+            type="button"
+            class="compact-modal-action"
+            :disabled="
+              loading ||
+              !!error ||
+              busy ||
+              !scopeReady ||
+              !visibleCount ||
+              preparingPrint ||
+              csvPreparing
+            "
+            @click="exportCsv"
+          >
+            {{ csvPreparing ? "CSV準備中…" : "CSV出力" }}
+          </button>
+          <button
+            type="button"
+            class="compact-modal-action"
+            :disabled="
+              loading ||
+              !!error ||
+              busy ||
+              !scopeReady ||
+              preparingPrint ||
+              csvPreparing ||
+              !!printSnapshot ||
+              presetModalOpen
+            "
+            @click="openPresets"
+          >
+            保存した検索条件
+          </button>
+        </div>
       </header>
       <div class="answer-map-body" :class="{ 'filters-closed': !filtersOpen }">
         <aside
@@ -1891,7 +1896,12 @@ onBeforeUnmount(() => {
       aria-label="地図の表示を更新しています"
     >
       <template #controls>
-        <button type="button" class="progress-close-button" @click="emit('close')">閉じる</button>
+        <button
+          type="button"
+          class="progress-close-button compact-modal-close"
+          v-text="'閉じる'"
+          @click="emit('close')"
+        />
       </template>
     </ProgressSpinner>
   </Teleport>
@@ -1903,34 +1913,23 @@ onBeforeUnmount(() => {
   inset: 0;
   z-index: 100;
   display: flex;
-  align-items: center;
-  justify-content: center;
   width: 100%;
   height: 100dvh;
-  background: rgba(0, 0, 0, 0.5);
+  background: whitesmoke;
   color: #172033;
-  box-sizing: border-box;
-  padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
-    max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
 }
 .content-fullscreen-map {
   z-index: 101;
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 95dvh;
-  max-height: 100%;
+  height: 100%;
   min-height: 0;
-  box-sizing: border-box;
-  padding: 1em;
-  background: #444;
-  border-radius: 2px;
 }
 .fullscreen-close-btn {
-  z-index: 102;
-  position: fixed;
-  bottom: max(5%, calc(env(safe-area-inset-bottom) + 12px));
-  left: max(2%, calc(env(safe-area-inset-left) + 12px));
+  grid-area: close;
+  align-self: start;
+  font-weight: 500;
 }
 .answer-map-filter-toggle {
   position: fixed;
@@ -1953,28 +1952,49 @@ onBeforeUnmount(() => {
   overflow: auto;
   box-sizing: border-box;
   background: whitesmoke;
-  padding-bottom: 64px;
 }
 header,
 .map-status {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  padding: 8px 12px;
   flex-shrink: 0;
   background: whitesmoke;
   font-size: 13px;
 }
+header {
+  display: grid;
+  grid-template-areas: "title controls close";
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px 16px;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 16px
+    max(16px, env(safe-area-inset-left));
+}
+header strong,
+.answer-map-controls > span {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+}
 header strong {
+  grid-area: title;
   font-size: 16px;
 }
 .answer-map-overlay:not(.answer-map-mobile-layout) header {
   background: black;
   color: whitesmoke;
 }
+.answer-map-controls {
+  grid-area: controls;
+}
+.answer-map-controls,
 .map-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
   overflow-wrap: anywhere;
+}
+.map-status {
+  padding: 8px 12px;
 }
 .filter-panel {
   background: whitesmoke;
@@ -2133,7 +2153,6 @@ button:disabled {
   flex: 0 1 auto;
   width: 100%;
   max-height: 40dvh;
-  padding-bottom: 0;
 }
 .answer-map-mobile-layout .answer-map-filter-toggle {
   display: none;
@@ -2142,6 +2161,23 @@ button:disabled {
   font-size: 12px;
 }
 @media (max-width: 700px) {
+  header {
+    grid-template-areas:
+      "title close"
+      "controls controls";
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 8px;
+    padding-bottom: 12px;
+  }
+  /* 高さが足りないときも、見出しと「閉じる」を固定し、地図と絞り込みの領域を残す。 */
+  .answer-map-controls {
+    max-height: 30dvh;
+    overflow: auto;
+  }
+  .answer-map-controls > span {
+    flex-basis: 100%;
+    min-height: 0;
+  }
   .filter-actions > button {
     padding: 8px 6px;
     font-size: 13px;
@@ -2152,14 +2188,22 @@ button:disabled {
   .filter-sidebar {
     flex: 0 1 auto;
     width: 100%;
-    max-height: 40dvh;
-    padding-bottom: 0;
+    max-height: min(40dvh, 50%);
   }
   .answer-map-filter-toggle {
     display: none;
   }
   .map-status {
     font-size: 12px;
+  }
+}
+@media (max-width: 700px) and (max-height: 300px) {
+  header {
+    row-gap: 4px;
+    padding-bottom: 4px;
+  }
+  .filter-sidebar {
+    max-height: 40%;
   }
 }
 </style>

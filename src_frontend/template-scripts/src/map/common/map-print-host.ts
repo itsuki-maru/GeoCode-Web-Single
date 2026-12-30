@@ -1,3 +1,4 @@
+import compactCloseCss from "../../common/compact-modal-close.css?inline";
 import { isMapPrintPreviewState, type MapPrintPreviewState } from "./print-state";
 import { action, node } from "./coloring-editor";
 import type { ShareMapSnapshot } from "./share-snapshot";
@@ -113,7 +114,7 @@ export function openMapPrintPreview(options: PrintPreviewOptions) {
       justify-content: space-between;
       align-items: center;
       background: white;
-      padding: 10px 20px;
+      padding: 10px 16px 10px 20px;
     }
     .map-print-host button {
       font: inherit;
@@ -122,6 +123,10 @@ export function openMapPrintPreview(options: PrintPreviewOptions) {
       cursor: pointer;
     }
     .map-print-host .print-header > button {
+      /* 印刷領域の高さを変えず、上端から16pxにそろえる。 */
+      align-self: flex-start;
+      position: relative;
+      top: 6px;
       border: 1px solid transparent;
       background-color: #5f5f5f;
       color: #fff;
@@ -148,13 +153,13 @@ export function openMapPrintPreview(options: PrintPreviewOptions) {
       right: 10%;
       text-align: center;
     }
+    ${compactCloseCss}
   `;
   const header = node("header");
   header.className = "print-header";
-  header.append(
-    node("span", "印刷プレビュー"),
-    action("閉じる", () => dispose()),
-  );
+  const closeButton = action("閉じる", () => dispose());
+  closeButton.className = "compact-modal-close";
+  header.append(node("span", "印刷プレビュー"), closeButton);
   dialog.append(header);
   const status = node("div");
   status.setAttribute("role", "status");

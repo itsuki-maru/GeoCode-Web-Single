@@ -198,13 +198,12 @@ onUnmounted(() => {
       class="content-fullscreen-map"
       :src="loadLayer ? mapAnatherLayerUrl + '?parent_layers=1' : mapAnatherLayerUrl"
       title="全画面地図"
-      frameborder="0"
       @load="onFrameLoad"
     ></iframe>
     <button
       v-show="!childModalOpen && !closeBlocked"
       type="button"
-      class="fullscreen-close-btn"
+      class="fullscreen-close-btn compact-modal-close"
       :disabled="closeRequestId !== null"
       @click="requestClose"
     >
@@ -217,23 +216,16 @@ onUnmounted(() => {
 .overlay-fullscreen-map {
   z-index: 10;
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background-color: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  inset: 0;
+  height: 100dvh;
+  background: whitesmoke;
 }
 
 .content-fullscreen-map {
-  z-index: 11;
+  display: block;
   width: 100%;
-  height: 95vh;
-  padding: 1em;
-  background: #444444;
-  border-radius: 10px;
+  height: 100%;
+  border: 0;
 }
 
 .fullscreen-close-btn {

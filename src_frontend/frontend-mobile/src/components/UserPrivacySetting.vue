@@ -8,6 +8,7 @@ import { useRouter } from "vue-router";
 import AccountSettingRow from "../../../template-scripts/src/auth/AccountSettingRow.vue";
 import PasskeySettings from "../../../template-scripts/src/auth/PasskeySettings.vue";
 import PasswordUpdateForm from "../../../template-scripts/src/auth/PasswordUpdateForm.vue";
+import ModalHeader from "../../../template-scripts/src/common/ModalHeader.vue";
 import { getUserInfoUrl, userPrivacySettingUrl } from "@/router/urls";
 import apiClient from "@/axiosClient";
 import { useApplicationInitStore } from "@/stores/appInits";
@@ -155,12 +156,19 @@ watch(
     <div id="content-update-user" :class="{ 'passkey-panel': passkeySettingsOpen }">
       <PasskeySettings
         v-if="passkeySettingsOpen && passkeysConfigured"
+        mobile
+        compact-close
         @close="passkeySettingsOpen = false"
         @message="emit('message', $event)"
         @policy="setPasswordPolicy"
       />
       <template v-else>
-        <h2 class="modal-h2">プライバシー設定の変更</h2>
+        <ModalHeader
+          mobile
+          inline-when-fits
+          :title="['プライバシー', '設定の変更']"
+          @close="openCloseUserSettingModal"
+        />
         <table>
           <thead>
             <tr>
@@ -242,9 +250,6 @@ watch(
             </tr>
           </tbody>
         </table>
-        <div class="btn-close">
-          <button v-on:click="openCloseUserSettingModal()">閉じる</button>
-        </div>
       </template>
     </div>
   </div>
@@ -252,6 +257,8 @@ watch(
   <!-- パスワード更新モーダル -->
   <div id="overlay-update-password" v-if="isOpenPasswordUpdateModal && isAllowUserUpdatePassword">
     <PasswordUpdateForm
+      mobile
+      compact-close
       @close="isOpenPasswordUpdateModal = false"
       @login-required="showPasswordUpdateNotice"
       @message="messageModalOpenClose"
@@ -274,13 +281,15 @@ watch(
   <!-- 各種メッセージモーダル -->
   <div id="overlay-message" v-show="isMessageModal">
     <div id="content-message">
-      <h2 class="modal-h2">メッセージ</h2>
+      <ModalHeader
+        mobile
+        inline-when-fits
+        title="メッセージ"
+        @close="messageModalOpenClose('No Message')"
+      />
       <p>
         <strong>{{ messageText }}</strong>
       </p>
-      <div class="btn-close">
-        <button v-on:click="messageModalOpenClose('No Message')">閉じる</button>
-      </div>
     </div>
   </div>
 </template>
@@ -359,6 +368,17 @@ watch(
   padding: 1em;
   background: whitesmoke;
   border-radius: 10px;
+}
+
+#content-message {
+  max-height: calc(100dvh - 64px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+#content-message > p {
+  margin: 0;
+  padding-block: 12px;
 }
 
 .reauthentication-overlay {

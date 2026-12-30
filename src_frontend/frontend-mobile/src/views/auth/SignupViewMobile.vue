@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, inject } from "vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import type { Ref } from "vue";
 import { useRouter } from "vue-router";
 import { signupUrl, licensesGetUrl } from "@/router/urls";
@@ -111,16 +112,16 @@ const signupInfo = ref(signupInfoInit);
     <!-- 各種メッセージモーダル -->
     <div id="overlay-message" v-show="isMessageModal">
       <div id="content-message">
-        <h2 class="modal-h2">メッセージ</h2>
+        <ModalHeader
+          mobile
+          inline-when-fits
+          title="メッセージ"
+          @close="messageModalOpenClose('No Message')"
+        />
         <div class="input-text-zone">
           <p>
             <strong>{{ messageText }}</strong>
           </p>
-        </div>
-        <div class="btn-close">
-          <button v-on:click="messageModalOpenClose('No Message')" class="btn-modal-yes">
-            閉じる
-          </button>
         </div>
       </div>
     </div>
@@ -330,12 +331,8 @@ body {
   font-size: 36px;
 }
 
-.modal-h2 {
-  text-align: center;
-  border-bottom: 2px solid #cccccc;
-}
-
 .input-text-zone {
+  padding-block: 12px;
   text-align: center;
 }
 
@@ -392,15 +389,16 @@ a {
 #content-message {
   z-index: 2;
   width: 80%;
+  max-height: calc(100dvh - 64px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   padding: 1em;
   background: whitesmoke;
   border-radius: 10px;
 }
 
-.btn-close {
-  margin-top: 20px;
-  text-align: center;
-  align-items: center;
+#content-message p {
+  margin: 0;
 }
 
 button {

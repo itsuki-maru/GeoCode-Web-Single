@@ -62,10 +62,15 @@ afterEach(() => {
 describe("検索条件の保存モーダル", () => {
   it("閉じる・Escapeは保存せず、空の条件名は送信しない", async () => {
     const wrapper = saveModal();
+    expect(wrapper.get("header #map-preset-save-title").text()).toBe("検索条件を保存");
+    const close = wrapper.get("header button.compact-modal-close");
+    expect(close.text()).toBe("閉じる");
+    expect(wrapper.findAll(".compact-modal-close")).toHaveLength(1);
+    expect(wrapper.get(".preset-actions").text()).toBe("保存");
     await wrapper.get("form").trigger("submit");
     expect(wrapper.get('[role="alert"]').text()).toContain("条件名");
     expect(apiClient.post).not.toHaveBeenCalled();
-    await button(wrapper, "閉じる").trigger("click");
+    await close.trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
     const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
     window.dispatchEvent(event);
@@ -99,7 +104,9 @@ describe("検索条件の保存モーダル", () => {
     await wrapper.get('[aria-label="条件名"]').setValue("再試行用");
     await wrapper.get("form").trigger("submit");
     await wrapper.get("form").trigger("submit");
-    await button(wrapper, "閉じる").trigger("click");
+    const close = wrapper.get("header button");
+    expect(close.attributes("disabled")).toBeDefined();
+    await close.trigger("click");
     const printEvent = new KeyboardEvent("keydown", { key: "p", ctrlKey: true, cancelable: true });
     window.dispatchEvent(printEvent);
     expect(printEvent.defaultPrevented).toBe(true);
@@ -249,6 +256,9 @@ describe("保存した検索条件の一覧", () => {
     vi.mocked(apiClient.get).mockResolvedValueOnce(page([preset()], 21));
     const wrapper = listModal();
     await flushPromises();
+    const list = wrapper.get(".map-presets");
+    expect(list.get("header .compact-modal-close").text()).toBe("閉じる");
+    expect(list.findAll(".compact-modal-close")).toHaveLength(1);
     vi.mocked(apiClient.get).mockResolvedValueOnce(page([{ ...preset(), id: "last" }], 21, 2));
     await button(wrapper, "次へ").trigger("click");
     await flushPromises();

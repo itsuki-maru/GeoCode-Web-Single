@@ -233,7 +233,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <BaseModal :isOpen="isOpen" :zIndex="110" :closeOnOverlayClick="!closeBlocked" @close="close">
+  <BaseModal
+    class="map-presets-overlay"
+    :isOpen="isOpen"
+    :zIndex="110"
+    :closeOnOverlayClick="!closeBlocked"
+    @close="close"
+  >
     <section
       ref="list"
       class="form-settings map-presets"
@@ -243,7 +249,12 @@ onBeforeUnmount(() => {
     >
       <header class="preset-header">
         <h2 id="map-presets-title">保存した検索条件</h2>
-        <button class="btn-close" type="button" :disabled="closeBlocked" @click="close">
+        <button
+          class="btn-close compact-modal-close"
+          type="button"
+          :disabled="closeBlocked"
+          @click="close"
+        >
           閉じる
         </button>
       </header>
@@ -334,11 +345,12 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.map-presets-overlay :deep(.base-modal-content) {
+  max-width: min(1200px, calc(100vw - 64px));
+}
 .map-presets {
   display: flex;
   flex-direction: column;
-  width: min(1200px, calc(100vw - 64px));
-  max-width: 100%;
   max-height: calc(100dvh - 96px);
   box-sizing: border-box;
   color: #172033;
@@ -361,6 +373,7 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 .preset-header .btn-close {
+  align-self: flex-start;
   flex-shrink: 0;
   margin: 0;
   white-space: nowrap;

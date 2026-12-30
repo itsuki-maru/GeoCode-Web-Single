@@ -51,6 +51,13 @@ const handleOverlayClick = () => {
   border-radius: 10px;
 }
 
+/* 横長の画面でも、長いメッセージで上端の閉じる操作が画面外に出ないようにする。 */
+.scrollable-modal > .base-modal-content {
+  box-sizing: border-box;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+
 @media (orientation: portrait) {
   .base-modal-overlay {
     box-sizing: border-box;

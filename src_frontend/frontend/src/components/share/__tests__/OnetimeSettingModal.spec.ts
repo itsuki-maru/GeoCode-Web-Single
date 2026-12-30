@@ -44,6 +44,28 @@ beforeEach(() => {
 });
 
 describe("通常共有の発行・更新", () => {
+  it.each([
+    ["新規発行", null],
+    ["更新", existing],
+  ] as const)(
+    "%sの「閉じる」は見出しと同じヘッダーに置き、下部は実行ボタンだけにする",
+    async (action, target) => {
+      const w = openForm(target);
+      const header = w.get("header.modal-header");
+      expect(header.get("h2").text()).toBe(`共有マップの${action}`);
+      const close = header.get("button.compact-modal-close");
+      expect(close.text()).toBe("閉じる");
+      expect(w.findAll(".btn-zone button")).toHaveLength(1);
+      expect(w.get(".btn-zone .share-submit").text()).toBe(action);
+      await w.get(".base-modal-overlay").trigger("click");
+      expect(w.emitted("close")).toBeUndefined();
+      await close.trigger("click");
+      expect(w.emitted("close")).toHaveLength(1);
+      expect(apiClient.post).not.toHaveBeenCalled();
+      w.unmount();
+    },
+  );
+
   it.each(["", "   "])("ラベルが空のときは発行しない", async (value) => {
     const w = openForm();
     await w.get("#checkedLayer-layer").setValue(true);
@@ -255,15 +277,15 @@ describe("現在の地図のスナップショット共有", () => {
     });
     expect(w.get(".snapshot-summary").text()).toContain("35.500000");
     expect((w.get("#share-password").element as HTMLInputElement).disabled).toBe(true);
-    expect(
-      w
-        .findAll("button")
-        .find((button) => button.text() === "一覧に戻る")!
-        .attributes("disabled"),
-    ).toBeDefined();
+    const close = w.get("header button.compact-modal-close");
+    expect(close.text()).toBe("閉じる");
+    expect(close.attributes("disabled")).toBeDefined();
+    await close.trigger("click");
+    expect(w.emitted("close")).toBeUndefined();
     complete({ data: { id: "share", url: "/onetime/share", expiration: "2026-12-01T00:00:00" } });
     await flushPromises();
     expect(w.emitted("generated")).toHaveLength(1);
+    expect(close.attributes("disabled")).toBeUndefined();
     w.unmount();
   });
 

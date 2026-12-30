@@ -90,7 +90,14 @@ onMounted(load);
 </template>
 <style scoped>
 .tile-choices {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 16px;
   text-align: left;
+}
+.tile-choices > p {
+  margin: 0;
 }
 .tile-choice-list {
   max-height: 45vh;

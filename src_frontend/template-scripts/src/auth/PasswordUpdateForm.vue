@@ -6,6 +6,9 @@ import { useApplicationInitStore } from "@/stores/appInits";
 import { useAuthStore } from "@/stores/auth";
 import { authenticatePasskey, canUsePasskey, passkeyErrorMessage } from "./passkey";
 import { authRateLimitMessage } from "./authErrors";
+import ModalHeader from "../common/ModalHeader.vue";
+
+defineProps<{ compactClose?: boolean; mobile?: boolean }>();
 
 const emit = defineEmits<{
   close: [];
@@ -168,7 +171,16 @@ async function updatePassword() {
     aria-labelledby="password-update-title"
     @submit.prevent="updatePassword"
   >
-    <h2 id="password-update-title" class="modal-h2">パスワード変更</h2>
+    <ModalHeader :mobile="mobile" title="パスワード変更" title-id="password-update-title">
+      <button
+        type="button"
+        :class="{ 'compact-modal-close': compactClose }"
+        :disabled="phase === 'save'"
+        @click="close"
+      >
+        閉じる
+      </button>
+    </ModalHeader>
     <p v-if="phase === 'loading'" role="status">本人確認の方法を確認しています…</p>
     <template v-else>
       <fieldset v-if="hasPasskeys" :disabled="busy">
@@ -226,7 +238,6 @@ async function updatePassword() {
       </label>
     </template>
     <div class="btn-zone">
-      <button type="button" :disabled="phase === 'save'" @click="close">閉じる</button>
       <button type="submit" :disabled="busy">
         {{ phase === "verify" ? "本人確認中…" : phase === "save" ? "更新中…" : "更新" }}
       </button>
@@ -240,6 +251,16 @@ form {
   max-width: calc(100vw - 24px);
   max-height: calc(100dvh - 24px);
   overflow-y: auto;
+}
+/* PC版では画面幅に対してフォームが狭い場合も見出しを中央に保つ。 */
+.modal-header:not(.mobile-modal-header) {
+  container-type: inline-size;
+}
+@container (max-width: 380px) {
+  .modal-header :deep(.modal-h2) {
+    grid-area: 2 / 1 / auto / -1;
+    margin-top: 8px;
+  }
 }
 fieldset {
   min-width: 0;
@@ -274,7 +295,7 @@ fieldset label {
 }
 .btn-zone {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   margin-top: 18px;
 }
 </style>

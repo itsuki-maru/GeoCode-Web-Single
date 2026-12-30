@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import FileUploadDialog from "../../../../template-scripts/src/media/FileUploadDialog.vue";
+import { tryCopyUploadedLink } from "../../../../template-scripts/src/media/upload-link";
 import type { UploadProgressState } from "@/interface";
 import { isMP4, savedModelFormat } from "@/composables/useFileTypeCheck";
 import { baseUrl } from "@/setting";
@@ -30,14 +31,9 @@ async function handleUploaded(markdown: string, filename: string) {
     }
     return;
   }
-  if (props.isHttpsProtocol) {
-    try {
-      await navigator.clipboard.writeText(markdown);
-      emit("message", "アップロード完了。リンクをクリップボードにコピーしました。");
-      return;
-    } catch {
-      // クリップボードの使用が許可されていなければ手動コピーを案内する。
-    }
+  if (await tryCopyUploadedLink(markdown, props.isHttpsProtocol)) {
+    emit("message", "アップロード完了。リンクをクリップボードにコピーしました。");
+    return;
   }
   emit("showUploadedUrl", markdown, filename);
 }

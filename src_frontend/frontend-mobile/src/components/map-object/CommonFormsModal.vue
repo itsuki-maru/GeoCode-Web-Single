@@ -82,11 +82,22 @@ const saved = async () => {
 };
 </script>
 <template>
-  <BaseModal :isOpen="isOpen && !editorOpen" :zIndex="20" @close="emit('close')">
+  <BaseModal
+    class="common-forms-overlay"
+    :isOpen="isOpen && !editorOpen"
+    :zIndex="20"
+    @close="emit('close')"
+  >
     <div class="common-forms" :inert="!!resultMessage">
       <header>
         <h2 class="modal-h2">共通フォーム</h2>
-        <button type="button" class="close-button btn-close" @click="emit('close')">閉じる</button>
+        <button
+          type="button"
+          class="close-button btn-close compact-modal-close"
+          @click="emit('close')"
+        >
+          閉じる
+        </button>
       </header>
       <div class="layer-type" role="radiogroup" aria-label="共通フォームの操作">
         <label><input v-model="tab" type="radio" value="create" />作成</label>
@@ -151,10 +162,6 @@ const saved = async () => {
   />
 </template>
 <style scoped>
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
-}
 .create-description {
   text-align: center;
 }
@@ -175,14 +182,19 @@ const saved = async () => {
   white-space: nowrap;
 }
 
-.common-forms {
+.common-forms-overlay :deep(.base-modal-content) {
   width: min(720px, calc(100vw - 64px));
+}
+.common-forms {
   max-height: 80dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   box-sizing: border-box;
-  padding: 8px;
+  padding-bottom: 8px;
+}
+.common-forms > :not(header) {
+  margin-inline: 8px;
 }
 header {
   width: 100%;
@@ -193,22 +205,20 @@ header {
 .modal-h2 {
   width: 100%;
   box-sizing: border-box;
+  border-bottom: solid 2px #acacac;
+  text-align: center;
   grid-column: 1;
   grid-row: 1;
-  margin: 0;
+  margin: 8px 0 0;
   padding-bottom: 12px;
 }
 header > .close-button {
-  position: relative;
-  top: -8px;
+  margin: 0;
   grid-column: 1;
   grid-row: 1;
   justify-self: end;
 }
 @media (max-width: 480px) {
-  header {
-    gap: 8px;
-  }
   .modal-h2 {
     grid-row: 2;
   }

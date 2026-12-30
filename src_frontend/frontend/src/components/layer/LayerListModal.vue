@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
 import BaseModal from "@/components/common/BaseModal.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import { useLayersStore } from "@/stores/layers";
 import type { LayersData } from "@/interface";
 import { assetsUrl } from "@/setting";
@@ -55,7 +56,7 @@ defineExpose({ initSearch });
 <template>
   <BaseModal :isOpen="isOpen" @close="emit('close')">
     <div class="layer-list-content">
-      <h2 class="modal-h2">レイヤグループリスト</h2>
+      <ModalHeader title="レイヤグループリスト" @close="emit('close')" />
       <div class="search-form">
         <div>
           <input
@@ -108,26 +109,26 @@ defineExpose({ initSearch });
           </tbody>
         </table>
       </div>
-      <div class="btn-zone">
-        <button @click="emit('close')">閉じる</button>
-      </div>
     </div>
   </BaseModal>
 </template>
 
 <style scoped>
 .layer-list-content {
-  width: 50vw;
-}
-
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
+  display: flex;
+  flex-direction: column;
+  width: max(450px, 50vw);
+  max-width: calc(100vw - 64px);
+  max-height: calc(100dvh - 64px);
 }
 
 .search-form {
   display: flex;
   margin-bottom: 1%;
+}
+
+.search-form > div:first-child {
+  min-width: 0;
 }
 
 .query1 {
@@ -217,12 +218,6 @@ defineExpose({ initSearch });
 
 .td-img {
   text-align: center;
-}
-
-.btn-zone {
-  margin-top: 20px;
-  display: flex;
-  justify-content: space-between;
 }
 
 @media (orientation: portrait) {

@@ -471,7 +471,13 @@ const exportCsv = async () => {
       aria-label="登録データを読み込んでいます…"
     >
       <template #controls>
-        <button type="button" class="progress-close-button" @click="emit('close')">閉じる</button>
+        <button
+          type="button"
+          class="progress-close-button compact-modal-close"
+          @click="emit('close')"
+        >
+          閉じる
+        </button>
       </template>
     </ProgressSpinner>
   </Teleport>
@@ -490,7 +496,7 @@ const exportCsv = async () => {
     >
       <header>
         <h2>登録一覧</h2>
-        <button class="close-button" @click="emit('close')">閉じる</button>
+        <button class="close-button compact-modal-close" @click="emit('close')">閉じる</button>
       </header>
       <div class="answers-scroll">
         <p class="analysis-scope">
@@ -717,7 +723,12 @@ const exportCsv = async () => {
       </div>
     </div>
   </BaseModal>
-  <BaseModal :isOpen="isOpen && !!detail" :zIndex="26" @close="detail = null">
+  <BaseModal
+    class="answer-detail-overlay"
+    :isOpen="isOpen && !!detail"
+    :zIndex="26"
+    @close="detail = null"
+  >
     <div
       v-if="isOpen && detail && detailView"
       :inert="!!editing || !!deleting || deletePending || deleteResultOpen || undefined"
@@ -725,7 +736,7 @@ const exportCsv = async () => {
     >
       <header>
         <h2 class="modal-h2">登録の詳細</h2>
-        <button class="close-button" @click="detail = null">閉じる</button>
+        <button class="close-button compact-modal-close" @click="detail = null">閉じる</button>
         <button v-if="editingSupported" :disabled="!detailView.canEdit" @click="editing = detail">
           登録内容を編集
         </button>
@@ -817,6 +828,9 @@ const exportCsv = async () => {
 .answers-overlay :deep(.base-modal-content) {
   width: auto;
 }
+.answer-detail-overlay :deep(.base-modal-content) {
+  max-width: min(760px, calc(100vw - 64px));
+}
 .answers-modal {
   width: calc(100vw - 96px);
   height: min(86dvh, 1000px);
@@ -828,7 +842,7 @@ const exportCsv = async () => {
 header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 12px;
   flex-shrink: 0;
 }
@@ -947,32 +961,33 @@ button:disabled {
   align-items: center;
 }
 .answer-detail {
-  position: relative;
   display: flex;
   flex-direction: column;
-  width: min(760px, calc(100vw - 64px));
   box-sizing: border-box;
-  max-width: 100%;
   min-width: 0;
   max-height: 80dvh;
   overflow: hidden;
   overflow-wrap: anywhere;
 }
 .answer-detail header {
-  display: block;
-  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
 }
 .answer-detail .modal-h2 {
-  width: auto;
-  min-width: 0;
+  grid-area: 1 / 1;
 }
-.answer-detail .close-button {
-  position: absolute;
-  top: 0;
-  right: 0;
-  margin: 0;
-  z-index: 2;
-  flex-shrink: 0;
+.answer-detail header > button {
+  justify-self: start;
+}
+.answer-detail header > .close-button {
+  grid-area: 1 / 1;
+  justify-self: end;
+}
+@media (max-width: 360px) {
+  .answer-detail .modal-h2 {
+    grid-row: 2;
+  }
 }
 .answer-detail :is(p, h3, dl, dt, dd, ul, li, .preserve-lines) {
   min-width: 0;

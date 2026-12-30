@@ -7,6 +7,7 @@ export function mountModelPreview(
   filename: string,
   baseUrl: string,
   onClose: () => void,
+  desktop = false,
 ) {
   const { format, path } = modelViewer(filename);
   const viewer = new URL(path, baseUrl || location.origin);
@@ -24,8 +25,14 @@ export function mountModelPreview(
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = "閉じる";
+  button.className = "compact-modal-close";
+  if (desktop) {
+    // ビューアの表示モードはサーバーに送信しない。
+    viewer.hash = "desktop";
+  }
   notice.append(status, button);
   dialog.className = "spz-preview";
+  dialog.dataset.mode = desktop ? "desktop" : "mobile";
   dialog.setAttribute("aria-label", "3D空間のプレビュー");
 
   let ready = false;

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import BaseModal from "./BaseModal.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -20,21 +21,26 @@ const emit = defineEmits<{
 
 <template>
   <BaseModal
+    class="scrollable-modal"
     :isOpen="isOpen"
     :zIndex="zIndex"
     :closeOnOverlayClick="!busy"
     @close="!props.busy && emit('close')"
   >
     <div class="message-modal-content">
-      <h2 class="modal-h2">メッセージ</h2>
+      <ModalHeader
+        title="メッセージ"
+        wrap-when-narrow
+        :close-disabled="busy"
+        @close="emit('close')"
+      />
       <div class="input-text-zone">
         <p>
           <strong>{{ message }}</strong>
         </p>
       </div>
-      <div class="message-btn-close">
-        <button :disabled="busy" @click="emit('close')">閉じる</button>
-        <button v-if="confirmLabel" type="button" :disabled="busy" @click="emit('confirm')">
+      <div v-if="confirmLabel" class="message-actions">
+        <button type="button" :disabled="busy" @click="emit('confirm')">
           {{ confirmLabel }}
         </button>
       </div>
@@ -44,31 +50,28 @@ const emit = defineEmits<{
 
 <style scoped>
 .message-modal-content {
-  width: 30vw;
-}
-
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
+  width: max(16em, 30vw);
+  max-width: calc(100vw - 64px);
+  overflow-wrap: anywhere;
   text-align: center;
 }
 
 .input-text-zone {
-  text-align: center;
+  padding-block: 12px;
 }
 
-.message-btn-close {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 16px;
-  text-align: center;
+.input-text-zone p {
+  margin: 0;
+}
+
+.message-actions {
+  margin-top: 16px;
 }
 
 @media (orientation: portrait) {
   .message-modal-content {
     box-sizing: border-box;
     width: min(calc(100vw - 64px), 560px);
-    overflow-wrap: anywhere;
   }
 }
 </style>

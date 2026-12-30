@@ -169,13 +169,50 @@ it("絞り込み専用画面では色分けの呼び出しと適用を無効に�
   expect(preparePage).toHaveBeenLastCalledWith([next], expect.any(AbortSignal));
 });
 
+it.each(["desktop", "mobile"])(
+  "%s の保存・削除確認・完了通知は閉じる操作だけを見出しに置く",
+  async (mode) => {
+    dialogs = createMapPresetDialogs(
+      vi.fn().mockResolvedValue({ items: [preset], total: 1 }),
+      vi.fn(),
+      { desktop: mode === "desktop" },
+    );
+    const closeFromHeader = (selector: string, title: string, submit?: string) => {
+      const dialog = document.querySelector<HTMLDialogElement>(selector)!;
+      expect(dialog.open).toBe(true);
+      expect(dialog.dataset.mode).toBe(mode);
+      expect(dialog.querySelector("header h2")?.textContent).toBe(title);
+      expect(dialog.querySelector(".preset-actions")?.textContent).toBe(submit);
+      const close = dialog.querySelector<HTMLButtonElement>("header button")!;
+      expect(close.textContent).toBe("閉じる");
+      expect([...dialog.querySelectorAll(".compact-modal-close")]).toEqual([close]);
+      close.click();
+      expect(dialog.open).toBe(false);
+    };
+    dialogs.save(manualDraft);
+    expect(document.activeElement).toBe(document.querySelector(".is-save input"));
+    closeFromHeader(".is-save", "検索条件を保存", "保存");
+
+    dialogs.list();
+    await vi.waitFor(() => expect(document.querySelector("tbody tr")).not.toBeNull());
+    click("削除");
+    closeFromHeader('[aria-label="検索条件の削除確認"]', "メッセージ", "削除");
+    click("呼び出し");
+    await vi.waitFor(() =>
+      expect(document.querySelector(".map-message-dialog[open]")).not.toBeNull(),
+    );
+    closeFromHeader(".map-message-dialog", "メッセージ");
+    expect(document.querySelector(".form-settings[open]")).not.toBeNull();
+  },
+);
+
 it("既存の再利用可能な定義を保存し、地図に適用せずに呼び出す", async () => {
   const transport = vi
       .fn()
       .mockResolvedValueOnce(preset)
       .mockResolvedValueOnce({ items: [preset], total: 1 }),
     restore = vi.fn();
-  dialogs = createMapPresetDialogs(transport, restore);
+  dialogs = createMapPresetDialogs(transport, restore, { desktop: true });
   dialogs.save(manualDraft);
   document.querySelector<HTMLInputElement>("input")!.value = "画像あり";
   click("保存");
@@ -323,9 +360,10 @@ it("Escapeでは削除確認だけを閉じ、削除失敗後に再試行でき�
       return { items: [preset], total: 1 };
     },
   );
-  dialogs = createMapPresetDialogs(transport, vi.fn());
+  dialogs = createMapPresetDialogs(transport, vi.fn(), { desktop: true });
   dialogs.list();
   await vi.waitFor(() => expect(document.querySelector("tbody tr")).not.toBeNull());
+  expect(document.querySelector("tbody .compact-modal-close")).toBeNull();
   click("削除");
   const confirmation = document.querySelector<HTMLDialogElement>(".is-confirm")!;
   expect(confirmation.open).toBe(true);

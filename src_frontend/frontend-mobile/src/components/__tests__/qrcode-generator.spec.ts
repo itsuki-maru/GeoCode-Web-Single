@@ -20,27 +20,31 @@ describe("QRコードの生成と非同期更新", () => {
     );
     const w = mount(QRCodeGeneratorModal, { props: { isOpen: true } });
     expect(saveButton(w)).toBeUndefined();
-    await w.get("input").setValue("https://example.test");
+    const header = w.get("header.mobile-inline-header");
+    expect(header.get("h2").text()).toBe("QRコード生成");
+    expect(header.get("button.compact-modal-close").text()).toBe("閉じる");
+    await w.get(".modal-input-row > input").setValue("https://example.test");
     await flushPromises();
     expect(generate).toHaveBeenCalledWith(
       w.get("canvas").element,
       "https://example.test",
       expect.objectContaining({ width: 128 }),
     );
-    await saveButton(w)!.trigger("click");
+    const save = w.get(".modal-input-row > input + button");
+    expect(save.text()).toBe("保存");
+    expect(w.find(".btn-zone").exists()).toBe(false);
+    await save.trigger("click");
     expect(click).toHaveBeenCalledTimes(1);
     expect(click.mock.instances[0]).toMatchObject({
       download: "qrcode.png",
       href: "data:image/png;base64,TEST",
     });
-    await w.get("input").setValue("");
+    await w.get(".modal-input-row > input").setValue("");
     await flushPromises();
     expect(clear).toHaveBeenCalledWith(0, 0, 128, 128);
     expect(saveButton(w)).toBeUndefined();
-    await w
-      .findAll("button")
-      .find((b) => b.text() === "閉じる")!
-      .trigger("click");
+    expect(w.find(".modal-input-row > input").exists()).toBe(true);
+    await w.get(".modal-header button").trigger("click");
     expect(w.emitted("close")).toHaveLength(1);
     w.unmount();
   });
@@ -51,9 +55,9 @@ describe("QRコードの生成と非同期更新", () => {
     await flushPromises();
     expect(w.emitted("message")).toEqual([["QRコードを生成できませんでした。"]]);
     expect(saveButton(w)).toBeUndefined();
-    await w.get("input").setValue("retry");
+    await w.get(".modal-input-row > input").setValue("retry");
     await flushPromises();
-    expect(saveButton(w)).toBeDefined();
+    expect(w.get(".modal-input-row > input + button").text()).toBe("保存");
     w.unmount();
   });
   it.each([true, false])(

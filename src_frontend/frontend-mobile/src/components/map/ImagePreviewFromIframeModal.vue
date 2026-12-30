@@ -28,7 +28,7 @@ const emit = defineEmits<{
 .image-preview-modal-overlay {
   position: fixed;
   inset: 0; /* top/right/bottom/left を 0 に一括指定 */
-  width: 100%;
+  width: 100dvw;
   height: 100dvh; /* dvh = dynamic viewport height（モバイル対応） */
   background-color: rgba(0, 0, 0, 0.5);
 }

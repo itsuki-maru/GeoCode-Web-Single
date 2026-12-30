@@ -2,6 +2,7 @@
 import { ref } from "vue";
 import { formatShareExpiration } from "../../../../template-scripts/src/map/common/share-url";
 import BaseModal from "@/components/common/BaseModal.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import { invalidateOntimeMapUrl } from "@/router/urls";
 import apiClient from "@/axiosClient";
 
@@ -67,7 +68,13 @@ const invalidateOneTimeMap = async (): Promise<void> => {
     :close-on-overlay-click="false"
     @close="!invalidating && emit('close')"
   >
-    <h2 class="modal-h2">メッセージ</h2>
+    <ModalHeader
+      mobile
+      inline-when-fits
+      title="メッセージ"
+      :close-disabled="invalidating"
+      @close="emit('close')"
+    />
     <div class="input-text-zone" v-if="isHttps">
       <p>
         <strong>{{ updated ? "共有マップを更新しました。" : "共有マップを作成しました。" }}</strong>
@@ -88,7 +95,6 @@ const invalidateOneTimeMap = async (): Promise<void> => {
       <pre><code :id="uuid" @click="selectTextOrClipboardCopy(`${uuid}`)">{{ url }}</code></pre>
     </div>
     <div class="btn-zone">
-      <button :disabled="invalidating" @click="emit('close')" class="btn-standard">閉じる</button>
       <button :disabled="invalidating" @click="invalidateOneTimeMap()" class="btn-standard">
         共有停止
       </button>
@@ -97,13 +103,13 @@ const invalidateOneTimeMap = async (): Promise<void> => {
 </template>
 
 <style scoped>
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
+.input-text-zone {
   text-align: center;
 }
 
-.input-text-zone {
-  text-align: center;
+.input-text-zone > p:first-child {
+  margin: 0;
+  padding-block: 12px;
 }
 
 .expiration-text {
@@ -114,7 +120,7 @@ const invalidateOneTimeMap = async (): Promise<void> => {
 .btn-zone {
   margin-top: 20px;
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
 }
 
 .btn-standard {

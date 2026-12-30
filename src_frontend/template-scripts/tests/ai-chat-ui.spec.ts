@@ -162,6 +162,30 @@ it("follows the visible viewport when a keyboard opens or pans, and detaches on 
 });
 
 it.each([
+  { height: 320, area: ".ai-body" },
+  { height: 844, area: ".ai-log" },
+])(
+  "高さが $height px のとき、閉じるボタンを残して $area を最新の会話までスクロールする",
+  async ({ height, area }) => {
+    vi.stubGlobal("innerHeight", height);
+    mount(async (path) => {
+      if (path === "/ai/capabilities") return capabilities;
+      if (path === "/ai/chat")
+        return { outcome: "answer", action: null, revision: "r1", message: "回答" };
+      return { suggestions: [], revision: "r1" };
+    });
+    await flush();
+    const viewport = dialog().querySelector<HTMLElement>(area)!;
+    Object.defineProperty(viewport, "scrollHeight", { value: 900 });
+    submit();
+    await flush();
+    expect(viewport.contains(reply())).toBe(true);
+    expect(viewport.contains(dialog().querySelector(".ai-close"))).toBe(false);
+    expect(viewport.scrollTop).toBe(900);
+  },
+);
+
+it.each([
   { result: filterResult, completion: "検索条件に一致：1件" },
   { result: colorResult, completion: "色分けを地図へ反映しました。" },
 ])(

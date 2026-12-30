@@ -2,6 +2,7 @@
 import { computed, ref, reactive, watch, onBeforeUnmount } from "vue";
 import type { UploadProgressState } from "@/interface";
 import BaseModal from "@/components/common/BaseModal.vue";
+import ModalHeader from "../common/ModalHeader.vue";
 import { useImageResize } from "@/composables/useImageResize";
 import { useVideoPoster } from "@/composables/useVideoPoster";
 import { ALLOWED_MIME_TYPES, isMP4, isPDF } from "@/composables/useFileTypeCheck";
@@ -35,6 +36,7 @@ const emit = defineEmits<{
 }>();
 
 const imageStore = useImageStore();
+const title = computed(() => (props.modelMode ? "3D空間の追加" : "ファイルの追加"));
 const appInit = useApplicationInitStore();
 const uploadLimitMb = computed(() => appInit.appInitData.maxUploadFileSizeMb);
 const { resizeImageWithCanvas } = useImageResize();
@@ -183,9 +185,20 @@ const uploadImage = async () => {
 </script>
 
 <template>
-  <BaseModal :isOpen="isOpen" :closeOnOverlayClick="!form.uploading" @close="emit('close')">
+  <BaseModal
+    :isOpen="isOpen"
+    class="file-upload"
+    :closeOnOverlayClick="!form.uploading"
+    @close="emit('close')"
+  >
+    <ModalHeader
+      :mobile="mobile"
+      inline-when-fits
+      :title="title"
+      :close-disabled="form.uploading"
+      @close="emit('close')"
+    />
     <div class="upload-modal-content" :class="{ mobile }">
-      <h2 class="modal-h2">{{ modelMode ? "3D空間の追加" : "ファイルの追加" }}</h2>
       <p class="upload-lead" v-if="modelMode">
         Scaniverse などで書き出した SPZ（スプラット）か GLB（メッシュ）を選択してください。
       </p>
@@ -309,21 +322,17 @@ const uploadImage = async () => {
           </button>
         </div>
       </div>
-      <div class="btn-zone">
-        <button
-          type="button"
-          :disabled="form.uploading"
-          @click="emit('close')"
-          class="btn-standard"
-        >
-          閉じる
-        </button>
-      </div>
     </div>
   </BaseModal>
 </template>
 
 <style scoped>
+.file-upload :deep(.base-modal-content) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 72px);
+}
+
 .upload-modal-content {
   max-height: calc(100dvh - 72px);
   overflow-y: auto;
@@ -345,18 +354,14 @@ const uploadImage = async () => {
   line-height: 1.5;
 }
 
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
-}
-
-.upload-lead,
-.upload-context {
-  margin: 12px 0 0;
+.upload-lead {
+  margin: 0;
   line-height: 1.5;
 }
 
 .upload-context {
+  margin: 12px 0 0;
+  line-height: 1.5;
   color: #3559a9;
 }
 
@@ -503,18 +508,8 @@ const uploadImage = async () => {
   cursor: not-allowed;
 }
 
-.mobile .btn-zone {
-  margin-top: 20px;
-  display: flex;
-  justify-content: flex-end;
-}
-
-.mobile .btn-standard {
-  min-width: 90px;
-}
-
 .upload-modal-content:not(.mobile) {
-  width: min(40vw, 560px);
+  width: clamp(380px, 40vw, 560px);
 }
 @media (max-width: 900px) {
   .upload-modal-content:not(.mobile) {

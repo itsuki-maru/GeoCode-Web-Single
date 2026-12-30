@@ -22,6 +22,19 @@ const render = (https = true, attached = false) =>
     ...(attached ? { attachTo: document.body } : {}),
   });
 describe("media library actions", () => {
+  it.each([true, false])(
+    "モバイル版の一覧を小型のヘッダーボタンで閉じる（HTTPS %s）",
+    async (https) => {
+      const wrapper = render(https);
+      expect(wrapper.get(".mobile-inline-header h2").text()).toBe("画像・動画・PDF・3D空間");
+      expect(wrapper.find(".btn-zone").exists()).toBe(false);
+      const close = wrapper.get(".modal-header button.modal-close-button");
+      expect(close.classes()).toContain("compact-modal-close");
+      expect(close.text()).toBe("閉じる");
+      await close.trigger("click");
+      expect(wrapper.emitted("close")).toHaveLength(1);
+    },
+  );
   it.each(items)("copies the correct $id markdown over HTTPS", async (item) => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -93,11 +106,6 @@ describe("media library actions", () => {
         expect(wrapper.emitted("delete")?.at(-1)).toEqual([item.id]);
       }
       expect(store.imageList.size).toBe(3);
-      await wrapper
-        .findAll("button")
-        .find((b) => b.text() === "閉じる")!
-        .trigger("click");
-      expect(wrapper.emitted("close")).toHaveLength(1);
     },
   );
   it("renders an empty library without a selectable or deletable row", () => {

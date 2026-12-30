@@ -105,7 +105,9 @@ describe("アプリ共通操作", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(focus).toHaveBeenCalledTimes(1);
     await textarea.setValue("作業メモ");
-    await wrapper!.get("#content-memo button").trigger("click");
+    const header = wrapper!.get("#content-memo header");
+    expect(header.get("h2").text()).toBe("MEMO");
+    await header.get("button.compact-modal-close").trigger("click");
     expect(memoVisible()).toBe(false);
     await wrapper!.get('button[title="Memo"]').trigger("click");
     expect(textarea.element.value).toBe("作業メモ");

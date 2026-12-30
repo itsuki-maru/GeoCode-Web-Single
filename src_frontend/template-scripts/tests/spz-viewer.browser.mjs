@@ -319,6 +319,16 @@ async function checkMarker(entry, format) {
   if (shared) {
     const dialog = page.locator("dialog.spz-preview");
     const frame = page.frameLocator("dialog.spz-preview iframe");
+    const checkClosePosition = async (button) => {
+      assert.deepEqual(
+        await button.evaluate((el) => {
+          const { top, right } = el.getBoundingClientRect();
+          return [top, innerWidth - right];
+        }),
+        [16, 16],
+        "全画面プレビューの「閉じる」を上端・右端から各16pxに配置する",
+      );
+    };
     const view = async () => {
       // ポップアップ表示に伴う自動パンの終了を待ち、投影後の画面位置を比較する。
       await map.waitForFunction(() => !window.__pagesMap._panAnim?._inProgress);
@@ -335,6 +345,12 @@ async function checkMarker(entry, format) {
         .first()
         .waitFor();
       assert.equal(await dialog.locator("iframe").count(), 1);
+      await checkClosePosition(frame.locator("#close"));
+      assert.equal(
+        await frame.locator("#close").evaluate((el) => getComputedStyle(el).fontFamily),
+        "sans-serif",
+        "3Dビューアの「閉じる」にモーダル共通の書体を使う",
+      );
       if (kind === "glb") {
         // ビューアの背面にある暗いダイアログの背景が透けないことを確認する。
         const background = await frame
@@ -363,6 +379,7 @@ async function checkMarker(entry, format) {
       await activate(popup.locator("img.marker-preview-image"));
       const image = page.locator("dialog.temporary-image-preview");
       await image.locator("img").waitFor();
+      await checkClosePosition(image.getByRole("button", { name: "閉じる" }));
       await activate(image.getByRole("button", { name: "閉じる" }));
       await image.waitFor({ state: "detached" });
       assert.deepEqual(models, []);
@@ -382,6 +399,7 @@ async function checkMarker(entry, format) {
       await dialog.getByRole("status").filter({ hasText: "開けません" }).waitFor();
       assert.deepEqual(models, [glbViewer]);
       assert.equal(await dialog.locator("iframe").count(), 0);
+      await checkClosePosition(dialog.getByRole("button", { name: "閉じる" }));
       await activate(dialog.getByRole("button", { name: "閉じる" }));
       await dialog.waitFor({ state: "detached" });
       assert.ok(await glbLink.isVisible());

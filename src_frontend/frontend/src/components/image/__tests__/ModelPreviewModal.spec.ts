@@ -4,8 +4,8 @@ import { nextTick } from "vue";
 import Preview from "../../../../../template-scripts/src/media/ModelPreviewModal.vue";
 
 const baseUrl = "https://media.test";
-const render = (filename: string, onClose = vi.fn()) =>
-  mount(Preview, { attachTo: document.body, props: { filename, baseUrl, onClose } });
+const render = (filename: string, onClose = vi.fn(), desktop = false) =>
+  mount(Preview, { attachTo: document.body, props: { filename, baseUrl, onClose, desktop } });
 
 enableAutoUnmount(afterEach);
 beforeAll(() => {
@@ -33,6 +33,18 @@ describe.each(["glb", "spz"])("一覧から開く3D空間（%s）", (format) => 
   const ready = `${format}-viewer-ready`;
   const end = `${format}-viewer-close`;
   const other = format === "spz" ? "glb" : "spz";
+  it("小型の閉じるボタンを表示し、PC版とモバイル版の表示モードを区別する", () => {
+    const pc = render(filename, vi.fn(), true);
+    expect(pc.attributes("data-mode")).toBe("desktop");
+    expect(pc.get("button.compact-modal-close").text()).toBe("閉じる");
+    expect(pc.get("iframe").attributes("src")).toBe(
+      `${baseUrl}/images/${format}/${filename}#desktop`,
+    );
+    const mobile = render(filename);
+    expect(mobile.attributes("data-mode")).toBe("mobile");
+    expect(mobile.get("button.compact-modal-close").text()).toBe("閉じる");
+    expect(mobile.get("iframe").attributes("src")).toBe(`${baseUrl}/images/${format}/${filename}`);
+  });
   it("開いたフレーム・配信元・ファイル名が一致する起動と終了だけを受け取る", async () => {
     const close = vi.fn();
     const wrapper = render(filename, close);

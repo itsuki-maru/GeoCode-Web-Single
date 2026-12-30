@@ -243,7 +243,12 @@ onBeforeUnmount(() => {
     >
       <header class="preset-header">
         <h2 id="map-presets-title">保存した検索条件</h2>
-        <button class="btn-close" type="button" :disabled="closeBlocked" @click="close">
+        <button
+          class="btn-close compact-modal-close"
+          type="button"
+          :disabled="closeBlocked"
+          @click="close"
+        >
           閉じる
         </button>
       </header>
@@ -361,6 +366,7 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 .preset-header .btn-close {
+  align-self: flex-start;
   flex-shrink: 0;
   margin: 0;
   white-space: nowrap;

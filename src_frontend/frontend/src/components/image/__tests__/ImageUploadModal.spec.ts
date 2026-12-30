@@ -69,6 +69,18 @@ async function upload(wrapper: ReturnType<typeof render>) {
 }
 
 describe("asset upload validation, lifecycle and output", () => {
+  it.each([false, true])("PC版の見出しから閉じる（3D専用 %s）", async (modelMode) => {
+    const wrapper = render();
+    await wrapper.setProps({ modelMode });
+    expect(wrapper.get(".modal-header h2").text()).toBe(
+      modelMode ? "3D空間の追加" : "ファイルの追加",
+    );
+    expect(wrapper.find(".btn-zone").exists()).toBe(false);
+    const close = wrapper.get(".modal-header .modal-close-button");
+    expect(close.text()).toBe("閉じる");
+    await close.trigger("click");
+    expect(wrapper.emitted("close")).toHaveLength(1);
+  });
   it("keeps upload disabled until a supported file is selected", async () => {
     const wrapper = render();
     expect(button(wrapper).element.disabled).toBe(true);
@@ -178,6 +190,11 @@ describe("asset upload validation, lifecycle and output", () => {
     await select(wrapper, file());
     await button(wrapper).trigger("click");
     expect(button(wrapper).element.disabled).toBe(true);
+    const close = wrapper.get<HTMLButtonElement>(".modal-header .modal-close-button");
+    expect(close.element.disabled).toBe(true);
+    await close.trigger("click");
+    await wrapper.get(".base-modal-overlay").trigger("click");
+    expect(wrapper.emitted("close")).toBeUndefined();
     await button(wrapper).trigger("click");
     expect(deps.post).toHaveBeenCalledOnce();
     const callback = deps.post.mock.calls[0]![2].onUploadProgress;
@@ -198,6 +215,7 @@ describe("asset upload validation, lifecycle and output", () => {
     resolve({ data: { uuid_filename: "saved.png" } });
     await flushPromises();
     expect(wrapper.emitted("uploaded")).toHaveLength(1);
+    expect(close.element.disabled).toBe(false);
   });
   it("アップロード時に上限を超えた場合はサーバーが返した上限を案内する", async () => {
     const wrapper = render();

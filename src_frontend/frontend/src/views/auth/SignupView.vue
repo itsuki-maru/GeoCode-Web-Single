@@ -3,6 +3,7 @@ import { ref, inject } from "vue";
 import type { Ref } from "vue";
 import { useRouter } from "vue-router";
 import { signupUrl, licensesGetUrl } from "@/router/urls";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import axios from "axios";
 
 // App.vueで定義した画面右上の機能ボタンゾーン表示非表示管理変数をinject
@@ -113,17 +114,18 @@ const signupInfo = ref(signupInfoInit);
     <!-- 各種メッセージモーダル -->
     <div id="overlay-message" v-show="isMessageModal">
       <div id="content-message">
-        <h2 class="modal-h2">メッセージ</h2>
-        <div class="input-text-zone">
-          <p>
-            <strong>{{ messageText }}</strong>
-          </p>
-        </div>
-        <div class="btn-close">
-          <button v-on:click="messageModalOpenClose('No Message')" class="btn-modal-yes">
+        <ModalHeader title="メッセージ" wrap-when-narrow>
+          <button
+            type="button"
+            class="compact-modal-close"
+            @click="messageModalOpenClose('No Message')"
+          >
             閉じる
           </button>
-        </div>
+        </ModalHeader>
+        <p class="input-text-zone">
+          <strong>{{ messageText }}</strong>
+        </p>
       </div>
     </div>
   </section>
@@ -330,12 +332,9 @@ body {
   text-align: center;
 }
 
-.modal-h2 {
-  text-align: center;
-  border-bottom: 2px solid #cccccc;
-}
-
 .input-text-zone {
+  margin: 0;
+  padding-block: 12px;
   text-align: center;
 }
 
@@ -392,15 +391,13 @@ a {
 #content-message {
   z-index: 2;
   width: 20%;
+  min-width: min(300px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   padding: 1em;
   background: whitesmoke;
   border-radius: 10px;
-}
-
-.btn-close {
-  margin-top: 20px;
-  text-align: center;
-  align-items: center;
 }
 
 button {
@@ -447,11 +444,7 @@ button:active {
   }
 
   #content-message {
-    box-sizing: border-box;
     width: min(calc(100vw - 32px), 520px);
-    max-height: calc(100dvh - 32px);
-    overflow-y: auto;
-    overflow-wrap: anywhere;
   }
 }
 </style>

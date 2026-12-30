@@ -45,6 +45,7 @@ import {
 import UserPrivacySetting from "@/components/UserPrivacySetting.vue";
 import ProgressSpinner from "@/components/common/ProgressSpinner.vue";
 import UploadProgressModal from "@/components/common/UploadProgressModal.vue";
+import UploadedLinkContent from "../../../template-scripts/src/media/UploadedLinkContent.vue";
 import MessageModal from "@/components/common/MessageModal.vue";
 import ConfirmModal from "@/components/common/ConfirmModal.vue";
 import MapToolbar from "@/components/map/MapToolbar.vue";
@@ -1054,10 +1055,8 @@ const mapPreviewOpen = computed(
     (isOpenFullScreenMapModal.value && imagePreviewModal.value && imagePreviewReadOnly.value),
 );
 
-// アップロード先 URL の表示モーダル（HTTP）
-const isUploadedMessageModal = ref(false);
-const uploadedUrl = ref("");
-const uploadedUniqueFileName = ref("");
+// 自動コピーできなかったアップロードリンク
+const uploadedLink = ref("");
 
 // 一時 URL の状態
 const oneTimeUrl = ref("");
@@ -1217,27 +1216,6 @@ const onImageUploaded = (markdownLink: string, uniqueFileName?: string): void =>
     mapObjectEditRef.value?.insertUploadedMarkdown(markdownLink);
   }
 };
-
-const showUploadedUrlModal = (urlStr: string, uniqueFileName: string): void => {
-  uploadedUrl.value = urlStr;
-  uploadedUniqueFileName.value = `${uniqueFileName}-uploaded`;
-  isUploadedMessageModal.value = true;
-};
-
-async function selectTextOrClipboardCopy(elementId: string) {
-  const element = document.getElementById(elementId);
-  if (!element?.textContent) return;
-  if (isHttpsProtocol.value) {
-    try {
-      await navigator.clipboard.writeText(element.textContent);
-      showMessage("クリップボードにコピーしました。");
-      return;
-    } catch {
-      // クリップボードを利用できない場合は手動でコピーできるようにする。
-    }
-  }
-  window.getSelection()?.selectAllChildren(element);
-}
 
 // --- 一時 URL ---
 const openOnetimeSetting = (): void => {
@@ -1770,7 +1748,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
     @close="showImageUploadModal = false"
     @uploaded="onImageUploaded"
     @message="showMessage"
-    @showUploadedUrl="showUploadedUrlModal"
+    @showUploadedUrl="uploadedLink = $event"
     @uploadProgressChange="handleUploadProgressChange"
   />
 
@@ -1788,6 +1766,7 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
   <ModelPreviewModal
     v-if="modelPreviewName"
     :key="modelPreviewName"
+    desktop
     :filename="modelPreviewName"
     :baseUrl="baseUrl"
     @close="modelPreviewName = ''"
@@ -1803,27 +1782,16 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
     @loginRedirect="loginRedirect()"
   />
 
-  <!-- アップロード先 URL の表示モーダル（HTTP） -->
-  <div class="overlay-uploaded-message" v-show="isUploadedMessageModal">
+  <!-- アップロード完了モーダル -->
+  <div v-if="uploadedLink" class="overlay-uploaded-message">
     <div class="content-uploaded-message" @click.stop>
-      <h2 class="modal-h2">メッセージ</h2>
-      <div class="input-text-zone">
-        <p>
-          <strong>アップロード完了。次のテキストリンクをコピーして使用してください。</strong>
-        </p>
-        <pre><code :id="uploadedUniqueFileName" @click="selectTextOrClipboardCopy(uploadedUniqueFileName)">{{ uploadedUrl }}</code></pre>
-      </div>
-      <div class="btn-zone">
-        <button
-          @click="
-            isUploadedMessageModal = false;
-            uploadedUrl = '';
-            uploadedUniqueFileName = '';
-          "
-        >
-          閉じる
-        </button>
-      </div>
+      <UploadedLinkContent
+        :key="uploadedLink"
+        :markdown="uploadedLink"
+        :is-https="isHttpsProtocol"
+        @close="uploadedLink = ''"
+        @message="showMessage"
+      />
     </div>
   </div>
 
@@ -2041,7 +2009,7 @@ button:active {
   background-color: #e8e8e8;
 }
 
-/* アップロード先 URL の表示モーダル（HTTP） */
+/* アップロード完了モーダル */
 .overlay-uploaded-message {
   z-index: 3;
   position: fixed;
@@ -2058,6 +2026,8 @@ button:active {
 .content-uploaded-message {
   z-index: 4;
   width: 35%;
+  max-height: calc(100dvh - 64px);
+  overflow-y: auto;
   padding: 1em;
   background: whitesmoke;
   border-radius: 10px;
@@ -2125,11 +2095,6 @@ pre tt {
     max-height: calc(100dvh - 32px);
     overflow-y: auto;
     overflow-wrap: anywhere;
-  }
-
-  .content-uploaded-message .btn-zone {
-    flex-wrap: wrap;
-    gap: 12px;
   }
 }
 </style>

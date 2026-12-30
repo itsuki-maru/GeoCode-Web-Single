@@ -45,16 +45,16 @@ describe("external site settings", () => {
     const wrapper = mount(Modal, { props: { isOpen: false } });
     await wrapper.setProps({ isOpen: true });
     expect(wrapper.get<HTMLInputElement>("input").element.disabled).toBe(true);
-    expect(
-      wrapper
-        .findAll("button")
-        .find((b) => b.text() === "保存")!
-        .attributes("disabled"),
-    ).toBeDefined();
+    const saveButton = wrapper.get<HTMLButtonElement>(".modal-input-row > input + button");
+    expect(saveButton.text()).toBe("保存");
+    expect(saveButton.element.disabled).toBe(true);
+    expect(wrapper.find(".modal-input-row + .setting-note").exists()).toBe(true);
+    expect(wrapper.find(".btn-zone").exists()).toBe(false);
     resolve({ data: { url: "https://example.test/" } });
     await flushPromises();
     expect(wrapper.get<HTMLInputElement>("input").element.value).toBe("https://example.test/");
     expect(wrapper.get<HTMLInputElement>("input").element.disabled).toBe(false);
+    expect(saveButton.element.disabled).toBe(false);
     await wrapper.setProps({ isOpen: false });
     await wrapper.setProps({ isOpen: true });
     await flushPromises();
@@ -126,10 +126,8 @@ describe("external site settings", () => {
     await save(wrapper);
     expect(wrapper.emitted("message")).toContainEqual(["外部サイトURLの更新に失敗しました。"]);
     expect(wrapper.emitted("close")).toBeUndefined();
-    await wrapper
-      .findAll("button")
-      .find((b) => b.text() === "閉じる")!
-      .trigger("click");
+    expect(wrapper.get(".modal-header h2").text()).toBe("自分用の外部サイトURL設定");
+    await wrapper.get(".modal-header .modal-close-button").trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
   });
 });

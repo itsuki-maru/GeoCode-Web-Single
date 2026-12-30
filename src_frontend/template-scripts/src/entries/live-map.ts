@@ -32,6 +32,7 @@ type LivePosition = {
 };
 
 const bootstrap = window.__GEOCODE_LIVE_MAP_BOOTSTRAP__;
+const isMobile = window.matchMedia("(max-width: 700px)").matches;
 const map = L.map("map").setView([39.2, 138.5], 6);
 const tileServers = bootstrap.tileServers as Record<string, any>;
 const tileServerEntries = Object.entries(tileServers);
@@ -60,7 +61,7 @@ if (tileServerEntries.length) {
     fallbackTileServerId: bootstrap.fallbackTileServerId,
     onCommit: syncBasemapSelection,
     onError: () => {
-      basemapErrorDialog ??= createMapMessageDialog();
+      basemapErrorDialog ??= createMapMessageDialog({ desktop: !isMobile });
       basemapErrorDialog.show(
         "背景地図を読み込めませんでした。現在の背景地図を維持します。",
         "背景地図の読み込みエラー",
@@ -114,7 +115,6 @@ const markers = new Map<
   string,
   { marker: any; layer: any; info: HTMLElement; camera: CameraViewer | null }
 >();
-const isMobile = window.matchMedia("(max-width: 700px)").matches;
 const locationLayersControl = L.control
   .layers(null, null, {
     collapsed: false,

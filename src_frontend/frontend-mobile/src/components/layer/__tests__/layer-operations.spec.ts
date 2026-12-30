@@ -41,6 +41,18 @@ const add = async (wrapper: ReturnType<typeof create>) => {
   await flushPromises();
 };
 describe("layer creation", () => {
+  it("入力欄の右に標準サイズの追加ボタンを置き、見出しのボタンで閉じる", async () => {
+    const wrapper = create();
+    const addButton = wrapper.get(".modal-input-row > input + button");
+    expect(addButton.text()).toBe("追加");
+    expect(addButton.classes()).toContain("btn-standard");
+    expect(wrapper.find(".btn-zone").exists()).toBe(false);
+    const close = wrapper.get(".mobile-inline-header button.compact-modal-close");
+    expect(close.text()).toBe("閉じる");
+    await close.trigger("click");
+    expect(wrapper.emitted("close")).toHaveLength(1);
+  });
+
   it("Cookie更新中の401ではレイヤ名を維持して手動での再試行を案内する", async () => {
     const error = { isAxiosError: true, response: { status: 401 } };
     markTokenRotationError(error);
@@ -94,9 +106,14 @@ describe("layer creation", () => {
   it("prevents changing mode and overlay dismissal while tile selection is saving", async () => {
     const wrapper = create();
     await wrapper.get('input[value="tiles"]').setValue(true);
+    expect(wrapper.find(".modal-input-row").exists()).toBe(false);
+    const close = wrapper.get<HTMLButtonElement>(".modal-header button");
+    expect(close.classes()).toContain("compact-modal-close");
     const choices = wrapper.findComponent(Choices);
     choices.vm.$emit("busy", true);
     await flushPromises();
+    expect(close.element.disabled).toBe(true);
+    await close.trigger("click");
     expect(
       wrapper
         .findAll('input[type="radio"]')
@@ -110,6 +127,7 @@ describe("layer creation", () => {
     expect(wrapper.emitted("loginRedirect")).toHaveLength(1);
     choices.vm.$emit("busy", false);
     await flushPromises();
+    expect(close.element.disabled).toBe(false);
     wrapper.getComponent(BaseModal).vm.$emit("close");
     expect(wrapper.emitted("close")).toHaveLength(1);
   });
@@ -156,10 +174,8 @@ describe("layer list", () => {
     expect(wrapper.emitted("rename")).toEqual([["b", "second"]]);
     expect(wrapper.emitted("delete")).toEqual([["b", "second"]]);
     expect(deps.layersList.size).toBe(2);
-    await wrapper
-      .findAll("button")
-      .find((b) => b.text() === "閉じる")!
-      .trigger("click");
+    expect(wrapper.find(".btn-zone").exists()).toBe(false);
+    await wrapper.get(".mobile-inline-header button.compact-modal-close").trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
   });
 });

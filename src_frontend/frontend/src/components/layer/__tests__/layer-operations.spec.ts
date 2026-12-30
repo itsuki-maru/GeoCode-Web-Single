@@ -35,6 +35,18 @@ const add = async (wrapper: ReturnType<typeof create>) => {
   await flushPromises();
 };
 describe("layer creation", () => {
+  it("見出しで閉じられ、レイヤ名の入力欄の直後に追加ボタンを表示する", async () => {
+    const wrapper = create();
+    expect(wrapper.get(".modal-header h2").text()).toBe("新規レイヤ作成");
+    expect(wrapper.get(".modal-input-row > input + button").text()).toBe("追加");
+    expect(wrapper.find(".btn-zone").exists()).toBe(false);
+    expect(wrapper.findAll(".compact-modal-close").map((button) => button.text())).toEqual([
+      "閉じる",
+    ]);
+    await wrapper.get(".modal-header .modal-close-button").trigger("click");
+    expect(wrapper.emitted("close")).toHaveLength(1);
+  });
+
   it("Cookie更新中の401ではレイヤ名を維持して手動での再試行を案内する", async () => {
     const error = { isAxiosError: true, response: { status: 401 } };
     markTokenRotationError(error);
@@ -85,9 +97,12 @@ describe("layer creation", () => {
       if (error.response?.status === 401) expect(wrapper.emitted("loginRedirect")).toHaveLength(1);
     },
   );
-  it("prevents changing mode and overlay dismissal while tile selection is saving", async () => {
+  it("prevents changing mode and dismissing the modal while tile selection is saving", async () => {
     const wrapper = create();
     await wrapper.get('input[value="tiles"]').setValue(true);
+    expect(wrapper.find(".modal-input-row").exists()).toBe(false);
+    expect(wrapper.findAll("button").filter((b) => b.text() === "閉じる")).toHaveLength(1);
+    const close = wrapper.get<HTMLButtonElement>(".modal-header .modal-close-button");
     const choices = wrapper.findComponent(Choices);
     choices.vm.$emit("busy", true);
     await flushPromises();
@@ -96,6 +111,8 @@ describe("layer creation", () => {
         .findAll('input[type="radio"]')
         .every((radio) => radio.attributes("disabled") !== undefined),
     ).toBe(true);
+    expect(close.element.disabled).toBe(true);
+    await close.trigger("click");
     wrapper.getComponent(BaseModal).vm.$emit("close");
     expect(wrapper.emitted("close")).toBeUndefined();
     choices.vm.$emit("changed", [{ id: "tile-1" }]);
@@ -104,6 +121,7 @@ describe("layer creation", () => {
     expect(wrapper.emitted("loginRedirect")).toHaveLength(1);
     choices.vm.$emit("busy", false);
     await flushPromises();
+    expect(close.element.disabled).toBe(false);
     wrapper.getComponent(BaseModal).vm.$emit("close");
     expect(wrapper.emitted("close")).toHaveLength(1);
   });
@@ -142,10 +160,9 @@ describe("layer list", () => {
     expect(wrapper.emitted("rename")).toEqual([["b", "second"]]);
     expect(wrapper.emitted("deleteLayer")).toEqual([["b"]]);
     expect(deps.layersList.size).toBe(2);
-    await wrapper
-      .findAll("button")
-      .find((b) => b.text() === "閉じる")!
-      .trigger("click");
+    expect(wrapper.get(".modal-header h2").text()).toBe("レイヤグループリスト");
+    expect(wrapper.find(".btn-zone").exists()).toBe(false);
+    await wrapper.get(".modal-header .modal-close-button").trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
   });
 });

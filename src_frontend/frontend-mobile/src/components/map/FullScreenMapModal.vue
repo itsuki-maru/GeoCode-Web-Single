@@ -50,7 +50,7 @@ onUnmounted(() => {
 
 <style scoped>
 .content-image-view-from-iframe {
-  overflow: auto;
+  overflow: hidden;
   max-width: 100%;
   width: 100%;
   padding: 0;
@@ -59,6 +59,7 @@ onUnmounted(() => {
 }
 
 iframe {
+  display: block;
   width: 100%;
   height: 100dvh;
 }

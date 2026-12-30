@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import BaseModal from "@/components/common/BaseModal.vue";
+import ModalHeader from "../common/ModalHeader.vue";
 import { isMP4, isPDF } from "@/composables/useFileTypeCheck";
 import { useImageStore } from "@/stores/images";
 import { modelFileMarkdown, modelFormat, savedModelFormat } from "./model";
@@ -22,6 +23,7 @@ const emit = defineEmits<{
   message: [text: string];
 }>();
 
+const title = "画像・動画・PDF・3D空間";
 const imageStore = useImageStore();
 const queryFormData = ref("");
 const manualCopyId = ref("");
@@ -92,7 +94,7 @@ async function copyLink(row: (typeof rows.value)[number]) {
 <template>
   <BaseModal :isOpen="isOpen" @close="emit('close')">
     <div class="image-list-content" :class="{ mobile }">
-      <h2 class="modal-h2">画像・動画・PDF・3D空間</h2>
+      <ModalHeader :mobile="mobile" inline-when-fits :title="title" @close="emit('close')" />
       <div class="search-form">
         <input
           type="search"
@@ -175,11 +177,6 @@ async function copyLink(row: (typeof rows.value)[number]) {
         </table>
         <p v-if="!rows.length" class="empty">ファイルがありません。</p>
       </div>
-      <div class="btn-zone">
-        <button type="button" :class="{ 'btn-standard': mobile }" @click="emit('close')">
-          閉じる
-        </button>
-      </div>
     </div>
   </BaseModal>
 </template>
@@ -189,15 +186,11 @@ async function copyLink(row: (typeof rows.value)[number]) {
   width: 100%;
 }
 .image-list-content {
-  width: min(60vw, 900px);
+  display: flex;
+  flex-direction: column;
+  width: clamp(520px, 60vw, 900px);
   max-height: calc(100dvh - 64px);
   overflow: auto;
-}
-
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
-  font-size: clamp(18px, 5vw, 24px);
 }
 
 .search-form {
@@ -339,10 +332,6 @@ async function copyLink(row: (typeof rows.value)[number]) {
 .empty {
   text-align: center;
   color: #5d6b83;
-}
-.btn-zone {
-  margin-top: 20px;
-  display: flex;
 }
 @media (max-width: 800px), (orientation: portrait) {
   .image-list-content {

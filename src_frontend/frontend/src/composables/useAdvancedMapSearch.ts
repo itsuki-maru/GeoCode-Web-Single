@@ -105,6 +105,7 @@ export function useAdvancedMapSearch(
   };
   onMounted(() => {
     modal = createAdvancedMapSearchModal({
+      desktop: true,
       transport,
       getApplied: () => markers.attributeSearch,
       getLayerIds: () => (layer.value === master.value ? null : [layer.value]),
