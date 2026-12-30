@@ -23,7 +23,7 @@ import { authCheckUrl, getMasterLayerIdUrl, imageDeleteUrl, disableTokenUrl } fr
 import { baseUrl, assetsUrl } from "@/settingMobile";
 import apiClient from "@/axiosClient";
 import { useApplicationInitStore } from "@/stores/appInits";
-import { isPDF, modelFormat, savedModelFormat } from "@/composables/useFileTypeCheck";
+import { isMP4, isPDF, modelFormat, savedModelFormat } from "@/composables/useFileTypeCheck";
 import type { ModelFormat } from "../../../template-scripts/src/media/model";
 import ModelPreviewModal from "../../../template-scripts/src/media/ModelPreviewModal.vue";
 import { getShapeCenter } from "@/composables/useShapeCenter";
@@ -1125,7 +1125,9 @@ const handleImageUploaded = (markdownLink: string, uniqueFileName: string): void
     showMessage(
       model
         ? "3D空間のリンクを挿入しました。変更を保存すると反映されます。"
-        : "アップロード完了。画像を挿入しました。",
+        : isMP4(uniqueFileName)
+          ? "動画のリンクを挿入しました。"
+          : "アップロード完了。画像を挿入しました。",
     );
   } else {
     uploadedUrl.value = markdownLink;

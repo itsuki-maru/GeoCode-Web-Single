@@ -246,7 +246,6 @@ fn main() {
     let source = [
         ("Asset", assets.clone()),
         ("Templates", assets.join("templates")),
-        ("StaticAsset", assets.join("assets")),
     ]
     .into_iter()
     .map(|(name, path)| {

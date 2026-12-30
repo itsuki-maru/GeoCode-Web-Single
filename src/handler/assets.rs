@@ -3,7 +3,7 @@ use axum::{
     extract::{Extension, OriginalUri, Path, Query},
     http::{
         HeaderMap, HeaderValue, Method, Request, Response, StatusCode,
-        header::{CACHE_CONTROL, CONTENT_TYPE},
+        header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE},
     },
     response::{Html, IntoResponse, Response as HttpResponse},
 };
@@ -19,45 +19,54 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 use uuid::Uuid;
 
+use crate::Asset;
 use crate::config::CONFIG;
 use crate::error::AppError;
-use crate::middleware::security::{GlbViewerDocument, SpzViewerDocument};
+use crate::middleware::security::{GlbViewerDocument, MovFfmpegWorker, SpzViewerDocument};
 use crate::model::ThumbnailQueryParams;
 
-use crate::StaticAsset as Asset;
+// 変換用の Worker と Wasm はフロントエンドで固定した同じバージョンを配信する。
+const MOV_WORKER: &str = "mov-ffmpeg-worker-0.13.0.js";
+const MOV_WASM: &str = "mov-ffmpeg-core-0.13.0.wasm";
+const MOV_SOURCES: &str = "mov-ffmpeg-sources-0.13.0.zip";
+const FRONTEND_SOURCES: &str = "geocode-frontend-sources.zip";
 
-// 静的な JavaScript・CSS・画像を返す。
 pub async fn serve_static_file(Path(uri): Path<String>) -> Result<Response<Body>, AppError> {
-    match Asset::get(&uri) {
-        Some(content) => {
-            // 指定されたファイル名を検証する（ディレクトリトラバーサル攻撃対策）
-            if let Some(safe_file_name) = sanitize_filename(&uri) {
-                let content_type = match safe_file_name.rsplit('.').next() {
-                    Some("css") => "text/css",
-                    Some("js") | Some("mjs") => "application/javascript",
-                    Some("png") => "image/png",
-                    Some("jpg") | Some("jpeg") => "image/jpeg",
-                    Some("svg") => "image/svg+xml",
-                    Some("html") => "text/html",
-                    Some("json") => "application/json",
-                    Some("webmanifest") => "application/manifest+json",
-                    // 他の拡張子があれば適宜追加
-                    _ => "application/octet-stream", // 不明なファイルタイプ
-                };
-
-                let body = content.data.into_owned();
-                let response = Response::builder()
-                    .status(StatusCode::OK)
-                    .header(CONTENT_TYPE, content_type)
-                    .body(body.into())
-                    .expect("Failed to construct response");
-                Ok(response)
-            } else {
-                Err(AppError::NotFound)
-            }
-        },
-        None => Err(AppError::NotFound),
+    if sanitize_filename(&uri).as_deref() != Some(uri.as_str()) {
+        return Err(AppError::NotFound);
     }
+    // 対応ソースの大きな ZIP と Wasm を別々の RustEmbed に重複して埋め込まない。
+    let content = Asset::get(&format!("assets/{uri}")).ok_or(AppError::NotFound)?;
+    // 埋め込みデータをそのまま返し、大きな Wasm をリクエストごとに複製しない。
+    Ok(static_asset_response(&uri, Body::from(content.data)))
+}
+
+fn static_asset_response(uri: &str, body: Body) -> Response<Body> {
+    let content_type = match uri.rsplit('.').next() {
+        Some("css") => "text/css",
+        Some("js") | Some("mjs") => "application/javascript",
+        Some("wasm") => "application/wasm",
+        Some("zip") => "application/zip",
+        Some("txt") => "text/plain; charset=utf-8",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("svg") => "image/svg+xml",
+        Some("html") => "text/html",
+        Some("json") => "application/json",
+        Some("webmanifest") => "application/manifest+json",
+        _ => "application/octet-stream",
+    };
+    let builder = Response::builder().header(CONTENT_TYPE, content_type);
+    // ファイル名全体が一致したものに限る。通常の JS や他の Worker は対象外。
+    let builder = match uri {
+        MOV_WORKER => builder.extension(MovFfmpegWorker),
+        MOV_WASM => builder.header(CACHE_CONTROL, "public, max-age=31536000, immutable"),
+        MOV_SOURCES | FRONTEND_SOURCES => builder
+            .header(CONTENT_DISPOSITION, "attachment")
+            .header(CACHE_CONTROL, "no-cache"),
+        _ => builder,
+    };
+    builder.body(body).expect("Failed to construct response")
 }
 
 // 専用画面と本体で同じ所有者・公開設定を確認する。SQLite の利用者IDは TEXT で保存される。
@@ -405,5 +414,58 @@ pub async fn image_preview_html_get_handler(
             tracing::error!("{}", e);
             Err(AppError::InternalServerError)
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_downloads_and_license_text_use_the_expected_headers() {
+        for name in [MOV_SOURCES, FRONTEND_SOURCES] {
+            let response = static_asset_response(name, Body::empty());
+            assert_eq!(response.headers()[CONTENT_TYPE], "application/zip");
+            assert_eq!(response.headers()[CONTENT_DISPOSITION], "attachment");
+            assert_eq!(response.headers()[CACHE_CONTROL], "no-cache");
+            assert!(response.extensions().get::<MovFfmpegWorker>().is_none());
+        }
+        let licenses = static_asset_response("template-third-party-licenses.txt", Body::empty());
+        assert_eq!(
+            licenses.headers()[CONTENT_TYPE],
+            "text/plain; charset=utf-8"
+        );
+        assert!(!licenses.headers().contains_key(CONTENT_DISPOSITION));
+        let other = static_asset_response("other.zip", Body::empty());
+        assert!(!other.headers().contains_key(CONTENT_DISPOSITION));
+        assert!(!other.headers().contains_key(CACHE_CONTROL));
+    }
+
+    #[test]
+    fn mov_assets_use_exact_worker_and_versioned_wasm_names() {
+        let worker = static_asset_response(MOV_WORKER, Body::empty());
+        assert_eq!(worker.headers()[CONTENT_TYPE], "application/javascript");
+        assert!(worker.extensions().get::<MovFfmpegWorker>().is_some());
+        assert!(!worker.headers().contains_key(CACHE_CONTROL));
+
+        let wasm = static_asset_response(MOV_WASM, Body::empty());
+        assert_eq!(wasm.headers()[CONTENT_TYPE], "application/wasm");
+        assert_eq!(
+            wasm.headers()[CACHE_CONTROL],
+            "public, max-age=31536000, immutable"
+        );
+        assert!(wasm.extensions().get::<MovFfmpegWorker>().is_none());
+
+        for other in [
+            "service-worker.js",
+            "mov-ffmpeg-core-0.13.0.js",
+            "other/mov-ffmpeg-worker-0.13.0.js",
+            "mov-ffmpeg-worker-0.13.0.js.html",
+            "other.wasm",
+        ] {
+            let response = static_asset_response(other, Body::empty());
+            assert!(response.extensions().get::<MovFfmpegWorker>().is_none());
+            assert!(!response.headers().contains_key(CACHE_CONTROL));
+        }
     }
 }

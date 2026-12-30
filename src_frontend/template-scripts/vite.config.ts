@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 
 import { defineConfig, type Plugin } from "vite";
 import { createBundledNotices } from "./build-license-notices";
+import { buildMovAssets } from "./build-mov-assets";
+import { buildSourceArchives } from "./build-sources";
 
 import {
   editorEntrySources,
@@ -292,17 +294,23 @@ export default defineConfig({
     },
   },
   plugins: [editorEntryPlugin(), {
-    name: "bundled-third-party-licenses",
-    generateBundle() {
+    name: "bundled-third-party-assets-and-licenses",
+    async generateBundle() {
+      const mov = await buildMovAssets(templateScriptsDirectory);
+      for (const asset of mov.assets) this.emitFile({ type: "asset", ...asset });
       const marginTextWriterNotice = readFileSync(
         resolve(templateScriptsDirectory, "licenses/MarginTextWriter.txt"),
         "utf8",
       );
-      this.emitFile({
-        type: "asset",
-        fileName: "template-third-party-licenses.txt",
-        source: `${createBundledNotices(this.getModuleIds())}\n\n--------------------\n\n${marginTextWriterNotice}`,
-      });
+      const notices = [
+        createBundledNotices([...this.getModuleIds(), ...mov.moduleIds]),
+        marginTextWriterNotice,
+        mov.notice,
+      ].join("\n\n--------------------\n\n");
+      this.emitFile({ type: "asset", fileName: "template-third-party-licenses.txt", source: notices });
+      for (const asset of await buildSourceArchives(templateScriptsDirectory, mov.assets, notices)) {
+        this.emitFile({ type: "asset", ...asset });
+      }
     },
   }],
   build: {

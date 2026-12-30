@@ -115,6 +115,7 @@ SQLiteでは起動時のマイグレーション11で専用テーブルを自動
 - 1ファイルの上限は既定・最低ともに **100 MiB**。300 MiB に変更するには、`~/.geocode-web-single/geocode-web-single.env.json` の `"max_upload_file_size_mb"` に `"300"` を設定し、アプリまたはサーバーを再起動する。[設定と制限の詳細](docs/FILE_MANAGEMENT.md#アップロード上限の変更)
 - 画像は**再エンコードして保存**（EXIF 等のメタデータを除去）
 - 画像サムネイルを生成し、Markdown 表示時は `?thumb=true` で軽量表示
+- PC・モバイルで [MOVを選択](docs/FILE_MANAGEMENT.md#mov動画を登録する)すると端末内でMP4に変換。変換前後とも容量上限を適用
 - MP4 はアップロード時に可能な場合 poster 画像を生成し、動画タグの `poster` として利用
 - Markdown 内の動画は `preload="none"` で描画し、ポップアップ内の画像・動画は details 展開時に遅延読み込み
 - **Markdown 埋め込み文字列を自動生成**
@@ -525,7 +526,8 @@ GitHub Actions では [.github/workflows/release.yml](.github/workflows/release.
 - ルートに CI 用の `.env` を生成し、`sqlx-cli` で SQLite スキーマを作成する
 - `scripts/build-frontend-assets.ps1 -SkipCargoBuild -OutputRoot target/frontend-dist` で共通フロントを隔離ビルドし、埋込資材を集約する
 - `cargo tauri build` で Windows NSIS インストーラ、MSI インストーラ、単体実行ファイルを生成する
-- 生成したインストーラ（`.exe` / `.msi`）と cargo 生成の単体 `.exe` を収集し、SHA-256 チェックサム付きで GitHub Release の draft に添付する
+- インストーラ（`.exe` / `.msi`）と単体の `.exe` に加え、同じビルドの対応ソース（`mov-ffmpeg-sources-0.13.0.zip`・`geocode-frontend-sources.zip`）とライセンス文書（`template-third-party-licenses.txt`・`LICENSE`・`THIRD_PARTY_NOTICES.md`）を GitHub Release の draft に添付する
+- 公開前に添付ファイルが揃っていることと、各ファイルの SHA-256 が `checksums.txt` と一致することを確認する
 
 ## CI / PR 運用
 
@@ -580,9 +582,13 @@ docker run --name proxy-nginx --network=host -p 80:80 \
 
 ## License
 
-このリポジトリのアプリケーション本体は [MIT License](LICENSE) で公開しています。
+GeoCode-Web-Single（SQLite版）のアプリケーション本体と、PostgreSQL版と共通のフロントエンド（`src_frontend/`・`src/templates/`）の自作部分は [MIT License](LICENSE) で公開しています。PostgreSQL版の独自バックエンドに対する利用条件はSQLite版には適用されません。
 
-同梱または依存している第三者コンポーネントは、それぞれのライセンス条件に従います。主要な第三者コンポーネントについては [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
+第三者コンポーネントにはそれぞれのライセンスが適用されます。MOV動画の変換に使うFFmpeg.wasmのコアはGPL-2.0-or-laterです。GPLが及ぶ結合物全体については、そのGPLの条件に従ってください。詳しくは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
+
+ログイン画面の「OSS Licenses」（`/licanses`）から、配布版に対応する共通フロントエンドとFFmpeg.wasmのソースをそれぞれZIP形式で取得できます。Windows版ではアプリの起動中にダウンロードするか、同じバージョンのGitHub Releaseの添付ファイルをご利用ください。
+
+フロントエンドの初回ビルドではFFmpeg.wasmなどのソース約127 MBを追加取得します。対応ソースZIPを展開した `sources/` を指定して再利用する方法は[対応ソースの配布](src_frontend/template-scripts/SPECIFICATION.md#対応ソースの配布)を参照してください。
 
 ### 住所・緯度経度検索
 

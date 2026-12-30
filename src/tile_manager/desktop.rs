@@ -287,7 +287,7 @@ fn asset(path: &str) -> Option<(&'static str, Cow<'static, [u8]>)> {
             | "marker-shadow.png" => "image/png",
             _ => return None,
         };
-        return Some((mime, crate::StaticAsset::get(name)?.data));
+        return Some((mime, crate::Asset::get(&format!("assets/{name}"))?.data));
     }
     let (mime, bytes): (_, &'static [u8]) = match path {
         "/" | "/index.html" => (

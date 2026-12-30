@@ -1,18 +1,20 @@
 <!doctype html>
-<html>
+<html lang="ja">
 
 <head>
   <meta charset="UTF-8" />
-  <title>GeoCode-Web</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ライセンスとソースコード | GeoCode-Web</title>
   <style>
     body {
       font-family: Helvetica, arial, sans-serif;
       font-size: 14px;
       line-height: 1.6;
-      padding-top: 10px;
-      padding-bottom: 10px;
-      background-color: white;
-      padding: 30px;
+      margin: 0 auto;
+      padding: clamp(16px, 4vw, 40px);
+      max-width: 840px;
+      color: #222d3c;
+      overflow-wrap: anywhere;
     }
 
     body>*:first-child {
@@ -24,7 +26,8 @@
     }
 
     a {
-      color: #4183c4;
+      color: #154ba1;
+      text-underline-offset: 3px;
     }
 
     a.absent {
@@ -100,15 +103,16 @@
     }
 
     h1 {
-      font-size: 32px;
+      font-size: clamp(23px, 5vw, 32px);
       margin-top: 0px;
       margin-bottom: 18px;
       color: black;
     }
 
     h2 {
-      font-size: 26px;
-      margin-bottom: 20px;
+      font-size: 21px;
+      margin: 32px 0 12px;
+      padding-bottom: 6px;
       border-bottom: 1px solid #cccccc;
       color: black;
     }
@@ -407,7 +411,7 @@
     tt {
       margin: 0 2px;
       padding: 0 5px;
-      white-space: nowrap;
+      white-space: normal;
       border: 1px solid #eaeaea;
       background-color: #f8f8f8;
       border-radius: 3px;
@@ -450,16 +454,95 @@
     p code {
       color: #d63384;
     }
+
+    summary {
+      padding: 10px 0;
+      font-size: 16px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    pre {
+      white-space: pre-wrap;
+    }
+
+    .downloads {
+      padding: 10px 18px;
+      list-style: none;
+      border-left: 4px solid #154ba1;
+      background: #f2f6fc;
+    }
+
+    .downloads a {
+      display: block;
+      padding: 5px 0;
+      font-weight: bold;
+    }
   </style>
 </head>
 
 <body>
-  <div class="container-fluid">
-    <h1>Open Source Licenses</h1>
+  <main>
+    <h1>ライセンスとソースコード</h1>
+    <p>GeoCode-Web Version 1.20.0</p>
+
+    <h2 id="sources">ソースコードのダウンロード</h2>
+    <p>このバージョンで使用しているソースコードとビルド用のファイルを取得できます。</p>
+    <ul class="downloads">
+      <li><a href="/assets/geocode-frontend-sources.zip" download>共通フロントエンドとMOV変換処理（ZIP）</a></li>
+      <li><a href="/assets/mov-ffmpeg-sources-0.13.0.zip" download>FFmpeg.wasm 0.13.0 と組み込みライブラリの対応ソース（ZIP）</a></li>
+    </ul>
+
+    <h2>適用されるライセンス</h2>
+    <ul>
+      <li><strong>PC・モバイル共通のフロントエンド</strong>（<code>src_frontend/</code> と <code>src/templates/</code>）の自作部分には、MOV変換処理を含めてMITライセンスが適用されます。</li>
+      <li><strong>SQLite版（GeoCode-Web-Single）</strong>のアプリケーション本体には、バックエンドを含めてMITライセンスが適用されます。</li>
+      <li><strong>PostgreSQL版</strong>の独自バックエンドは非公開です。この部分に限り、下記のフリーウェア・ライセンスが適用されます。</li>
+    </ul>
+    <details>
+      <summary>MIT License（全文）</summary>
+      <pre lang="en">MIT License
+
+Copyright (c) 2026 itsuki
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+    </details>
+    <details>
+      <summary>フリーウェア・ライセンス（PostgreSQL版の独自バックエンドのみ）</summary>
+      <p>Copyright (c) 2023 itsuki maru</p>
+      <p>以下の条件はPostgreSQL版の独自バックエンドだけに適用されます。共通フロントエンド、SQLite版、第三者ソフトウェアおよびGPLの対象となる結合物について、各ライセンスが認める権利を制限しません。</p>
+      <p>独自バックエンドは無償のフリーウェアとして提供されます。著作権は提供者に帰属し、利用者は非独占的ライセンスのもとで使用できます。</p>
+      <p>独自バックエンドは「現状有姿」で提供され、提供者は一切の動作保証、適合性保証、サポート義務を負いません。</p>
+      <p>独自バックエンドの解析（逆コンパイル等）、改変、再配布、派生物の作成は禁止されています。</p>
+      <p>商用利用は可能ですが、導入支援・保守・カスタマイズ等の技術支援は提供者との別途契約により提供されます。詳細は利用規約をご確認ください。</p>
+    </details>
+
+    <h2>動画変換と第三者ソフトウェア</h2>
     <p>
-      This application uses open source software. Here is a list of the open source software and
-      their licenses.
+      MOVをMP4に変換するFFmpeg.wasmのJavaScriptラッパー（<code>@ffmpeg/ffmpeg</code> 0.13.0）はMIT、
+      FFmpegとx264などを含むコア（<code>@ffmpeg/core</code> 0.13.0）はGPL-2.0-or-laterです。
+      GPLが適用される結合物は、全体をそのGNU GPLの条件で改変・再配布できます。
     </p>
+    <p>第三者ソフトウェアには、それぞれのライセンスが適用されます。</p>
+    <p><a href="/assets/template-third-party-licenses.txt">GNU GPLバージョン2全文、同梱ライブラリの著作権表示とライセンス（TXT）</a></p>
+    <details lang="en">
+      <summary lang="ja">その他のパッケージとライセンス一覧</summary>
     <ul>
       <li>
         <p><code>7zip-bin@5.1.1</code></p>
@@ -3744,26 +3827,8 @@
         </ul>
       </li>
     </ul>
-    <p>... (and so on for each package)</p>
-    <p>For more details about each license, please follow the repository links.</p>
-    <pre><code>フリーウェア・ライセンス
-
-        Copyright (c) 2023 itsuki maru
-
-        本ソフトウェアは無償のフリーウェアとして提供されています。
-        著作権は提供者に帰属し、利用者は非独占的ライセンスのもとで本ソフトウェアを使用できます。
-
-        本ソフトウェアは「現状有姿」で提供され、提供者は一切の動作保証、適合性保証、サポート義務を負いません。
-
-        本ソフトウェアの解析（逆コンパイル等）、改変、再配布、派生物の作成は禁止されています。
-
-        本ソフトウェアの商用利用は可能ですが、導入支援・保守・カスタマイズ等の技術支援は提供者との別途契約により提供されます。
-
-        詳細は利用規約をご確認ください。
-
-        GeoCode-Web Version 1.20.0
-      </code></pre>
-  </div>
+    </details>
+  </main>
 </body>
 
 </html>
