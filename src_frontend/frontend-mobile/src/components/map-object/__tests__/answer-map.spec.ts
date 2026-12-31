@@ -377,6 +377,7 @@ describe("登録地図の非同期絞り込み", () => {
     expect(w.emitted("close")).toHaveLength(1);
     const close = progressOverlay()!.querySelector<HTMLButtonElement>(".progress-close-button")!;
     expect(close.textContent).toBe("閉じる");
+    expect(close.classList.contains("compact-modal-close")).toBe(true);
     close.click();
     await flushPromises();
     expect(w.emitted("close")).toHaveLength(2);
@@ -463,6 +464,38 @@ describe("登録地図の非同期絞り込み", () => {
     expect(w.get(".answer-map-overlay").classes()).toContain("answer-map-mobile-layout");
     expect(w.get(".answer-map-overlay").attributes("data-modal-context")).toBe("answers");
     w.unmount();
+  });
+  it("モバイルの登録地図は画面全体を使い、読み込み中もヘッダーから閉じられる", async () => {
+    const style = document.createElement("style");
+    style.textContent = modalSource.match(/<style scoped>([\s\S]*?)<\/style>/)![1];
+    document.head.append(style);
+    const w = mount(AnswerMapModal, {
+      attachTo: document.body,
+      props: { isOpen: true, action, query },
+      attrs: { class: "answer-map-mobile-layout" },
+    });
+    try {
+      await flushPromises();
+      const overlay = getComputedStyle(w.get(".answer-map-overlay").element);
+      const panel = getComputedStyle(w.get(".content-fullscreen-map").element);
+      expect(overlay.width).toBe("100dvw");
+      expect(overlay.height).toBe("100dvh");
+      expect(panel.width).toBe("100%");
+      expect(panel.height).toBe("100%");
+      for (const box of [overlay, panel]) {
+        expect(box.padding).toMatch(/^0(?:px)?$/);
+      }
+      expect(getComputedStyle(w.get(".answer-map-body").element).flexDirection).toBe("column");
+      const close = w.get("header > .fullscreen-close-btn");
+      expect(close.classes()).toContain("compact-modal-close");
+      expect(w.get(".answer-map-controls .compact-modal-action").text()).toBe("保存した検索条件");
+      expect(close.attributes("disabled")).toBeUndefined();
+      await close.trigger("click");
+      expect(w.emitted("close")).toHaveLength(1);
+    } finally {
+      w.unmount();
+      style.remove();
+    }
   });
   it("2万対象の初期化・絞り込み・色分けを維持し、CSVは登録数上限で検証する", async () => {
     const targets = Array.from({ length: 20_000 }, (_, n) => `shape:target-${n}`);
@@ -825,6 +858,10 @@ describe("登録地図の非同期絞り込み", () => {
     });
     expect(modal.props("endpoint")).toBe("http://localhost:3000/form-answers/map-presets");
     expect(w.get(".content-fullscreen-map").attributes("inert")).toBeDefined();
+    const close = w.get("header .fullscreen-close-btn");
+    expect(close.attributes("disabled")).toBeDefined();
+    await close.trigger("click");
+    expect(w.emitted("close")).toBeUndefined();
     const key = new KeyboardEvent("keydown", { key: "p", ctrlKey: true, cancelable: true });
     window.dispatchEvent(key);
     send(w, { type: "answer-map-print-open" });
@@ -838,6 +875,7 @@ describe("登録地図の非同期絞り込み", () => {
     modal.vm.$emit("close");
     await flushPromises();
     expect(modal.props("isOpen")).toBe(false);
+    expect(close.attributes("disabled")).toBeUndefined();
     expect(w.get("iframe").element).toBe(iframe);
     expect(HTMLFormElement.prototype.submit).toHaveBeenCalledTimes(1);
     w.unmount();
@@ -1711,6 +1749,7 @@ describe("登録地図の非同期絞り込み", () => {
     await ready(w);
     expect(w.get('[role="dialog"]').attributes("aria-label")).toBe("地図で分析・検索・出力");
     expect(w.get("header strong").text()).toBe("地図で分析・検索・出力");
+    expect(w.get("header .fullscreen-close-btn").text()).toBe("閉じる");
     await w.get('[aria-label="共通フォーム"]').setValue(query.common_form_id);
     await flushPromises();
     await click(w, "条件を追加");

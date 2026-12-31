@@ -1,4 +1,4 @@
-import Panzoom from "@panzoom/panzoom";
+import { bindMobileImageZoom } from "../../media/mobile-image-zoom";
 import { resolveSameOriginContentUrl } from "./content-actions";
 import css from "./temporary-image-preview.css?inline";
 
@@ -18,9 +18,12 @@ export function createTemporaryImagePreview(stopMapPan: () => void) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = "閉じる";
+    button.className = "compact-modal-close";
     const status = document.createElement("div");
     status.setAttribute("role", "status");
     status.textContent = "画像を読み込んでいます…";
+    const stage = document.createElement("div");
+    stage.className = "image-stage";
     const viewport = document.createElement("div");
     viewport.className = "zoom-viewport";
     viewport.hidden = true;
@@ -28,7 +31,8 @@ export function createTemporaryImagePreview(stopMapPan: () => void) {
     image.alt = "プレビュー";
     image.draggable = false;
     viewport.append(image);
-    dialog.append(style, button, status, viewport);
+    stage.append(viewport);
+    dialog.append(style, button, status, stage);
 
     const listeners = new AbortController();
     const { signal } = listeners;
@@ -72,26 +76,8 @@ export function createTemporaryImagePreview(stopMapPan: () => void) {
       () => {
         status.remove();
         viewport.hidden = false;
-        const panzoom = Panzoom(image, {
-          contain: "outside",
-          minScale: 1,
-          maxScale: 5,
-          cursor: "",
-        });
-        signal.addEventListener("abort", () => panzoom.destroy(), { once: true });
-        viewport.addEventListener("wheel", panzoom.zoomWithWheel, { passive: false, signal });
-        // 枠外でドラッグを終えても背景クリックとして扱わない。
-        image.addEventListener("pointerdown", (event) => image.setPointerCapture(event.pointerId), {
-          signal,
-        });
-        window.addEventListener(
-          "resize",
-          () => {
-            const { x, y } = panzoom.getPan();
-            panzoom.pan(x, y);
-          },
-          { signal },
-        );
+        const disposeZoom = bindMobileImageZoom(image);
+        signal.addEventListener("abort", disposeZoom, { once: true });
       },
       { signal, once: true },
     );

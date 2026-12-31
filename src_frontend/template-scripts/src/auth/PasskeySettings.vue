@@ -5,6 +5,7 @@ import { useAuthStore } from "@/stores/auth";
 import apiClient from "@/axiosClient";
 import { getUserInfoUrl, passkeysUrl, passwordLoginUrl } from "@/router/urls";
 import PermissionSwitch from "./PermissionSwitch.vue";
+import ModalHeader from "../common/ModalHeader.vue";
 import { nextCodeHint } from "./authErrors";
 import {
   authRequestTimeout,
@@ -37,6 +38,8 @@ type Selection =
   | { action: "remove"; key: PasskeyItem }
   | { action: "password_login"; allowed: boolean };
 
+defineProps<{ compactClose?: boolean; mobile?: boolean }>();
+
 const emit = defineEmits<{
   close: [];
   message: [text: string];
@@ -59,6 +62,7 @@ const usePassword = ref(false);
 const inputError = ref("");
 const phase = ref<"loading" | "verify" | "beforeCreate" | "waiting" | "commit">();
 const busy = computed(() => phase.value !== undefined);
+const showReload = computed(() => !policy.value && !busy.value);
 // 登録操作の waiting は端末での作成成功後、登録確定の送信前に限る。
 const registrationPending = computed(
   () => selected.value?.action === "register" && phase.value === "waiting",
@@ -302,7 +306,21 @@ async function submit() {
 
 <template>
   <section class="passkey-settings" aria-labelledby="passkeys-title" :aria-busy="busy">
-    <h2 id="passkeys-title" class="modal-h2">{{ actionLabel ?? "パスキーとログイン方法" }}</h2>
+    <ModalHeader
+      :mobile="mobile"
+      :title="actionLabel ?? 'パスキーとログイン方法'"
+      title-id="passkeys-title"
+    >
+      <button
+        type="button"
+        class="close-button"
+        :class="{ 'compact-modal-close': compactClose }"
+        :disabled="phase === 'commit'"
+        @click="selected && policy ? select() : emit('close')"
+      >
+        閉じる
+      </button>
+    </ModalHeader>
     <p v-if="inputError" class="warning" role="alert">{{ inputError }}</p>
     <p v-if="phase === 'loading'" role="status">読み込み中…</p>
 
@@ -377,13 +395,7 @@ async function submit() {
         </label>
       </template>
       <p v-else>登録済みのパスキーで本人確認を行います。</p>
-      <div
-        class="buttons"
-        :class="{ 'buttons-split': selected.action === 'register' || selected.action === 'remove' }"
-      >
-        <button type="button" class="close-button" :disabled="phase === 'commit'" @click="select()">
-          閉じる
-        </button>
+      <div class="buttons">
         <button
           type="submit"
           :disabled="busy"
@@ -446,9 +458,8 @@ async function submit() {
         </div>
         <p v-if="!items.length">設定を変更するには、パスキーを追加してください。</p>
       </template>
-      <div class="buttons">
-        <button v-if="!policy && !busy" type="button" @click="reload()">再読み込み</button>
-        <button type="button" class="close-button" @click="emit('close')">閉じる</button>
+      <div v-if="showReload" class="buttons">
+        <button type="button" @click="reload()">再読み込み</button>
       </div>
     </template>
   </section>
@@ -461,11 +472,6 @@ async function submit() {
   font-size: 15px;
   line-height: 1.55;
   overflow-wrap: anywhere;
-}
-.modal-h2 {
-  text-align: center;
-  font-size: 1.25rem;
-  margin: 0 0 16px;
 }
 p {
   margin: 10px 0;
@@ -494,8 +500,7 @@ small {
   justify-content: flex-end;
   flex-wrap: wrap;
 }
-.row,
-.buttons-split {
+.row {
   justify-content: space-between;
 }
 /* 一覧の「追加」と「閉じる」は地図画面の共通ボタンの配色を使う。 */

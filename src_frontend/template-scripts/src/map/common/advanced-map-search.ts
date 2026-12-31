@@ -150,6 +150,7 @@ export const attributeTransport: AttributeTransport = async (
 };
 
 interface ModalOptions {
+  desktop?: boolean;
   transport: AttributeTransport;
   getApplied(): AttributeSearchRequest | null;
   hasAppliedPresetFilter?(): boolean;
@@ -181,6 +182,7 @@ export function createAdvancedMapSearchModal(options: ModalOptions) {
   const dialog = document.createElement("dialog");
   const title = options.analysis ? "詳しい検索と色分け" : "詳しい検索";
   dialog.className = options.analysis ? "advanced-map-search has-analysis" : "advanced-map-search";
+  dialog.dataset.mode = options.desktop ? "desktop" : "mobile";
   dialog.setAttribute("aria-label", title);
   const styleId = "advanced-map-search-style";
   if (!document.getElementById(styleId)) {
@@ -301,7 +303,7 @@ export function createAdvancedMapSearchModal(options: ModalOptions) {
   }
   document.body.append(dialog);
   const progress = createProgressDialog();
-  const completion = createMapMessageDialog();
+  const completion = createMapMessageDialog({ desktop: options.desktop });
   let forms: CommonForm[] = [],
     formId = "",
     conditions: AttributeCondition[] = [];
@@ -461,6 +463,7 @@ export function createAdvancedMapSearchModal(options: ModalOptions) {
   const presets =
     options.analysis || options.savedFilters
       ? createMapPresetDialogs(options.transport, restorePreset, {
+          desktop: options.desktop,
           filterOnly: !options.analysis,
           apply: options.applyAiDefinition ? applySavedPreset : undefined,
           preparePage: preparePresetPage,
@@ -1281,13 +1284,17 @@ export function createAdvancedMapSearchModal(options: ModalOptions) {
     dialog.setAttribute("aria-busy", String(busy));
     dialog.replaceChildren();
     const header = element("header");
-    header.append(element("h2", title), button("閉じる", close));
     header.className = "attribute-header";
-    if (presets)
-      header.insertBefore(
-        action("保存した検索条件", () => presets.list()),
-        header.lastElementChild,
-      );
+    header.append(element("h2", title));
+    const closeButton = button("閉じる", close);
+    if (presets) {
+      const presetButton = action("保存した検索条件", () => presets.list());
+      if (options.analysis) presetButton.classList.add("compact-modal-action");
+      header.append(presetButton);
+    }
+    if (options.analysis || !options.desktop || !presets)
+      closeButton.classList.add("compact-modal-close");
+    header.append(closeButton);
     dialog.append(header);
     const filterPane = options.analysis ? element("section") : dialog;
     if (options.analysis) {

@@ -81,7 +81,7 @@ function syncEditorBasemapSelection(id) {
 let editorBasemapErrorDialog;
 function showEditorBasemapError() {
   if (!editorBasemapErrorDialog) {
-    editorBasemapErrorDialog = createMapMessageDialog();
+    editorBasemapErrorDialog = createMapMessageDialog({ desktop: !editorEntryProfile.isMobile });
     map.on("unload", () => editorBasemapErrorDialog.dispose());
   }
   editorBasemapErrorDialog.show("背景地図を読み込めませんでした。現在の背景地図を維持します。", "背景地図の読み込みエラー");
@@ -211,7 +211,7 @@ const { openMarkerPopup } = createMarkerPopupRuntime({
 `;
 
 export const editorFocusBridge = `
-const previewModel = createMapModelPreview(map, () => editorParentOrigin);
+const previewModel = createMapModelPreview(map, () => editorParentOrigin, !editorEntryProfile.isMobile);
 const removeContentActions = installMapContentActions({
   downloadFile: (path) => downloadFile(path),
   previewImage: (path) => callParentImagePreview(path),

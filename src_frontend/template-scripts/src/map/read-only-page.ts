@@ -175,6 +175,35 @@ function initializeCollapsibleLayerControl({
   updateToggleState();
 }
 
+function enableFullscreenControlScroll(map: DynamicRecord) {
+  const container: HTMLElement = map.getContainer();
+  const controls = container.querySelector<HTMLElement>(".leaflet-top.leaflet-left");
+  if (!controls) return;
+  const isScrollable = () => controls.scrollHeight > controls.clientHeight;
+
+  // Leaflet はボタンの隙間を地図に通す。スクロールバーの上だけ操作欄でドラッグを受ける。
+  const updateScrollbar = (event: PointerEvent) => {
+    if (event.buttons) return;
+    const { left, right, top, bottom } = controls.getBoundingClientRect();
+    const onScrollbar =
+      event.clientX >= left + controls.clientWidth &&
+      event.clientX < right &&
+      event.clientY >= top &&
+      event.clientY < bottom &&
+      isScrollable();
+    controls.style.pointerEvents = onScrollbar ? "auto" : "";
+  };
+  const onWheel = (event: WheelEvent) => {
+    if (isScrollable()) event.stopPropagation();
+  };
+  container.addEventListener("pointermove", updateScrollbar, true);
+  controls.addEventListener("wheel", onWheel, { passive: true });
+  map.once("unload", () => {
+    container.removeEventListener("pointermove", updateScrollbar, true);
+    controls.removeEventListener("wheel", onWheel);
+  });
+}
+
 export function initializeReadOnlyMapPage(
   expectedPage: ReadOnlyPageName,
   printState?: PrintMapState,
@@ -215,6 +244,7 @@ export function initializeReadOnlyMapPage(
     !isPrint &&
     new URLSearchParams(window.location.search).get("map_ui") === "mobile";
   const isMobile = expectedPage === "temporary-map-mobile" || isMobileAnswerMap;
+  document.documentElement.dataset.mode = isMobile ? "mobile" : "desktop";
   if (isMobileAnswerMap) document.body.classList.add("map-mobile-controls");
   const isTemporary = !isAnother;
   const temporaryBootstrap = isTemporary
@@ -308,7 +338,7 @@ export function initializeReadOnlyMapPage(
     onTileControlAdded: registerHideableMapControl,
     saveSelectedTileServerId: storage.saveSelectedTileServerId,
     onBasemapError: () => {
-      basemapMessages ??= createMapMessageDialog();
+      basemapMessages ??= createMapMessageDialog({ desktop: !isMobile });
       basemapMessages.show(
         "背景地図を表示できませんでした。前の背景地図を表示しています。時間をおいて再試行してください。",
         "背景地図の読み込みエラー",
@@ -405,7 +435,7 @@ export function initializeReadOnlyMapPage(
     advancedSearch?.close();
     if (!mapDisposed) {
       if (!accountMessages) {
-        accountMessages = createMapMessageDialog();
+        accountMessages = createMapMessageDialog({ desktop: !isMobile });
         map.once("unload", () => accountMessages?.dispose());
       }
       accountMessages.show(accountMessage, "アカウントの変更");
@@ -537,6 +567,7 @@ export function initializeReadOnlyMapPage(
                   location.origin,
                   bootstrap.shareParentOrigins,
                 ),
+          !isMobile,
         );
   if (!isSnapshotPrint) {
     // 一時共有地図は親の Vue 画面がないため、地図と同じページで画像を開く。
@@ -1029,6 +1060,7 @@ export function initializeReadOnlyMapPage(
       button.setAttribute("aria-pressed", String(!!targets || !!coloring));
     };
     const modal = createAdvancedMapSearchModal({
+      desktop: !isMobile,
       transport: accountBoundAttributeTransport,
       getPresetData,
       applyAiDefinition: async (definition, signal) => {
@@ -1623,9 +1655,10 @@ export function initializeReadOnlyMapPage(
       aiLauncher.dispose();
       aiChat.dispose();
     });
+    enableFullscreenControlScroll(map);
     const disposeClose = installReadOnlyFullscreenClose(bootstrap.shareParentOrigins || []);
     if (disposeClose) map.once("unload", disposeClose);
-    const messages = createMapMessageDialog();
+    const messages = createMapMessageDialog({ desktop: !isMobile });
     const control = L.control({ position: "topleft" });
     const button = document.createElement("button");
     button.type = "button";
@@ -1704,7 +1737,7 @@ export function initializeReadOnlyMapPage(
           },
         });
       } catch (error) {
-        printMessages ??= createMapMessageDialog();
+        printMessages ??= createMapMessageDialog({ desktop: !isMobile });
         printMessages.show(
           error instanceof Error ? error.message : "印刷用の地図を作成できませんでした。",
           "印刷エラー",

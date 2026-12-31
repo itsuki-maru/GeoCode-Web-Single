@@ -193,6 +193,58 @@ afterEach(() => {
 });
 
 describe("advanced map search", () => {
+  it.each([
+    { desktop: true, savedFilters: false },
+    { desktop: true, savedFilters: true },
+    { desktop: false, savedFilters: false },
+    { desktop: false, savedFilters: true },
+  ])("「閉じる」のサイズ（PC=$desktop, 保存条件=$savedFilters）", async (options) => {
+    const { desktop, savedFilters } = options;
+    modal = createAdvancedMapSearchModal({
+      desktop,
+      savedFilters,
+      transport: async (path) => (path === "/common-forms" ? forms : { items: [], total: 0 }),
+      getApplied: () => null,
+      getLayerIds: () => null,
+      getContext: () => "account",
+      onApply: vi.fn(),
+    });
+    await modal.open();
+    const compact = (selector: string) =>
+      [...document.querySelectorAll(selector + " .compact-modal-close")].map((b) => b.textContent);
+    const search = document.querySelector<HTMLDialogElement>(".advanced-map-search")!;
+    expect(search.dataset.mode).toBe(desktop ? "desktop" : "mobile");
+    expect(search.querySelector(".attribute-header button:last-child")?.textContent).toBe("閉じる");
+    expect(compact(".advanced-map-search")).toEqual(desktop && savedFilters ? [] : ["閉じる"]);
+    expect(search.querySelector(".compact-modal-action")).toBeNull();
+    if (savedFilters) {
+      click("保存した検索条件");
+      expect(compact(".preset-list-header")).toEqual(["閉じる"]);
+    }
+  });
+
+  it.each([true, false])(
+    "詳しい検索と色分けでは「保存した検索条件」と「閉じる」を同じ小型サイズにする（PC=%s）",
+    async (desktop) => {
+      modal = createAdvancedMapSearchModal({
+        desktop,
+        analysis: { getSpecification: () => null, getColoring: () => null, apply: vi.fn() },
+        transport: async () => forms,
+        getApplied: () => null,
+        getLayerIds: () => null,
+        getContext: () => "account",
+        onApply: vi.fn(),
+      });
+      await modal.open();
+      const header = document.querySelector(".advanced-map-search.has-analysis .attribute-header")!;
+      const buttons = [...header.querySelectorAll("button")];
+      expect(buttons.map((b) => b.textContent)).toEqual(["保存した検索条件", "閉じる"]);
+      expect(buttons[0]!.classList.contains("compact-modal-action")).toBe(true);
+      expect(buttons[1]!.classList.contains("compact-modal-close")).toBe(true);
+      for (const button of buttons) expect(getComputedStyle(button).fontWeight).toBe("500");
+    },
+  );
+
   const savedFilter: SavedMapPreset = {
     id: "saved",
     kind: "filter",

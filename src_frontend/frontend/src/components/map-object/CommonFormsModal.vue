@@ -86,7 +86,13 @@ const saved = async () => {
     <div class="common-forms" :inert="!!resultMessage">
       <header>
         <h2 class="modal-h2">共通フォーム</h2>
-        <button type="button" class="close-button btn-close" @click="emit('close')">閉じる</button>
+        <button
+          type="button"
+          class="close-button btn-close compact-modal-close"
+          @click="emit('close')"
+        >
+          閉じる
+        </button>
       </header>
       <div class="layer-type" role="radiogroup" aria-label="共通フォームの操作">
         <label><input v-model="tab" type="radio" value="create" />作成</label>
@@ -192,8 +198,10 @@ header {
   padding-bottom: 12px;
 }
 header > .close-button {
+  /* 本文の内余白8pxとボタンの外余白4pxの分だけ右上に寄せる。 */
   position: relative;
-  top: -8px;
+  top: -12px;
+  right: -12px;
   grid-column: 1;
   grid-row: 1;
   justify-self: end;

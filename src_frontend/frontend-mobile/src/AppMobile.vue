@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../../template-scripts/src/common/compact-modal-close.css";
 import { useRouter } from "vue-router";
 import { provide, onMounted, onUnmounted, ref } from "vue";
 import { assetsUrl } from "@/settingMobile";

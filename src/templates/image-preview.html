@@ -8,101 +8,65 @@
             body {
                 font-family: Arial, sans-serif;
                 margin: 0;
-                padding: 0;
-                display: flex;
-                justify-content: center;
-                align-items: center;
-                height: 100vh;
+                height: 100dvh;
                 background-color: #aaa;
+                overflow: hidden;
             }
 
             .image-container {
-                width: 100%;
-                max-width: 1400px;
-                aspect-ratio: 16 / 9;
-                background-color: #aaa;
-                border: none;
-                display: flex;
-                justify-content: center;
-                align-items: center;
+                height: 100%;
+                display: grid;
+                grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+                place-items: center;
                 overflow: hidden;
-                position: relative;
             }
 
-            .image-container img {
+            .zoom-viewport {
+                max-width: 100%;
+                max-height: 100%;
+                overflow: hidden;
+                touch-action: none;
+            }
+
+            #preview-image {
+                display: block;
                 width: 100%;
-                height: auto;
+                height: 100%;
                 object-fit: contain;
-                transition: transform 0.3s;
-                position: relative;
-                overflow: hidden;
-                display: inline-block;
-            }
-
-            .instructions {
-                position: absolute;
-                top: 15px;
-                right: 10px;
-                background-color: rgba(0, 0, 0, 0.6);
-                color: white;
-                padding: 5px 10px;
-                border-radius: 5px;
-                font-size: 14px;
+                cursor: grab;
             }
 
             #close-tab {
-                cursor: pointer;
-            }
-
-            /* スマートフォン向けの調整 */
-            @media (max-width: 768px) {
-                .image-container {
-                    max-width: 100%;
-                    height: 100%;
-                    aspect-ratio: 9 / 16;
-                }
-            }
-
-            /* タブレット向けの調整 */
-            @media (max-width: 1024px) and (min-width: 769px) {
-                .image-container {
-                    max-width: 100%;
-                    height: 100%;
-                    aspect-ratio: 4 / 3;
-                }
-            }
-
-            #panzoom-element {
+                /* 画像を拡大・移動しても、iframeの右上に固定する。 */
+                position: fixed;
+                top: max(16px, env(safe-area-inset-top, 0px));
+                right: max(16px, env(safe-area-inset-right, 0px));
                 display: flex;
-                justify-content: center;
                 align-items: center;
-                width: 100%;
-                height: 100%;
-                overflow: hidden;
-                position: relative;
-            }
-
-            #panzoom-element img {
-                max-width: 100%;
-                max-height: 100%;
-                cursor: grab;
+                justify-content: center;
+                box-sizing: border-box;
+                min-height: 36px;
+                padding: 0.35em 0.8em;
+                border: 1px solid transparent;
+                border-radius: 5px;
+                background-color: rgba(0, 0, 0, 0.6);
+                color: white;
+                font-family: sans-serif;
+                font-size: 14px;
+                line-height: 1.4;
+                white-space: nowrap;
+                cursor: pointer;
             }
         </style>
     </head>
 
     <body>
-        <div class="image-container" id="image-container">
-            <div id="panzoom-element">
-                <img
-                    src="{{ url }}"
-                    alt="Preview"
-                    id="preview-image"
-                    alt="Preview"
-                    class="zoom-image"
-                />
+        <div class="image-container">
+            <div class="zoom-viewport">
+                <img src="{{ url }}" alt="プレビュー" id="preview-image" draggable="false" />
             </div>
-            <div class="instructions" id="close-tab">閉じる</div>
         </div>
+        <button type="button" id="close-tab">閉じる</button>
+        <script type="module" src="/assets/template-image-preview.js"></script>
     </body>
-    <script type="module" src="/assets/template-image-preview.js"></script>
 </html>

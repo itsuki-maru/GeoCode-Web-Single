@@ -5,6 +5,7 @@ import LayerCommonFormSetting from "./LayerCommonFormSetting.vue";
 import MessageModal from "@/components/common/MessageModal.vue";
 import apiClient from "@/axiosClient";
 import BaseModal from "@/components/common/BaseModal.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import { useLayersStore } from "@/stores/layers";
 import { useAuthStore } from "@/stores/auth";
 import { notifyAiSuggestionDataChanged } from "../../../../template-scripts/src/ai/suggestion-events";
@@ -105,7 +106,13 @@ const saveLayer = async (formPayload: Record<string, unknown>) => {
     @close="emit('close')"
   >
     <div class="layer-settings-layout" :inert="saving || policySaving">
-      <h2 class="modal-h2">レイヤ設定</h2>
+      <ModalHeader
+        mobile
+        inline-when-fits
+        title="レイヤ設定"
+        :close-disabled="saving || policySaving"
+        @close="emit('close')"
+      />
       <div class="setting-contents">
         <div class="name-setting">
           <label for="layer-name-mobile">レイヤ名</label>
@@ -133,9 +140,6 @@ const saveLayer = async (formPayload: Record<string, unknown>) => {
         <MarkerIconPicker v-model="selectedIconId" @message="emit('message', $event)" />
       </div>
       <div class="btn-zone">
-        <button :disabled="saving || policySaving" @click="emit('close')" class="btn-standard">
-          閉じる
-        </button>
         <button
           :disabled="saving || policySaving || formLoading"
           @click="layerNameChange()"
@@ -164,12 +168,6 @@ const saveLayer = async (formPayload: Record<string, unknown>) => {
   min-height: 0;
 }
 
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
-  flex-shrink: 0;
-}
-
 .setting-contents {
   min-height: 0;
   overflow-y: auto;
@@ -189,7 +187,7 @@ const saveLayer = async (formPayload: Record<string, unknown>) => {
   flex-shrink: 0;
   margin-top: 20px;
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
 }
 
 .btn-standard {

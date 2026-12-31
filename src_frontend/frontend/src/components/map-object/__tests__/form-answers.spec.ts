@@ -538,6 +538,9 @@ it("一覧と詳細の編集から同じ登録を開き、保存後は基準日�
   wrapper.getComponent(Input).vm.$emit("close");
   await flushPromises();
   await button(wrapper, "詳細を見る").trigger("click");
+  expect(wrapper.get(".answers-modal > header .compact-modal-close").text()).toBe("閉じる");
+  expect(wrapper.get(".answer-detail header .compact-modal-close").text()).toBe("閉じる");
+  expect(button(wrapper, "登録内容を編集").classes()).not.toContain("compact-modal-close");
   await button(wrapper, "登録内容を編集").trigger("click");
   expect(wrapper.getComponent(Input).props("answerId")).toBe("answer");
   const object = { id: "target", detail: "更新後" };
@@ -659,6 +662,7 @@ describe("登録検索中の全画面スピナー", () => {
       try {
         expect(searchProgress()).not.toBeNull();
         const close = searchProgress()!.querySelector<HTMLButtonElement>(".progress-close-button")!;
+        expect(close.classList.contains("compact-modal-close")).toBe(true);
         expect(close.disabled).toBe(false);
         close.click();
         await nextTick();

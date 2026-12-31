@@ -76,6 +76,7 @@ describe("共有URL一覧", () => {
     async ({ snapshotMode, editable, blocked, hint }) => {
       const w = openList(snapshotMode);
       await flushPromises();
+      expect(w.find("tbody :is(.compact-modal-action, .compact-modal-close)").exists()).toBe(false);
       const rows = w.findAll("tbody tr");
       expect(rows).toHaveLength(2);
       const editableRow = rows.find((row) => row.get("a").attributes("href") === editable.url)!;
@@ -190,11 +191,14 @@ describe("共有URL一覧", () => {
     await flushPromises();
     const header = w.get("header");
     expect(header.get("h2").text()).toBe("共有マップ一覧");
-    const buttons = header.findAll("button");
-    await buttons.find((button) => button.text() === "新規発行")!.trigger("click");
+    const create = header.get(".list-actions button.compact-modal-action");
+    const close = header.get(".list-actions button.compact-modal-close");
+    expect(create.text()).toBe("新規発行");
+    expect(close.text()).toBe("閉じる");
+    await create.trigger("click");
     expect(w.emitted("create")).toHaveLength(1);
     expect(w.emitted("close")).toBeUndefined();
-    await buttons.find((button) => button.text() === "閉じる")!.trigger("click");
+    await close.trigger("click");
     expect(w.emitted("close")).toHaveLength(1);
     expect(w.emitted("create")).toHaveLength(1);
     w.unmount();

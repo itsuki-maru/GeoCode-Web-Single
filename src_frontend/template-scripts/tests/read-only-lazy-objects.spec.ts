@@ -167,6 +167,36 @@ const printMapButton = () =>
   );
 
 describe("lazy groups in the actual read-only map runtime", () => {
+  it("全画面地図の左上で操作欄のスクロールと地図操作を分ける", () => {
+    runtime = initializeReadOnlyMapPage("map-anather");
+    const container = document.getElementById("map")!;
+    const controls = container.querySelector<HTMLElement>(".leaflet-top.leaflet-left")!;
+    Object.defineProperties(controls, {
+      clientWidth: { value: 270 },
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 600, configurable: true },
+    });
+    vi.spyOn(controls, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 285, 400));
+    const move = (x: number, y: number) =>
+      container.dispatchEvent(new MouseEvent("pointermove", { clientX: x, clientY: y }));
+    move(277, 100);
+    expect(controls.style.pointerEvents).toBe("auto");
+    move(277, 420);
+    expect(controls.style.pointerEvents).toBe("");
+    move(140, 100);
+    expect(controls.style.pointerEvents).toBe("");
+
+    const mapWheel = vi.fn();
+    container.addEventListener("wheel", mapWheel);
+    controls.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    expect(mapWheel).not.toHaveBeenCalled();
+    Object.defineProperty(controls, "scrollHeight", { value: 400 });
+    move(277, 100);
+    expect(controls.style.pointerEvents).toBe("");
+    controls.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    expect(mapWheel).toHaveBeenCalledOnce();
+  });
+
   it("期限内は再描画せず、期限境界と0時間の再選択で編集・削除・他レイヤへの移動を反映する", async () => {
     const bootstrap = window.__GEOCODE_MAP_BOOTSTRAP__ as AnotherMapBootstrap;
     bootstrap.tileVisibilityAccountId = "user";

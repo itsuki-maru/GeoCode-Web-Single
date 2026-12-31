@@ -20,10 +20,14 @@ const constrainPan = () => {
 
 const enablePanzoom = () => {
   if (!image.value || panzoom) return;
+  const { naturalWidth, naturalHeight } = image.value;
+  if (naturalHeight > 0) {
+    image.value.style.setProperty("--image-ratio", String(naturalWidth / naturalHeight));
+  }
   panzoom = Panzoom(image.value, {
     contain: "outside",
     minScale: 1,
-    maxScale: 5,
+    maxScale: 10,
     cursor: "",
   });
   window.addEventListener("resize", constrainPan);
@@ -59,14 +63,18 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-img {
+img#img-preview {
   display: block;
   box-sizing: border-box;
-  width: 100%;
+  /* 上下左右の枠線各1pxを除いた画像部分で縦横比を保つ。 */
+  width: calc((var(--preview-max-height) - 2px) * var(--image-ratio) + 2px);
+  max-width: 100%;
+  max-height: var(--preview-max-height);
+  height: auto;
   cursor: grab;
 }
 
-img:active {
+img#img-preview:active {
   cursor: grabbing;
 }
 </style>

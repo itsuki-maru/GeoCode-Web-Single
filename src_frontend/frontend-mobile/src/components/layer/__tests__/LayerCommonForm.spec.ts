@@ -35,6 +35,16 @@ async function open() {
   await flushPromises();
   return w;
 }
+it("ヘッダーから閉じてもレイヤ設定を変更しない", async () => {
+  const w = await open();
+  expect(w.get(".layer-settings-layout > .btn-zone").text()).toBe("変更");
+  await w
+    .get(".layer-settings-layout .mobile-inline-header button.compact-modal-close")
+    .trigger("click");
+  expect(w.emitted("close")).toHaveLength(1);
+  expect(apiClient.put).not.toHaveBeenCalled();
+  w.unmount();
+});
 it("レイヤ内の件数と置換を確認し、承認した版と件数で一括更新する", async () => {
   const w = await open();
   await w.get('[aria-label="レイヤの共通フォーム"]').setValue("form");

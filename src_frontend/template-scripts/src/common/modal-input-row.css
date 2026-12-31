@@ -1,0 +1,24 @@
+.modal-input-row {
+  display: flex;
+  gap: 12px;
+}
+
+.modal-input-row > input {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  min-height: 44px;
+  font-size: clamp(16px, 5vw, 24px);
+  text-align: center;
+  border-radius: 5px;
+}
+
+.modal-input-row > input[type="url"] {
+  font-size: clamp(16px, 5vw, 20px);
+}
+
+.modal-input-row > button {
+  flex: none;
+  min-height: 44px;
+  white-space: nowrap;
+}

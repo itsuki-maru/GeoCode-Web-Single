@@ -377,6 +377,7 @@ describe("登録地図の非同期絞り込み", () => {
     expect(w.emitted("close")).toHaveLength(1);
     const close = progressOverlay()!.querySelector<HTMLButtonElement>(".progress-close-button")!;
     expect(close.textContent).toBe("閉じる");
+    expect(close.classList.contains("compact-modal-close")).toBe(true);
     close.click();
     await flushPromises();
     expect(w.emitted("close")).toHaveLength(2);
@@ -462,6 +463,26 @@ describe("登録地図の非同期絞り込み", () => {
     await flushPromises();
     expect(w.get(".answer-map-overlay").classes()).toContain("answer-map-mobile-layout");
     expect(w.get(".answer-map-overlay").attributes("data-modal-context")).toBe("answers");
+    w.unmount();
+  });
+  it("地図読み込み中も件数・操作欄の外にあるヘッダーの「閉じる」を使える", async () => {
+    const w = await open(true);
+    const header = w.get(".content-fullscreen-map > header");
+    const close = header.get("button.fullscreen-close-btn");
+    expect(close.text()).toBe("閉じる");
+    expect(close.classes()).toContain("compact-modal-close");
+    expect(close.attributes("disabled")).toBeUndefined();
+    const controls = header.get(".answer-map-controls");
+    const actions = controls.findAll("button");
+    expect(actions.map((button) => button.text())).toEqual([
+      "地図を印刷",
+      "CSV出力",
+      "保存した検索条件",
+    ]);
+    for (const action of actions) expect(action.classes()).toContain("compact-modal-action");
+    expect(controls.find(".compact-modal-close").exists()).toBe(false);
+    await close.trigger("click");
+    expect(w.emitted("close")).toHaveLength(1);
     w.unmount();
   });
   it("2万対象の初期化・絞り込み・色分けを維持し、CSVは登録数上限で検証する", async () => {
@@ -825,6 +846,9 @@ describe("登録地図の非同期絞り込み", () => {
     });
     expect(modal.props("endpoint")).toBe("http://localhost:3000/form-answers/map-presets");
     expect(w.get(".content-fullscreen-map").attributes("inert")).toBeDefined();
+    const close = w.get("header .fullscreen-close-btn");
+    expect(close.attributes("disabled")).toBeDefined();
+    await close.trigger("click");
     const key = new KeyboardEvent("keydown", { key: "p", ctrlKey: true, cancelable: true });
     window.dispatchEvent(key);
     send(w, { type: "answer-map-print-open" });
@@ -838,6 +862,7 @@ describe("登録地図の非同期絞り込み", () => {
     modal.vm.$emit("close");
     await flushPromises();
     expect(modal.props("isOpen")).toBe(false);
+    expect(close.attributes("disabled")).toBeUndefined();
     expect(w.get("iframe").element).toBe(iframe);
     expect(HTMLFormElement.prototype.submit).toHaveBeenCalledTimes(1);
     w.unmount();
@@ -1707,6 +1732,8 @@ describe("登録地図の非同期絞り込み", () => {
     const input = w.get('[aria-label="条件の値"]').element;
     const requests = post.mock.calls.length;
     const toggle = w.get(".answer-map-filter-toggle");
+    expect(w.get(".fullscreen-close-btn").classes()).toContain("compact-modal-close");
+    expect(toggle.classes()).not.toContain("compact-modal-close");
     expect(toggle.attributes("aria-controls")).toBe(w.get(".filter-sidebar").attributes("id"));
     await click(w, "絞り込みを閉じる");
     expect(toggle.attributes("aria-expanded")).toBe("false");

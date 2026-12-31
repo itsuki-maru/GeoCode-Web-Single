@@ -167,7 +167,12 @@ const remove = async () => {
     >
       <header class="mobile-data-header">
         <h2>フォーム登録の削除</h2>
-        <button type="button" class="answer-delete-close" :disabled="saving" @click="close">
+        <button
+          type="button"
+          class="answer-delete-close compact-modal-close"
+          :disabled="saving"
+          @click="close"
+        >
           閉じる
         </button>
       </header>

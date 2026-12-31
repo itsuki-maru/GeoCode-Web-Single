@@ -5,6 +5,7 @@ import LayerCommonFormSetting from "./LayerCommonFormSetting.vue";
 import MessageModal from "@/components/common/MessageModal.vue";
 import apiClient from "@/axiosClient";
 import BaseModal from "@/components/common/BaseModal.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import MarkerIconPicker from "@/components/layer/MarkerIconPicker.vue";
 import { useLayersStore } from "@/stores/layers";
 import { useAuthStore } from "@/stores/auth";
@@ -105,7 +106,11 @@ const saveLayer = async (formPayload: Record<string, unknown>) => {
     @close="emit('close')"
   >
     <div class="rename-content" :inert="saving || policySaving">
-      <h2 class="modal-h2">レイヤ設定</h2>
+      <ModalHeader
+        title="レイヤ設定"
+        :close-disabled="saving || policySaving"
+        @close="emit('close')"
+      />
       <div class="setting-contents" :inert="saving || policySaving">
         <div class="name-setting">
           <label for="layer-name">レイヤ名</label>
@@ -132,7 +137,6 @@ const saveLayer = async (formPayload: Record<string, unknown>) => {
         <LayerInputPolicy :layerId="layerId" :disabled="saving" @busy="policySaving = $event" />
         <MarkerIconPicker v-model="selectedIconId" @message="emit('message', $event)" />
         <div class="btn-zone">
-          <button :disabled="saving || policySaving" @click="emit('close')">閉じる</button>
           <button :disabled="saving || policySaving || formLoading" @click="layerNameChange()">
             変更
           </button>
@@ -151,19 +155,15 @@ const saveLayer = async (formPayload: Record<string, unknown>) => {
 
 <style scoped>
 .rename-content {
+  display: flex;
+  flex-direction: column;
   width: min(72vw, 820px);
-  max-height: 85vh;
-  overflow-y: auto;
-  text-align: center;
-}
-
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
+  max-height: min(85vh, calc(100dvh - 64px));
   text-align: center;
 }
 
 .setting-contents {
-  text-align: center;
+  overflow-y: auto;
 }
 
 .input-textbox {
@@ -177,7 +177,7 @@ const saveLayer = async (formPayload: Record<string, unknown>) => {
 .btn-zone {
   margin-top: 20px;
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
 }
 .name-setting {
   padding: 14px 16px;

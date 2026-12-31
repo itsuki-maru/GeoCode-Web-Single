@@ -35,6 +35,8 @@ import {
 
 // コンポーネント
 import UserPrivacySetting from "@/components/UserPrivacySetting.vue";
+import UploadedLinkContent from "../../../template-scripts/src/media/UploadedLinkContent.vue";
+import { tryCopyUploadedLink } from "../../../template-scripts/src/media/upload-link";
 import ProgressSpinner from "@/components/common/ProgressSpinner.vue";
 import UploadProgressModal from "@/components/common/UploadProgressModal.vue";
 import MessageModal from "@/components/common/MessageModal.vue";
@@ -965,10 +967,8 @@ const oneTimeExpiration = ref("");
 const showPreviewImageFromIframe = ref(false);
 const previewImageFromIframeSrc = ref("");
 
-// アップロード完了モーダル
-const isUploadedMessageModal = ref(false);
-const uploadedUrl = ref("");
-const uploadedUniqueFileName = ref("");
+// 自動コピーできなかったアップロードリンク
+const uploadedLink = ref("");
 
 // --- メッセージ表示 ---
 const showMessage = (message: string): void => {
@@ -1117,7 +1117,7 @@ const handleDeleteMarker = async (id: string): Promise<void> => {
 };
 
 // --- 画像管理 ---
-const handleImageUploaded = (markdownLink: string, uniqueFileName: string): void => {
+const handleImageUploaded = async (markdownLink: string, uniqueFileName: string): Promise<void> => {
   if (isOpenEditModal.value) {
     const model = savedModelFormat(uniqueFileName);
     if (model) showImageUploadModal.value = false;
@@ -1129,11 +1129,15 @@ const handleImageUploaded = (markdownLink: string, uniqueFileName: string): void
           ? "動画のリンクを挿入しました。"
           : "アップロード完了。画像を挿入しました。",
     );
-  } else {
-    uploadedUrl.value = markdownLink;
-    uploadedUniqueFileName.value = `${uniqueFileName}-uploaded`;
-    isUploadedMessageModal.value = true;
+    return;
   }
+
+  if (await tryCopyUploadedLink(markdownLink, isHttpsProtocol.value)) {
+    showMessage("アップロード完了。リンクをクリップボードにコピーしました。");
+    return;
+  }
+
+  uploadedLink.value = markdownLink;
 };
 
 const handleUploadProgressChange = (progress: UploadProgressState): void => {
@@ -1200,21 +1204,6 @@ const handleImageDeleteCancel = (): void => {
   showImageDeleteCheckModal.value = false;
   previewSelectedImageId.value = "";
 };
-
-async function selectTextOrClipboardCopy(elementId: string) {
-  const element = document.getElementById(elementId);
-  if (!element?.textContent) return;
-  if (isHttpsProtocol.value) {
-    try {
-      await navigator.clipboard.writeText(element.textContent);
-      showMessage("クリップボードにコピーしました。");
-      return;
-    } catch {
-      // クリップボードを利用できない場合は手動でコピーできるようにする。
-    }
-  }
-  window.getSelection()?.selectAllChildren(element);
-}
 
 // --- レイヤ管理 ---
 const layerListModalRef = ref<InstanceType<typeof LayerListModal> | null>(null);
@@ -1471,6 +1460,14 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
       @click.self="showFunctionContent = false"
     >
       <div id="content-function" @click.stop>
+        <button
+          class="compact-modal-close"
+          id="function-close-elm"
+          type="button"
+          @click="onOpenCloseFunctionModal"
+        >
+          閉じる
+        </button>
         <div class="function-content">
           <div id="row-search-elm">
             <select class="select-elm" id="function-select-elm" v-model="activeLayer">
@@ -1516,7 +1513,6 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
             @update:mapObjectQueryFormData="mapObjectQueryFormData = $event"
           />
         </div>
-        <button id="function-close-elm" @click="onOpenCloseFunctionModal">閉じる</button>
       </div>
     </div>
   </transition>
@@ -1608,35 +1604,16 @@ async function syncTileOverlays(tiles: unknown[]): Promise<void> {
   />
 
   <!-- アップロード完了モーダル -->
-  <div id="overlay-uploaded-message" v-show="isUploadedMessageModal">
+  <div v-if="uploadedLink" id="overlay-uploaded-message">
     <div id="content-uploaded-message">
-      <h2 class="modal-h2">メッセージ</h2>
-      <div class="input-text-zone" v-if="isHttpsProtocol">
-        <p><strong>アップロード完了。</strong></p>
-        <pre><code :id="uploadedUniqueFileName">{{ uploadedUrl }}</code></pre>
-        <button id="link-copy-btn" @click="selectTextOrClipboardCopy(`${uploadedUniqueFileName}`)">
-          リンクをコピー
-        </button>
-      </div>
-      <div class="input-text-zone" v-else>
-        <p>
-          <strong>アップロード完了。<br />次のテキストリンクをコピーして使用してください。</strong>
-        </p>
-        <pre><code :id="uploadedUniqueFileName" @click="selectTextOrClipboardCopy(`${uploadedUniqueFileName}`)">{{ uploadedUrl }}</code></pre>
-      </div>
-      <div class="btn-close">
-        <button
-          id="message-close-btn"
-          @click="
-            isUploadedMessageModal = false;
-            uploadedUrl = '';
-            uploadedUniqueFileName = '';
-          "
-          class="btn-standard"
-        >
-          閉じる
-        </button>
-      </div>
+      <UploadedLinkContent
+        :key="uploadedLink"
+        :markdown="uploadedLink"
+        :is-https="isHttpsProtocol"
+        mobile
+        @close="uploadedLink = ''"
+        @message="showMessage"
+      />
     </div>
   </div>
 
@@ -1834,7 +1811,7 @@ button:active {
   position: fixed;
   top: 0;
   left: 0;
-  height: 100%;
+  height: 100dvh;
   width: 100%;
   background-color: rgba(0, 0, 0, 0.5);
   display: flex;
@@ -1844,23 +1821,31 @@ button:active {
 
 #content-function {
   z-index: 3;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 0;
   height: 100%;
   width: 100%;
-  padding: 1em;
+  padding: max(1em, env(safe-area-inset-top)) max(1em, env(safe-area-inset-right))
+    max(1em, env(safe-area-inset-bottom)) max(1em, env(safe-area-inset-left));
   background: #ebebeb;
-  overflow-y: scroll;
 }
 
 #function-close-elm {
-  position: fixed;
-  bottom: 3%;
-  right: 3%;
+  flex: none;
+  align-self: flex-end;
   color: #fff;
-  margin: 5px 5px 10px 5px;
+}
+
+#content-function > .function-content {
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 #row-search-elm {
   display: flex;
+  flex-wrap: wrap;
   margin-bottom: 15px;
   width: 100%;
   justify-content: flex-start;
@@ -1870,10 +1855,6 @@ button:active {
 @media (min-width: 768px) {
   #content-function {
     margin-left: 40%;
-  }
-
-  #row-search-elm {
-    margin-top: 60px;
   }
 
   #form-area {
@@ -1903,10 +1884,6 @@ button:active {
 
   #content-function {
     margin-left: 14px;
-  }
-
-  #row-search-elm {
-    margin-top: 35px;
   }
 }
 
@@ -1968,10 +1945,6 @@ button:active {
   align-items: center;
 }
 
-.map-message-dialog > .preset-actions > .btn-close {
-  margin-top: 0;
-}
-
 .modal-h2 {
   border-bottom: solid 2px #acacac;
   text-align: center;
@@ -1984,7 +1957,10 @@ button:active {
   top: 0;
   left: 0;
   width: 100%;
-  height: 100%;
+  height: 100dvh;
+  box-sizing: border-box;
+  padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+    max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
   background-color: rgba(0, 0, 0, 0.5);
   display: flex;
   align-items: center;
@@ -1993,7 +1969,11 @@ button:active {
 
 #content-uploaded-message {
   z-index: 16;
-  width: 85%;
+  display: flex;
+  flex-direction: column;
+  width: 85vw;
+  max-width: calc(100% - 2em);
+  max-height: calc(100% - 2em);
   padding: 1em;
   background: whitesmoke;
   border-radius: 10px;
@@ -2026,19 +2006,6 @@ pre tt {
   -webkit-user-select: text;
   background-color: transparent;
   border: none;
-}
-
-#link-copy-btn {
-  width: 200px;
-  background: rgb(27, 168, 161);
-  height: 45px;
-  font-size: 16px;
-  color: #fff;
-  padding: 10px 7px;
-  text-decoration: none;
-  border: 1px;
-  border-radius: 8px;
-  margin: 5px 5px 10px 5px;
 }
 
 table {

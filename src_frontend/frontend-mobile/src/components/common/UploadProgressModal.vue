@@ -51,7 +51,6 @@ defineProps<{
 
 <style scoped>
 .progress-dialog {
-  width: 90%;
   text-align: center;
 }
 

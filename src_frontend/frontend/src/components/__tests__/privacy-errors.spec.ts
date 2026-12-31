@@ -48,6 +48,19 @@ function held<T>() {
   return { promise, finish };
 }
 
+it("プライバシー設定の見出しから親モーダルを閉じる", async () => {
+  const w = mount(UserPrivacySetting, { attachTo: document.body });
+  w.vm.openCloseUserSettingModal();
+  await flushPromises();
+  const dialog = w.get("#content-update-user");
+  expect(dialog.isVisible()).toBe(true);
+  expect(dialog.get(".modal-header h2").text()).toBe("プライバシー設定の変更");
+  expect(dialog.find(".btn-zone").exists()).toBe(false);
+  await dialog.get(".modal-header button").trigger("click");
+  expect(dialog.isVisible()).toBe(false);
+  w.unmount();
+});
+
 describe("アカウント設定の失敗系", () => {
   it("入力途中は保存せず、確定した有効時間を利用者別に保存して開き直したときに表示する", async () => {
     const auth = useAuthStore();
@@ -229,6 +242,7 @@ describe("アカウント設定の失敗系", () => {
     });
     await w.get(".setting-btn").trigger("click");
     const panel = w.getComponent({ name: "PasskeySettings" });
+    expect(panel.props("compactClose")).toBe(true);
     panel.vm.$emit("policy", false);
     panel.vm.$emit("close");
     delayed.finish({
@@ -319,6 +333,10 @@ describe("アカウント設定の失敗系", () => {
     api.post.mockRejectedValueOnce(new Error("offline"));
     const w = await openTotp();
     expect(w.get("[role=alert]").text()).toContain("再取得");
+    const dialog = w.get("#content-gen-qrcode");
+    expect(dialog.get("header h2").text()).toBe("2段階認証");
+    expect(dialog.find(".btn-close").exists()).toBe(false);
+    expect(dialog.findAll(".compact-modal-close").map((b) => b.text())).toEqual(["閉じる"]);
     expect(w.get<HTMLInputElement>(".post-code-input").element.disabled).toBe(true);
     await w.get("#content-gen-qrcode .setting-btn").trigger("click");
     await flushPromises();
@@ -334,6 +352,12 @@ describe("アカウント設定の失敗系", () => {
     await w.get(".post-code").trigger("submit");
     await flushPromises();
     expect(w.text()).toContain("次のコードでお試しください");
+    const message = w.get("#content-message");
+    expect(message.get("header h2").text()).toBe("メッセージ");
+    expect(message.find(".message-btn-close").exists()).toBe(false);
+    await message.get("header button.compact-modal-close").trigger("click");
+    expect(w.get("#overlay-message").isVisible()).toBe(false);
+    expect(dialog.isVisible()).toBe(true);
     expect(w.get<HTMLInputElement>(".post-code-input").element.value).toBe("");
     expect(useAuthStore().isTokenRotationPending).toBe(false);
     expect(w.vm.isTotpAuth).toBe(false);
@@ -343,7 +367,7 @@ describe("アカウント設定の失敗系", () => {
     const w = await openTotp();
     const previous = w.get<HTMLCanvasElement>(".qrcode canvas").element;
     await w.get(".post-code-input").setValue("123456");
-    await w.get("#content-gen-qrcode .btn-close button").trigger("click");
+    await w.get("#content-gen-qrcode header button.compact-modal-close").trigger("click");
     expect(previous.width).toBe(0);
     expect(w.find(".qrcode canvas").exists()).toBe(false);
     api.post.mockRejectedValueOnce({ response: { status: 401, data: { error: "token_expired" } } });
@@ -366,7 +390,7 @@ describe("アカウント設定の失敗系", () => {
     const first = held<{ data: { otpauth_url: string } }>();
     api.post.mockReturnValueOnce(first.promise);
     const w = await openTotp();
-    await w.get("#content-gen-qrcode .btn-close button").trigger("click");
+    await w.get("#content-gen-qrcode header button.compact-modal-close").trigger("click");
     await w.get(toggle).trigger("click");
     await w.get(toggle).trigger("click");
     expect(api.post).toHaveBeenCalledOnce();
@@ -500,6 +524,10 @@ describe("アカウント設定の失敗系", () => {
       const form = w.get(enabled ? "#content-disable-totp form" : ".post-code");
       await form.trigger("submit");
       await form.trigger("submit");
+      if (!enabled) {
+        const close = w.get<HTMLButtonElement>("#content-gen-qrcode header button");
+        expect(close.element.disabled).toBe(true);
+      }
       expect(api.post).not.toHaveBeenCalled();
       expect(auth.isTokenRotationPending).toBe(true);
       pending.finish();

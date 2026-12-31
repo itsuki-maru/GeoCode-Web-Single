@@ -1,10 +1,13 @@
+@import "../../common/compact-modal-close.css";
+
 .temporary-image-preview[open] {
   display: grid;
   place-items: center;
   position: fixed;
   inset: 0;
-  width: 100%;
-  height: 100dvh;
+  /* モバイルの初期縮尺で生じる端数を画面内に収める。 */
+  width: min(100%, 100dvw);
+  height: min(100%, 100dvh);
   max-width: none;
   max-height: none;
   margin: 0;
@@ -22,7 +25,8 @@
 
 .temporary-image-preview button {
   position: absolute;
-  top: max(12px, env(safe-area-inset-top));
+  z-index: 1;
+  top: max(16px, env(safe-area-inset-top));
   right: max(16px, env(safe-area-inset-right));
   min-height: 44px;
   padding: 0 18px;
@@ -53,11 +57,20 @@
   font-size: 16px;
 }
 
-/* 画像と同じ大きさの表示枠内だけで拡大・移動する。 */
+/* PCでは各辺に白枠と背景クリック用の余白を16pxずつ確保する。 */
+.temporary-image-preview .image-stage {
+  position: absolute;
+  inset: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
 .temporary-image-preview .zoom-viewport {
+  pointer-events: auto;
+  flex: none;
   box-sizing: content-box;
-  width: fit-content;
-  max-width: 50vw;
   overflow: hidden;
   background: white;
   border: 16px solid whitesmoke;
@@ -67,8 +80,8 @@
 .temporary-image-preview img {
   display: block;
   width: 100%;
-  height: auto;
-  max-height: min(70dvh, 100dvh - 160px);
+  height: 100%;
+  object-fit: contain;
   cursor: grab;
 }
 
@@ -76,12 +89,11 @@
   cursor: grabbing;
 }
 
-@media (orientation: portrait), (max-width: 960px) {
-  .temporary-image-preview .zoom-viewport {
-    max-width: calc(100vw - 64px);
-  }
+[data-mode="mobile"] .temporary-image-preview .image-stage {
+  inset: 0;
+}
 
-  .temporary-image-preview img {
-    max-height: calc(100dvh - 160px);
-  }
+[data-mode="mobile"] .temporary-image-preview .zoom-viewport {
+  border: 0;
+  border-radius: 0;
 }

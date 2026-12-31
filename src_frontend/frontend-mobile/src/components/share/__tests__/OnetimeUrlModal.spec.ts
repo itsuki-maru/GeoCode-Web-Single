@@ -115,6 +115,8 @@ describe("共有URLの表示と停止", () => {
     await stop(wrapper);
     expect(api.delete).toHaveBeenCalledExactlyOnceWith(`${invalidateOntimeMapUrl}share-abc`);
     expect(wrapper.emitted("invalidated")).toBeUndefined();
+    await wrapper.get("header button").trigger("click");
+    expect(wrapper.emitted("close")).toBeUndefined();
     resolve({});
     await flushPromises();
     expect(wrapper.emitted("invalidated")).toEqual([[]]);
@@ -136,10 +138,10 @@ describe("共有URLの表示と停止", () => {
 
   it("閉じる操作では共有停止APIを呼ばない", async () => {
     const wrapper = open();
-    await wrapper
-      .findAll("button")
-      .find((button) => button.text() === "閉じる")!
-      .trigger("click");
+    expect(wrapper.get(".btn-zone").text()).toBe("共有停止");
+    const close = wrapper.get("header.mobile-inline-header button.compact-modal-close");
+    expect(close.text()).toBe("閉じる");
+    await close.trigger("click");
     expect(wrapper.emitted("close")).toEqual([[]]);
     expect(api.delete).not.toHaveBeenCalled();
   });

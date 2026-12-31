@@ -1,4 +1,6 @@
 /* SPZ・GLB の専用画面を開く共通ダイアログ */
+@import "../common/compact-modal-close.css";
+
 dialog.spz-preview {
   position: fixed;
   inset: 0;
@@ -28,16 +30,27 @@ dialog.spz-preview {
   visibility: visible;
 }
 .spz-preview section {
+  --pad: 16px;
   position: absolute;
   inset: 0;
   display: grid;
-  align-content: center;
+  grid-template-rows: auto minmax(0, 1fr);
   justify-items: center;
   gap: 20px;
-  padding: 24px;
+  padding: max(var(--pad), env(safe-area-inset-top)) max(var(--pad), env(safe-area-inset-right))
+    max(var(--pad), env(safe-area-inset-bottom)) max(var(--pad), env(safe-area-inset-left));
   text-align: center;
 }
+.spz-preview [role="status"] {
+  grid-row: 2;
+  align-self: center;
+  max-height: 100%;
+  overflow: auto;
+  margin: 0;
+}
 .spz-preview button {
+  grid-row: 1;
+  justify-self: end;
   background: #5f5f5f;
   border: 1px solid transparent;
   border-radius: 8px;

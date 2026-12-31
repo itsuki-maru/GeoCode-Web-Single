@@ -62,10 +62,15 @@ afterEach(() => {
 describe("検索条件の保存モーダル", () => {
   it("閉じる・Escapeは保存せず、空の条件名は送信しない", async () => {
     const wrapper = saveModal();
+    const dialog = wrapper.get('[aria-labelledby="map-preset-save-title"]');
+    expect(dialog.get("header #map-preset-save-title").text()).toBe("検索条件を保存");
+    const close = dialog.get('header button[type="button"]');
+    expect(close.text()).toBe("閉じる");
+    expect(dialog.get(".preset-actions").text()).toBe("保存");
     await wrapper.get("form").trigger("submit");
     expect(wrapper.get('[role="alert"]').text()).toContain("条件名");
     expect(apiClient.post).not.toHaveBeenCalled();
-    await button(wrapper, "閉じる").trigger("click");
+    await close.trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
     const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
     window.dispatchEvent(event);

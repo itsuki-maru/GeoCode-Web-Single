@@ -1,5 +1,5 @@
 import { action, node } from "./coloring-editor";
-import { createMapMessageDialog } from "./map-message-dialog";
+import { createMapMessageDialog, setMapDialogActions } from "./map-message-dialog";
 import { renderMapPresetsTable } from "./map-presets-table";
 import {
   toV2PresetDraft,
@@ -16,12 +16,16 @@ export function createMapPresetDialogs(
   transport: AttributeTransport,
   restore: (preset: SavedMapPreset, signal: AbortSignal) => Promise<void>,
   options: {
+    desktop?: boolean;
     filterOnly?: boolean;
     apply?(preset: SavedMapPreset, signal: AbortSignal): Promise<void>;
     preparePage?(items: SavedMapPreset[], signal: AbortSignal): Promise<void>;
   } = {},
 ) {
-  const noticeDialog = createMapMessageDialog(() => syncBusy());
+  const noticeDialog = createMapMessageDialog({
+    desktop: options.desktop,
+    onClose: () => syncBusy(),
+  });
   const dialog = node("dialog"),
     confirmation = node("dialog"),
     notice = noticeDialog.dialog;
@@ -122,7 +126,9 @@ export function createMapPresetDialogs(
     if (mode === "list") {
       const header = node("header");
       header.className = "preset-list-header";
-      header.append(heading, button("閉じる", dismiss));
+      const closeButton = button("閉じる", dismiss);
+      closeButton.classList.add("compact-modal-close");
+      header.append(heading, closeButton);
       dialog.replaceChildren(header);
     } else {
       dialog.replaceChildren(heading);
@@ -236,9 +242,9 @@ export function createMapPresetDialogs(
     message.className = "preset-confirm-message";
     message.append(node("strong", "削除しますか？"));
     confirmation.replaceChildren(node("h2", "メッセージ"), message);
-    const actions = node("div");
-    actions.className = "preset-actions";
-    actions.append(
+    setMapDialogActions(
+      confirmation,
+      options.desktop,
       button("閉じる", () => {
         confirmation.close();
         syncBusy();
@@ -263,7 +269,6 @@ export function createMapPresetDialogs(
           ),
       ),
     );
-    confirmation.append(actions);
     confirmation.showModal();
     syncBusy();
   };
@@ -360,9 +365,10 @@ export function createMapPresetDialogs(
       input.maxLength = 100;
       input.setAttribute("aria-label", "条件名");
       label.append(input);
-      const actions = node("div");
-      actions.className = "preset-actions";
-      actions.append(
+      dialog.append(label);
+      setMapDialogActions(
+        dialog,
+        options.desktop,
         button("閉じる", dismiss),
         button(
           "保存",
@@ -382,7 +388,6 @@ export function createMapPresetDialogs(
             ),
         ),
       );
-      dialog.append(label, actions);
       input.focus();
     },
     list() {

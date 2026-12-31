@@ -110,8 +110,16 @@ async function stop(row: SharedUrlSummary) {
       <header class="list-header">
         <h2>共有マップ一覧</h2>
         <div class="list-actions">
-          <button class="list-create" :disabled="stopping" @click="emit('create')">新規発行</button>
-          <button :disabled="stopping" @click="emit('close')">閉じる</button>
+          <button
+            class="list-create compact-modal-action"
+            :disabled="stopping"
+            @click="emit('create')"
+          >
+            新規発行
+          </button>
+          <button class="compact-modal-close" :disabled="stopping" @click="emit('close')">
+            閉じる
+          </button>
         </div>
       </header>
       <p v-if="loading" role="status">共有URLを読み込んでいます…</p>
@@ -179,8 +187,8 @@ async function stop(row: SharedUrlSummary) {
 
 <style scoped>
 .share-list {
-  width: min(80vw, 960px);
-  max-height: 80dvh;
+  width: min(80vw, 960px, calc(100vw - 64px));
+  max-height: min(80dvh, calc(100dvh - 64px));
   overflow: auto;
 }
 .list-header {
@@ -202,6 +210,7 @@ async function stop(row: SharedUrlSummary) {
 }
 .list-actions {
   display: flex;
+  align-self: start;
   justify-content: flex-end;
   gap: 12px;
 }
@@ -254,19 +263,16 @@ async function stop(row: SharedUrlSummary) {
   display: block;
   margin-top: 4px;
 }
-@media (600px < width <= 760px) {
-  .list-actions button {
-    padding-inline: 0.25em;
-  }
-}
-@media (max-width: 600px) {
+/* 幅が狭いときは左右のボタンの下に見出しを置く。 */
+@media (max-width: 640px) {
   .list-header {
     grid-template-columns: 1fr;
   }
   .list-header h2 {
-    grid-column: 1;
+    grid-area: 2 / 1;
   }
   .list-actions {
+    grid-area: 1 / 1;
     justify-content: space-between;
   }
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from "vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import BaseModal from "@/components/common/BaseModal.vue";
 import apiClient from "@/axiosClient";
 import "./form-modal-buttons.css";
@@ -104,7 +105,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <BaseModal :isOpen="isOpen" :zIndex="110" :closeOnOverlayClick="!busy" @close="close">
+  <BaseModal
+    class="scrollable-modal"
+    :isOpen="isOpen"
+    :zIndex="110"
+    :closeOnOverlayClick="!busy"
+    @close="close"
+  >
     <form
       class="form-settings map-preset-save"
       role="dialog"
@@ -112,7 +119,12 @@ onBeforeUnmount(() => {
       aria-labelledby="map-preset-save-title"
       @submit.prevent="save"
     >
-      <h2 id="map-preset-save-title" class="modal-h2">検索条件を保存</h2>
+      <ModalHeader
+        title="検索条件を保存"
+        title-id="map-preset-save-title"
+        :close-disabled="busy"
+        @close="close"
+      />
       <p v-if="draft">{{ mapPresetKindLabel(draft.kind) }}の入力中の条件を保存します。</p>
       <label
         >条件名<input
@@ -125,7 +137,6 @@ onBeforeUnmount(() => {
       /></label>
       <p v-if="error" class="preset-error" role="alert">{{ error }}</p>
       <div class="preset-actions">
-        <button class="btn-close" type="button" :disabled="busy" @click="close">閉じる</button>
         <button class="btn-close" type="submit" :disabled="busy || !snapshot">
           {{ busy ? "保存中…" : "保存" }}
         </button>
@@ -140,11 +151,6 @@ onBeforeUnmount(() => {
   max-width: 100%;
   box-sizing: border-box;
   color: #172033;
-}
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
-  margin: 8px 0 20px;
 }
 label {
   display: flex;
@@ -165,8 +171,6 @@ input {
 .preset-actions {
   display: flex;
   justify-content: center;
-  flex-wrap: wrap;
-  gap: 16px;
   margin-top: 20px;
 }
 .preset-error {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
 import BaseModal from "@/components/common/BaseModal.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import { useLayersStore } from "@/stores/layers";
 import { assetsUrl } from "@/settingMobile";
 import type { LayersData } from "@/interface";
@@ -69,7 +70,12 @@ defineExpose({ handleOpen });
 
 <template>
   <BaseModal :isOpen="isOpen" @close="emit('close')">
-    <h2 class="modal-h2">レイヤグループリスト</h2>
+    <ModalHeader
+      mobile
+      inline-when-fits
+      :title="['レイヤグループ', 'リスト']"
+      @close="emit('close')"
+    />
     <div class="search-form">
       <div class="form-text">
         <input
@@ -122,30 +128,24 @@ defineExpose({ handleOpen });
         </tbody>
       </table>
     </div>
-    <div class="btn-zone">
-      <button @click="emit('close')" class="btn-standard">閉じる</button>
-    </div>
   </BaseModal>
 </template>
 
 <style scoped>
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
-}
-
 .search-form {
   display: flex;
   margin-bottom: 1%;
 }
 
 .form-text {
+  min-width: 0;
   margin-top: 1px;
   margin-right: 1%;
   margin-bottom: 1%;
 }
 
 .query1 {
+  max-width: calc(100% - 8px);
   text-align: center;
   font-size: 15px;
   width: 200px;
@@ -155,7 +155,7 @@ defineExpose({ handleOpen });
 
 .search-btn-zone {
   display: flex;
-  width: 100%;
+  flex-shrink: 0;
 }
 
 .btn-search-start-reset-imagelist {
@@ -222,15 +222,5 @@ defineExpose({ handleOpen });
 
 .td-img {
   text-align: center;
-}
-
-.btn-zone {
-  margin-top: 20px;
-  display: flex;
-  justify-content: space-between;
-}
-
-.btn-standard {
-  min-width: 90px;
 }
 </style>

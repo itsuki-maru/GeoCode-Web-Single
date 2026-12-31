@@ -259,7 +259,9 @@ export function createAiChat(options: ChatOptions) {
   sendButton.type = "submit";
   actions.append(undoButton, recordButton, cancelButton, sendButton);
   form.append(suggestionTools, draft, actions);
-  dialog.append(header, note, log, panel, status, form);
+  const body = node("div", "ai-body");
+  body.append(note, log, panel, status, form);
+  dialog.append(header, body);
   document.body.append(dialog);
 
   let capabilities: AiCapabilities | null = null;
@@ -437,7 +439,7 @@ export function createAiChat(options: ChatOptions) {
     renderSuggestions();
   };
   const followConversation = (change: () => void, forceScroll = false) => {
-    const viewport = dialog.hasAttribute("data-compact") ? dialog : log;
+    const viewport = dialog.hasAttribute("data-compact") ? body : log;
     const atEnd = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 32;
     change();
     if (forceScroll || atEnd) viewport.scrollTop = viewport.scrollHeight;

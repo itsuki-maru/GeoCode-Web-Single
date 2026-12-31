@@ -17,7 +17,7 @@ export default defineConfig({
   // プロジェクトルートの.envを取得
   envDir: "../../",
   resolve: {
-    dedupe: ["htmlparser2", "vue"],
+    dedupe: ["@panzoom/panzoom", "htmlparser2", "vue"],
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url))
     }

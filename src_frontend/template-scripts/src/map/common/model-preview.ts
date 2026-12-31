@@ -7,7 +7,11 @@ interface PreviewMap {
 }
 
 /** 埋め込み地図は Vue 側で開き、一時共有・単独表示では地図のページ内で開く。 */
-export function createMapModelPreview(map: PreviewMap, parentOrigin?: () => string | null) {
+export function createMapModelPreview(
+  map: PreviewMap,
+  parentOrigin?: () => string | null,
+  desktop = false,
+) {
   if (parentOrigin && window.parent !== window) {
     return (filename: string) => {
       const origin = parentOrigin();
@@ -16,7 +20,7 @@ export function createMapModelPreview(map: PreviewMap, parentOrigin?: () => stri
       window.parent.postMessage({ type, filename }, origin);
     };
   }
-  const preview = createStandaloneModelPreview(() => map.stop());
+  const preview = createStandaloneModelPreview(() => map.stop(), desktop);
   map.once("unload", preview.dispose);
   return preview.open;
 }

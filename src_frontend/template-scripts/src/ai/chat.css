@@ -20,7 +20,6 @@
   max-width: none;
   max-height: none;
   overflow: auto;
-  scroll-padding-top: var(--ai-scroll-padding-top, 0px);
   padding: 0;
   border: 1px solid #ccc;
   border-radius: 10px;
@@ -31,8 +30,16 @@
   z-index: 20000;
 }
 .geocode-ai-chat[open] {
+  display: flex;
+  flex-direction: column;
+}
+/* スクロールバーの有無でヘッダーの幅が変わらないようにする。 */
+.geocode-ai-chat .ai-body {
   display: var(--ai-layout, flex);
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
 }
 .geocode-ai-chat::backdrop {
   background: rgba(0, 0, 0, 0.5);
@@ -43,15 +50,13 @@
   box-sizing: border-box;
 }
 .geocode-ai-chat .ai-header {
-  position: var(--ai-header-position, static);
-  top: 0;
-  z-index: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   flex: none;
   align-items: center;
   gap: 4px;
-  padding: 12px 16px;
+  /* ダイアログの枠線 1px を含め、上端・右端から 16px に揃える。 */
+  padding: 15px 15px 12px;
   background: whitesmoke;
 }
 .geocode-ai-chat .ai-header h2 {
@@ -80,13 +85,19 @@
 }
 .geocode-ai-chat .ai-close {
   grid-column: 3;
+  align-self: start;
   justify-self: end;
   min-width: max-content;
-}
-.geocode-ai-chat:not([data-mode="mobile"]) .ai-close {
   min-height: 36px;
   padding: 0.35em 0.8em;
   font-size: 14px;
+}
+.geocode-ai-chat[data-mode="mobile"] {
+  --ai-gap-top: max(16px, env(safe-area-inset-top));
+  --ai-gap-right: max(16px, env(safe-area-inset-right));
+  --ai-gap-bottom: max(16px, env(safe-area-inset-bottom));
+  --ai-gap-left: max(16px, env(safe-area-inset-left));
+  container-type: inline-size;
 }
 .geocode-ai-chat button:enabled:hover {
   border-color: #396cd8;
@@ -339,7 +350,7 @@
     width: calc(var(--ai-viewport-width, 100vw) - var(--ai-gap-left) - var(--ai-gap-right));
   }
   .geocode-ai-chat .ai-header {
-    padding: 10px 12px;
+    padding-bottom: 10px;
   }
   .geocode-ai-chat .ai-header h2 {
     font-size: 20px;
@@ -352,11 +363,9 @@
   }
 }
 /* 横向き・拡大表示・ソフトキーボードでは、確認欄や履歴を0pxへ縮めず
-   ダイアログ全体をスクロールする。閉じる操作は常に上端に残す。 */
+   ヘッダー下の本文全体をスクロールする。 */
 .geocode-ai-chat[data-compact] {
   --ai-layout: block;
-  --ai-header-position: sticky;
-  --ai-scroll-padding-top: var(--ai-header-scroll-padding, 72px);
   --ai-log-min-height: 96px;
   --ai-log-max-height: none;
   --ai-panel-max-height: none;
@@ -370,22 +379,27 @@
   margin-top: 0;
 }
 @media (max-width: 380px) {
-  .geocode-ai-chat .ai-header h2 {
+  .geocode-ai-chat:is([data-mode="desktop"], [data-mode="standalone"]) .ai-header h2 {
     grid-column: 1 / -1;
-    grid-row: 1;
-  }
-  .geocode-ai-chat .ai-close {
     grid-row: 2;
   }
-  .geocode-ai-chat {
-    --ai-header-scroll-padding: 108px;
+  .geocode-ai-chat:is([data-mode="desktop"], [data-mode="standalone"]) .ai-close {
+    grid-row: 1;
+  }
+}
+/* 拡大表示などで画面より狭くなる場合も、ダイアログの実幅で改行を判断する。 */
+@container (max-width: 400px) {
+  .geocode-ai-chat[data-mode="mobile"] .ai-header h2 {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .geocode-ai-chat[data-mode="mobile"] .ai-close {
+    grid-row: 1;
   }
 }
 @media (max-height: 600px) {
   .geocode-ai-chat {
     --ai-layout: block;
-    --ai-header-position: sticky;
-    --ai-scroll-padding-top: var(--ai-header-scroll-padding, 72px);
     --ai-log-min-height: 96px;
     --ai-log-max-height: none;
     --ai-panel-max-height: none;
@@ -395,7 +409,7 @@
 }
 @media (max-height: 480px) {
   .geocode-ai-chat .ai-header {
-    padding-block: 8px;
+    padding-bottom: 8px;
   }
   .geocode-ai-chat .ai-note {
     max-height: 52px;

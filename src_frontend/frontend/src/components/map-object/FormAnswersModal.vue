@@ -471,7 +471,12 @@ const exportCsv = async () => {
       aria-label="登録データを読み込んでいます…"
     >
       <template #controls>
-        <button type="button" class="progress-close-button" @click="emit('close')">閉じる</button>
+        <button
+          type="button"
+          class="progress-close-button compact-modal-close"
+          v-text="'閉じる'"
+          @click="emit('close')"
+        />
       </template>
     </ProgressSpinner>
   </Teleport>
@@ -489,7 +494,7 @@ const exportCsv = async () => {
     >
       <header>
         <h2 class="modal-h2">登録一覧</h2>
-        <button class="close-button" @click="emit('close')">閉じる</button>
+        <button class="close-button compact-modal-close" @click="emit('close')">閉じる</button>
       </header>
       <div class="answers-scroll">
         <p class="analysis-scope">
@@ -730,7 +735,7 @@ const exportCsv = async () => {
     >
       <header>
         <h2 class="modal-h2">登録の詳細</h2>
-        <button class="close-button" @click="detail = null">閉じる</button>
+        <button class="close-button compact-modal-close" @click="detail = null">閉じる</button>
         <button v-if="editingSupported" :disabled="!detailView.canEdit" @click="editing = detail">
           登録内容を編集
         </button>

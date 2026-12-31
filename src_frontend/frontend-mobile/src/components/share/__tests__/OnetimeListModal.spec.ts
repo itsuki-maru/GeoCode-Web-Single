@@ -172,7 +172,10 @@ describe("共有URL一覧", () => {
     await flushPromises();
     const header = w.get("header");
     expect(header.get("h2").text()).toBe("共有マップ一覧");
-    const buttons = header.findAll("button");
+    const buttons = header.findAll(".list-actions button");
+    expect(header.get(".compact-modal-action").text()).toBe("新規発行");
+    expect(header.get(".compact-modal-close").text()).toBe("閉じる");
+    expect(buttons.map((button) => button.text())).toEqual(["新規発行", "閉じる"]);
     await buttons.find((button) => button.text() === "新規発行")!.trigger("click");
     expect(w.emitted("create")).toHaveLength(1);
     expect(w.emitted("close")).toBeUndefined();
