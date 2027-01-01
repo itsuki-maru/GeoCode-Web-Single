@@ -8,6 +8,7 @@ use std::{
 
 struct RuntimeSettings {
     setup: ApplicationInitSetup,
+    webkitgtk_desktop: bool,
     google: Result<String, VarError>,
     ai: Result<String, VarError>,
     osrm: Result<String, VarError>,
@@ -23,12 +24,48 @@ fn deployment_key(name: &str, fallback: Option<&str>) -> Result<String, VarError
     }
 }
 
-/// 初回セットアップ完了時も通常起動時も、CSP・CONFIG・ルーターの初期化前に1回だけ呼ぶ。
+/// サーバー単体では、待受がデスクトップと同じでも保存設定に従う。
 pub fn initialize(source: &ApplicationInitSetup, server_addr: &str) -> Result<(), &'static str> {
+    initialize_runtime(source, server_addr, None)
+}
+
+/// 初回設定直後・通常起動とも、本体が使用する固定の待受と画面 URL を渡す。
+pub fn initialize_desktop(
+    source: &ApplicationInitSetup,
+    server_addr: &str,
+    window_url: &str,
+) -> Result<(), &'static str> {
+    initialize_runtime(source, server_addr, Some(window_url))
+}
+
+// WebKitGTK は HTTP の localhost に Secure Cookie を再送しない。
+// 起動条件が変われば例外を適用しない。リクエストヘッダーでは判定しない。
+fn matches_webkitgtk_desktop(server_addr: &str, window_url: Option<&str>) -> bool {
+    cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) && server_addr == "127.0.0.1:3000"
+        && window_url == Some("http://localhost:3000/index")
+}
+
+pub(crate) fn is_webkitgtk_desktop() -> bool {
+    SETTINGS
+        .get()
+        .is_some_and(|settings| settings.webkitgtk_desktop)
+}
+
+/// CSP・CONFIG・ルーターの初期化前に1回だけ呼ぶ。
+fn initialize_runtime(
+    source: &ApplicationInitSetup,
+    server_addr: &str,
+    window_url: Option<&str>,
+) -> Result<(), &'static str> {
     let mut setup = source.clone();
     setup.allow_origins = format!("{},http://{}", source.allow_origins, server_addr);
     SETTINGS
         .set(RuntimeSettings {
+            webkitgtk_desktop: matches_webkitgtk_desktop(server_addr, window_url),
             google: deployment_key(
                 "GOOGLE_MAPS_ENCRYPTION_KEY",
                 source
@@ -130,4 +167,35 @@ pub fn value(name: &str) -> Result<String, VarError> {
         _ => return Err(VarError::NotPresent),
     };
     Ok(value.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_webkitgtk_desktop;
+
+    #[test]
+    fn http_auth_requires_the_packaged_linux_desktop_endpoints() {
+        let addr = "127.0.0.1:3000";
+        let window = Some("http://localhost:3000/index");
+        assert_eq!(
+            matches_webkitgtk_desktop(addr, window),
+            cfg!(all(
+                target_os = "linux",
+                target_arch = "x86_64",
+                target_env = "gnu"
+            ))
+        );
+        for (bind, url) in [
+            (addr, None),
+            ("0.0.0.0:3000", window),
+            ("192.0.2.1:3000", window),
+            ("127.0.0.1:3001", window),
+            (addr, Some("https://localhost:3000/index")),
+            (addr, Some("http://localhost:3001/index")),
+            (addr, Some("http://localhost.example.org:3000/index")),
+            (addr, Some("http://localhost:3000/other")),
+        ] {
+            assert!(!matches_webkitgtk_desktop(bind, url), "{bind} {url:?}");
+        }
+    }
 }

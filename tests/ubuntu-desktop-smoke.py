@@ -1,12 +1,14 @@
 """Ubuntu のインストール済みアプリを、専用の Xvfb と空の HOME で起動する。
 
-一般ユーザーで実行。追加パッケージは xvfb xauth python3-xlib dbus-daemon fonts-noto-cjk。
+一般ユーザーで実行。追加パッケージは xvfb xauth python3-xlib dbus-daemon fonts-noto-cjk、
+python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1。
 /usr/bin/python3 tests/ubuntu-desktop-smoke.py /usr/bin/geocode_web_single
 """
 
 import argparse
 import contextlib
 import http.client
+from http.cookies import SimpleCookie
 import json
 import os
 from pathlib import Path
@@ -15,6 +17,7 @@ import secrets
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -25,6 +28,7 @@ from Xlib.ext import xtest
 HOST = "127.0.0.1"
 PORT = 3000
 TITLE = "GeoCode-Web"
+WEBKIT_TEST = Path(__file__).resolve().with_name("ubuntu-webkit-login.py")
 
 
 def interrupted(sig, _frame):
@@ -169,6 +173,51 @@ def check_http(proc):
         raise RuntimeError("PC 用の画面を取得できませんでした。")
 
 
+def test_account(config):
+    # この試験の空の HOME で作成した管理者に限る。設定全体を子プロセスに渡さない。
+    return {"username": config["admin_username"], "password": config["admin_passwotd"]}
+
+
+def check_webkit_login(proc, config):
+    # WebKitGTK 自身の Cookie 保持と再送を検査する。試験ごとにプロファイルを破棄する。
+    if proc.poll() is not None:
+        raise RuntimeError("認証試験の前に本体が終了しました。")
+    subprocess.run(
+        [sys.executable, str(WEBKIT_TEST)], check=True, timeout=50,
+        input=json.dumps(test_account(config)), text=True,
+    )
+
+
+def check_auth_headers(config, secure):
+    # 同一ポートでの -s と内蔵サーバーを比較する。認証情報はログに残さない。
+    with contextlib.closing(http.client.HTTPConnection(HOST, PORT, timeout=10)) as client:
+        client.request("POST", "/account/token", json.dumps(test_account(config)), {
+            "Content-Type": "application/json", "Host": f"localhost:{PORT}",
+            "Origin": f"http://localhost:{PORT}",
+        })
+        reply = client.getresponse()
+        if reply.status != 200 or json.loads(reply.read()).get("success") is not True:
+            raise RuntimeError(f"認証 API が失敗しました（HTTP {reply.status}）。")
+        hsts = reply.getheader("Strict-Transport-Security")
+        fields = reply.headers.get_all("Set-Cookie", [])
+    expected_hsts = "max-age=31536000; includeSubDomains" if config["secure_cookie"] == "true" else None
+    if hsts != expected_hsts:
+        raise RuntimeError("HSTS が保存設定と一致しません。")
+    paths = {"access_token": "/", "refresh_token": "/account/refresh"}
+    for field in fields:
+        parsed = SimpleCookie(field)
+        if len(parsed) != 1:
+            raise RuntimeError("認証 Cookie の形式が不正です。")
+        name, cookie = parsed.popitem()
+        if (cookie["path"] != paths.pop(name, None) or cookie["domain"]
+                or not cookie["httponly"] or cookie["samesite"] != "Strict"
+                or bool(cookie["secure"]) != secure):
+            raise RuntimeError(f"認証 Cookie の属性が不正です（Secure の期待値 {secure}）。")
+    if paths:
+        raise RuntimeError("2種類の認証 Cookie が発行されませんでした。")
+    print(f"認証 Cookie Secure={secure}、HSTS={bool(hsts)} OK", flush=True)
+
+
 def close_window(screen, proc, win):
     # ウィンドウマネージャーの閉じる操作と同じ通知で正常終了を確認する。
     win.send_event(protocol.event.ClientMessage(
@@ -276,6 +325,10 @@ def smoke(binary, home, screen):
                 secret = config["secret_key"]
             elif not secret or secret != config["secret_key"]:
                 raise RuntimeError("再起動時に設定が失われました。")
+            if config["secure_cookie"] != "true":
+                raise RuntimeError("設定 JSON の secure_cookie が既定値から変更されました。")
+            check_webkit_login(proc, config)
+            check_auth_headers(config, secure=False)
             close_window(screen, proc, main)
             print("初回設定・HTTP 応答 OK" if first else "通常再起動・設定保持 OK", flush=True)
 
@@ -295,6 +348,10 @@ def smoke(binary, home, screen):
 
     with running(binary, "-s", f"{HOST}:{PORT}") as proc:
         check_http(proc)
+        config = json.loads(settings.read_bytes())
+        if config["secure_cookie"] != "true":
+            raise RuntimeError("サーバー単体起動時の secure_cookie が既定値と異なります。")
+        check_auth_headers(config, secure=True)
         proc.send_signal(signal.SIGINT)
         check_stop(proc)
         print("サーバー単体起動・HTTP 応答・Ctrl+C 終了 OK", flush=True)

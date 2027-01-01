@@ -246,7 +246,8 @@ jobs:
         run: |
           packages=(target/release/bundle/deb/*_amd64.deb)
           test "${#packages[@]}" -eq 1 && test -f "${packages[0]}" || exit 1
-          sudo apt-get install -y "./${packages[0]}" xvfb xauth python3-xlib dbus-daemon fonts-noto-cjk
+          sudo apt-get install -y "./${packages[0]}" xvfb xauth python3-xlib dbus-daemon fonts-noto-cjk \
+            python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1
           binary=/usr/bin/geocode_web_single
           bash scripts/verify-ubuntu-binary.sh "$binary"
           /usr/bin/python3 tests/ubuntu-desktop-smoke.py "$binary"

@@ -1,7 +1,9 @@
 // Windowsでコンソールを非表示にする設定処理
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use geocode_web_single::config::runtime::initialize as initialize_settings;
+use geocode_web_single::config::runtime::{
+    initialize as initialize_settings, initialize_desktop as initialize_desktop_settings,
+};
 #[cfg(windows)]
 use geocode_web_single::utils;
 use geocode_web_single::{
@@ -173,7 +175,7 @@ async fn complete_setup(
     let env = read_env_json(&setup_dir).map_err(|error| error.to_string())?;
     passkey::check_config(&env)?;
 
-    initialize_settings(&env, SERVER_ADDR)?;
+    initialize_desktop_settings(&env, SERVER_ADDR, WINDOW_URL)?;
     // JSON設定を反映してから、待受開始前にCSPを生成する。
     geocode_web_single::middleware::security::content_security_policy();
 
@@ -409,7 +411,8 @@ fn main() {
                 passkey::check_config(&env).map_err(|reason| {
                     tauri::Error::Anyhow(anyhow::anyhow!("パスキー設定エラー: {reason}"))
                 })?;
-                initialize_settings(&env, SERVER_ADDR).map_err(std::io::Error::other)?;
+                initialize_desktop_settings(&env, SERVER_ADDR, WINDOW_URL)
+                    .map_err(std::io::Error::other)?;
                 // JSON設定を反映してから、待受開始前にCSPを生成する。
                 geocode_web_single::middleware::security::content_security_policy();
 

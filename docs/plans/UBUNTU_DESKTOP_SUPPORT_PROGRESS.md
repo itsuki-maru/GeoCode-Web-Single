@@ -4,6 +4,8 @@
 
 実機で行う U5 の手順と記入欄は[Ubuntu Desktop 実機検証手順・チェックリスト](UBUNTU_DESKTOP_MANUAL_VERIFICATION.md)を参照する。
 
+U5 の実機検証では、v1.20.0 検証版の既定設定でログインできず、`secure_cookie` を文字列 `"false"` に変更するとログインできた。v1.21.0 の main 取り込み後の[ログイン不具合修正計画](UBUNTU_DESKTOP_LOGIN_FIX_PLAN.md)に原因と回帰試験をまとめた。修正版を実装し、Ubuntu 24.04 の隔離環境と Windows で検証した。末尾の L0～L4 に結果を記載する。修正版の Ubuntu Desktop 実機での受入は未完了。
+
 ## 進捗の概要
 
 | 段階 | 到達点 | 残る確認 |
@@ -133,3 +135,114 @@ Windows の Rust ジョブを残し、Ubuntu 24.04 用にビルド環境と組�
 - 共通で対象外の13件は性能計測2件、外部資料3件、基準画像の書き出し2件、PostgreSQL 連携1件、ブラウザの手動確認用2件、実行ファイルを指定する3件。この最後の3件は個別実行で成功した。Windows の残り3件はシンボリックリンク権限が必要な試験、実画面用フィクスチャ、個別実行で成功した独立ワーカー試験。
 - `git diff --check`、CI・リリース・共通アクションの YAML 構文、実装計画・進捗・文書索引の相対リンク、対象試験名と固定画像数を確認した。GitHub Actions 上での実行と開発用 Dockerfile 自体のビルドは未確認。
 - Ubuntu 24.04 の実機と GitHub Actions での結果は上表に含まない。初回の Linux 不合格2件は原因修正後に単独の試験群と全体の両方で成功した。
+
+## Ubuntu デスクトップのログイン修正（v1.21.0）
+
+[修正計画](UBUNTU_DESKTOP_LOGIN_FIX_PLAN.md)の各段階を以下に記録する。アプリの比較元は `ceeca86`。上の U0～U6 の件数・成果物は v1.20.0 の記録。試験では専用の設定と SQLite を使用し、実ユーザーの設定は変更しない。
+
+### L0　変更前の比較
+
+- Windows x64 の `ceeca86` のライブラリと起動コードを用い、設定先・WebView2 プロファイルの隔離、非表示化、試験操作の追加を行った検証用ランチャーで確認した。通常起動と `-s 127.0.0.1:3000` の両方で発行・更新・削除時の認証 Cookie 2本と HSTS は `"true"` ならあり、`"false"` ならなし。WebView2 でフォームから地図に入り、保護 API・更新・ログアウトは 200、失効後の認証確認・更新は 401、再ログイン後の認証確認は 200。
+- [認証 Cookie の結合試験](../../tests/desktop_auth_cookies.rs)を追加。Windows では変更前に通常起動相当、サーバー、ルーター単体の各2設定が成功した。
+
+- Ubuntu 24.04 コンテナの Xvfb で変更前の本体を初回設定・再起動し、同じ内蔵サーバーへ試験用の WebKitGTK ビューから接続。どちらも既定値で `POST /account/token` だけが 200、直後の `/external-site-url`・`/account/auth`・`/account/refresh` は 401。認証 Cookie と HSTS は有効だった。設定値を `"false"` にすると認証・更新・ログアウトまで 200、ログアウト後の認証と更新は 401。`-s 127.0.0.1:3000` は両設定で Cookie と HSTS が設定どおり。Linux 結合試験も変更前はデスクトップのアクセス用 Cookie に `Secure` が付いて失敗し、今回の不具合を検出できた。
+
+- WebKitGTK 2.52.6、libsoup 3.4.4、外部ネットワークなしで、認証を直しても画面が開けない別の問題を確認した。`"false"` で API が通っても、ログイン用 CSS は 200 の後に `Unable to preload CSS` となり、フォームが出なかった。試験用コピーで Google Fonts の `@import` だけを取り除き、同じバイナリでログインフォームから地図への遷移と `/account/auth` 200 を確認した。L2 ではこの依存も Ubuntu の通常起動に限定して取り除く。
+
+### L1　起動条件の分離
+
+[src/config/runtime.rs](../../src/config/runtime.rs) でデスクトップ専用の初期化を分け、[src/main.rs](../../src/main.rs) の初回設定直後と設定済み起動から実際の待受とメイン画面 URL を渡した。`-s` は従来の初期化経路を維持。未初期化、別アドレス・ポート、HTTPS、異なるホストやパスでは例外を適用しない。設定の保存・補完、許可オリジン、パスキーの検証順序は変更していない。
+
+- Windows と WSL Ubuntu 22.04 の両方で `cargo test --locked --lib http_auth_requires_the_packaged_linux_desktop_endpoints` が各1件成功。引数なしの Linux x86_64 GNU 向け本体だけが固定の待受・URL で例外を利用する。
+
+### L2　認証用 Cookie とログイン画面
+
+- [src/auth.rs](../../src/auth.rs) で `access_token` と `refresh_token` の発行・削除に同じ `Secure` 判定を使用。パスワード認証、TOTP・パスキー完了、更新、ログアウト、パスワード変更に伴う失効の呼び出し元を確認した。期限・パス・`HttpOnly`・`SameSite=Strict` は変更していない。`CONFIG.secure_cookie` は従来どおり検証し、HSTS、パスキーの一時 Cookie と公開地図の閲覧 Cookie には適用を継続する。
+- L0 の切り分けに基づく計画への追加として、[静的ファイル配信](../../src/handler/assets.rs)で同じ起動条件の PC 版ログイン CSS に限り、先頭の Open Sans 外部読み込みを省く。フォント指定は既存の代替書体を使用。Windows と `-s` はビルド済みの CSS をそのまま返す。Vite の生成形式が変わった時に検出できるよう実際の CSS の応答を結合試験に追加した。
+- `cargo fmt --check` と `git diff --check` に合格。実行試験の結果は L3 に記録する。
+
+### L3　自動試験
+
+- Windows x64 MSVC と WSL Ubuntu 22.04.5 x86_64（Rust 1.99.1）で `cargo fmt --check`、`cargo test --locked --offline --no-fail-fast --test desktop_auth_cookies --test account_security --test password_login_policy --test handler_sqlite --test passkeys --test security_headers -- --test-threads=1` が成功。両 OS とも6群38件。子プロセスの6ケースは親の1件として集計した。
+- 新規試験は起動条件3種類 × 設定2値を別プロセスで検査した。設定と逆の環境変数、WebKitGTK を名乗るヘッダー、同じ Host・Origin、転送ヘッダーを使っても `-s` の挙動は設定どおり。認証 Cookie 2本の発行・更新・削除と失効、誤パスワード、TOTP 完了前、HSTS、パスキーの一時 Cookie、公開ライブ地図の閲覧 Cookie、保存値と環境変数の保持、ログイン CSS の配信内容を確認した。
+- [Ubuntu 起動試験](../../tests/ubuntu-desktop-smoke.py)に[WebKitGTK の試験用ビュー](../../tests/ubuntu-webkit-login.py)を追加した。Ubuntu 24.04 コンテナで Xvfb・外部通信遮断・一般ユーザー・一時 HOME を使用。デバッグ版は読み取り専用で同じフロント資材を渡した。本体の初回設定後と通常再起動後の両方で保存値は `"true"`、認証 Cookie は `Secure` なし、HSTS はあり。同じ待受の `-s` に切り替えると `Secure` と HSTS はともにあり。ローカル地図管理画面のファイル選択・取消と HTTP 非起動も成功。
+- 試験用ビューは本体の `http://localhost:3000` を開き、Cookie の手動転送なしでログイン、外部サイト設定、認証確認、更新、再確認、ログアウトが順に 200。失効後の認証確認と更新は 401。続いて `/index` のフォームを送信して地図画面へ遷移し、認証確認が 200 となった。
+
+#### 全体試験と再実行
+
+両 OS とも `cargo test --locked --offline --no-fail-fast -j 5 -- --test-threads=1` を実行した。集計は各テスト実行ファイルの最終結果と Doc-tests に基づき、親が起動した子プロセスは重複計上していない。対象を絞った38件も全体件数に含む。
+
+| 環境 | 成功 | 失敗 | ignored |
+| --- | ---: | ---: | ---: |
+| Windows x64 MSVC 全体 | 1,029 | 0 | 16 |
+| WSL Ubuntu 22.04.5 全体・初回 | 1,005 | 2 | 14 |
+| 同 Ubuntu、失敗を含む2群のみ再実行 | 13 | 0 | 1 |
+
+- 初回は [answer_delete](../../tests/answer_delete.rs) の `delete_missing_snapshot_and_ambiguous_body_requires_fresh_confirmation` で削除後の本文に `missing-definition` が残った。[tile_manager](../../tests/tile_manager.rs) の `worker_cleanup_reaps_owned_processes_after_panic_and_timeout` は自分自身を子プロセスとして起動する箇所で `ENOENT`。後者は同じ出力先を使う配布バイナリ試験が並行して `tile_manager` を再ビルドしていた。この時点ではどちらも原因は未確定だった。
+- 別の Cargo 実行を終えた後、ソース変更なしで全体試験のコマンドに `--test answer_delete --test tile_manager` を追加して2群を再実行し、5件と8件が成功。さらに失敗した2件をそれぞれ同じ試験バイナリの `--exact` で5回ずつ再実行し、いずれも5回成功した。この再実行では初回の失敗は再現せず、Ubuntu 全体を通した2回目の実行はしていない。認証関連の失敗は両 OS ともなし。
+
+#### 初回失敗2件の原因調査（2027-01-02）
+
+**2件ともログイン修正前の `ceeca86` と修正後で同じ条件により再現した。** WSL Ubuntu 22.04.5 の隔離コピーを使い、Rust の実装差分を `src/auth.rs`、`src/config/runtime.rs`、`src/handler/assets.rs`、`src/main.rs` の4ファイルに限定した。各テストの元のコード、共通処理、ビルド定義、依存バージョンは同一。以下の計測と対照実験だけに使ったコードは、配布物やリポジトリのテストに含めていない。
+
+##### 1. 回答削除後に `missing-definition` が残る
+
+[試験の `submit`](../../tests/answer_delete.rs#L174-L188) は POST 後に `ORDER BY create_at DESC, id DESC LIMIT 1` で投稿した回答の ID を推定する。投稿時刻は[マーカー](../../src/handler/marker_forms.rs#L717)と[図形](../../src/handler/marker_forms.rs#L928)のどちらも `Utc::now()` を使う。時計が戻ると、直前の既存回答が新しい投稿より上位になり、その既存 ID を DELETE に渡してしまう。指定どおりの削除が成功しても、新しい投稿は本文に残るため [529行目](../../tests/answer_delete.rs#L529)で失敗する。
+
+- 元の修正後バイナリで該当1件を100回繰り返すと全件成功した。初回全体試験の所要時間から推定した回答削除試験の時間帯付近では、WSL の `systemd-resolved` が 07:26:49.624（JST）に時計変更を記録。前後の journal の実時刻と単調時計の差から、時計が約616 ms戻っていたことを確認した。
+- 比較試験では一時 SQLite 内の最後の投稿時刻だけを調整した。さらに OS の時刻も DB の時刻も操作せず、実際の WSL の時計補正を挟むよう投稿を待機させた。このとき新しい投稿は直前の回答より約351 ms古い時刻になった。投稿前後の ID 集合の差で検出した追加行と時刻順で取得した行が異なり、削除後も追加行が1件残った。
+
+| 最終投稿の時刻条件 | 現行テストの時刻順で ID を取得 | 対照実験で新規 ID を差分取得 |
+| --- | --- | --- |
+| 直前より5 ms後、または同時刻 | 各4件成功 | 未実施 |
+| 直前より5 ms前、または616 ms前 | 各4件で同じ失敗 | 各4件成功 |
+| 実際の時計補正をまたぐ | 4件で同じ失敗 | 4件成功 |
+
+各条件の4件は、変更前後 × マーカー・図形。初回の DB はメモリ上で、各投稿時刻と選択 ID の記録が残っていないため、初回も同じ時刻逆転だった可能性が高いと判断する。[実際の削除画面](../../src_frontend/frontend/src/components/map-object/AnswerDeleteModal.vue#L126-L128)は選択した `answer.id` を渡し、[削除処理](../../src/handler/marker_forms/answer_edit.rs#L910-L930)は指定 ID と revision を検査する。今回の誤選択はテスト側で起きた。また、試験は Cookie を手動設定し、変更したログイン画面・Cookie 発行経路を通らない。
+
+**再発防止案**　この試験の `submit` で対象に紐づく ID の投稿前後の差を取り、新規 ID が1件であることを確認して使う。待ち時間や再試行に依存せず、本文検査を維持できる。
+
+##### 2. ワーカー終了試験の `ENOENT`
+
+[テスト](../../tests/tile_manager.rs#L516-L537)は `current_exe()` が返した自分自身のパスを使って試験用の子プロセスを起動する。失敗したのは `spawn()` で、子プロセスの追跡や終了処理に入る前だった。
+
+- 初回は全体試験の実行中に、同じ Cargo 出力先で[配布バイナリの検証](../../scripts/verify-ubuntu-binary.sh#L48-L51)を並行実行した。両ログの `tile_manager` は同じ `target/debug/deps/tile_manager-0bb5d30e2178e5c8`。配布物の検証でも Cargo がこのテストを再ビルドした。
+- ソースを変えずに `cargo test -vv` を再実行すると、Cargo は ``the file `capabilities` is missing`` と再ビルド理由を報告した。既存の [Tauri ビルド](../../build.rs#L264)で `cargo:rerun-if-changed=capabilities` が出力される一方、このディレクトリは存在しない。再ビルドだけなら正常に終了する。
+- 再現試験では同じ出力先への `cargo test --locked --offline -j 2 --test tile_manager --no-run` と既存のテスト実行を重ねた。実行中の inode は `2115567`、同じパスのファイルは `2114771` に変わり、`/proc/<pid>/exe` のリンク先に `(deleted)` が付いた。ビルドは成功し、テストは初回と同じ537行目で `NotFound`、OS エラー2となった。
+- 修正前後とも、同じ内容のファイルを別 inode で置換するだけで同じ失敗を再現。置換しない対照では両方とも成功した。初回の inode 記録はないが、時系列、同じ出力先、実際の再ビルドでの再現が一致しており、原因は並行実行による置換と判断する。
+
+**再発防止策**　[既存 CI](../../.github/workflows/ci.yml#L273-L279)と同様に全体試験の終了を待って配布物試験を行う。並行する場合はビルド開始時点から `CARGO_TARGET_DIR` を分離する。`--test-threads=1` は別の Cargo プロセスのビルドを直列化しない。
+
+**調査後の再確認**　修正後の元のテストに対して `cargo test --locked --offline -j 5 --no-fail-fast --test answer_delete --test tile_manager -- --test-threads=1` をほかのビルドと重ねず実行し、5件・8件成功、失敗0件、既定の除外1件。今回の調査によるアプリ本体、テスト、CI、配布物の変更はない。
+
+### L4　配布候補と受入状況
+
+#### 起動モード別の比較
+
+| 環境 | 修正後の確認結果 |
+| --- | --- |
+| Windows デスクトップ、WebView2 | L0 と同じ隔離ランチャーで修正後のデバッグ用ライブラリと起動コードを検証。フォームから地図へ遷移し、保護 API・更新・ログアウトは 200、失効後の認証と更新は 401、再ログイン後は 200。発行・更新・削除時の `Secure` と HSTS は保存設定2値とも変更前と一致。Windows インストーラーは未検証 |
+| Windows `-s 127.0.0.1:3000` | `"true"` なら `Secure` と HSTS は両方あり、`"false"` なら両方なし。修正前と一致 |
+| Ubuntu 24.04、配布候補のデスクトップ | 外部通信を遮断したコンテナで `dpkg -i` 後、Xvfb と一般ユーザーで実行。GTK 3.24.41、WebKitGTK 2.52.6、libsoup 3.4.4。空の HOME で初回設定・再起動し、L3 の WebKitGTK 認証・フォーム・管理画面の試験に合格。保存設定は `"true"` のまま、認証 Cookie のみ `Secure` なし、HSTS あり |
+| Ubuntu 24.04、配布候補の `-s 127.0.0.1:3000` | 本体終了後、同じ HOME・待受で `Secure` と HSTS が両方あり、Ctrl+C で終了。保存値2種の比較は L3 の結合試験でも実施 |
+
+- v1.20.0 で試験用アカウントを作成し、v1.21.0 に上書き導入。設定 JSON の SHA-256 は一致し、本体 DB は同じファイル（デバイス番号・inode）を保持した。更新後は **Tauri 本体のウィンドウ** にキー入力してログイン。ログイン前の 401 と区別し、`/account/token`・`/external-site-url`・`/account/auth` の各 200 と地図画面の資材読み込みを確認した。
+- [Ubuntu バイナリ検証スクリプト](../../scripts/verify-ubuntu-binary.sh)は WSL の release 実行ファイルで6件成功。パッケージを導入した Ubuntu 24.04 でも依存ライブラリの解決、デスクトップエントリ、地図生成3系列の認定を確認した。
+- 導入したバイナリの CLI でモナコ PBF を取り込み、背景登録、58枚の事前生成、同条件で58枚再利用・再描画0枚を確認した。元資料を退避して `-s` で既存タイルは `HIT`、新規は `MISS → HIT`、再起動後も `HIT`。全4回とも 200 でキャッシュの PNG と一致した。
+- 本体を起動し、同一オリジンの試験用 WebKitGTK ビューからオフラインでログイン。既定の背景登録では日本周辺に移動が制限されるため、試験用の「モナコ検証」だけ管理 API で「海外の地図も表示する」を有効にした。地図画面でこの背景を選択して `43.739,7.423` を検索し、ズーム14～17のタイル読み込みとズーム17の対象地点付近で単色でない画像を確認。本体再起動後も成功した。[実機手順書](UBUNTU_DESKTOP_MANUAL_VERIFICATION.md)の F に管理画面での設定を追記した。アプリの背景登録の既定値は変更していない。
+
+#### v1.21.0 実機検証用の成果物
+
+`ceeca86` に今回の変更を加え、WSL Ubuntu 22.04.5 で `x86_64-unknown-linux-gnu` 用にビルドした。保存先は `target/ubuntu-verification/v1.21.0-login/`。旧検証版はそのまま保持している。
+
+| 対象 | SHA-256 または識別子 |
+| --- | --- |
+| `GeoCode-Web-SingleBin_1.21.0_ubuntu-24.04_amd64_login-verification.zip` | `065d3fb4e16eeccee0ce5608fdf7d8593e0b25172968c8f8ec98277929f6a183` |
+| `GeoCode-Web-SingleBin_1.21.0_amd64.deb` | `f23f6c43b6add156c093e11b05c4a0ab0649de7b51651cedaf5d4d0d35275e23` |
+| 導入後の `/usr/bin/geocode_web_single` | `3ebdf23fe45b111585da75b85f8c929b7cfa3350c502467a1437dce075e3ccb4` |
+| `app_build_id` | `e77f644f10aa9c7b63a477cc7c0eb692552e391a0c6883d72ff4343263bf4eea` |
+| モナコ PBF | `e43e2a4d0cddb9bf21794cb8f27e12bcc0941a3fa4d57d507b3dfd555cf10f80` |
+
+ZIP の CRC と展開結果を確認し、WSL でも `unzip` 後に `sha256sum -c checksums.txt` で手順書・パッケージ・PBF の3件がすべて一致した。`dpkg-deb` で `geo-code-web-single-bin 1.21.0 amd64` を確認した。ビルド時に Tauri がパッケージ情報を反映するため、実機照合には導入後の実行ファイルの値を使う。
+
+**残る受入は Ubuntu Desktop 24.04 amd64 実機。** [手順書](UBUNTU_DESKTOP_MANUAL_VERIFICATION.md)の A2・B1・B2 で更新と既定設定での認証を確認する。暫定回避で変更した場合だけ、アプリと `-s` を終了して現行設定を退避し、`secure_cookie` だけを文字列 `"true"` に戻す。自動での設定変更は行わない。新規ユーザーでの初回設定、実時間での認証更新、実機の画面操作による取り込み・生成・表示と目視確認も残る。

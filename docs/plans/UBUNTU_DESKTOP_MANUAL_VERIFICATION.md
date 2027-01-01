@@ -15,6 +15,8 @@
 
 ### A1　試験環境を分ける
 
+**既存の試験機でログイン修正だけを再検証する場合**は、本体・地図管理・サーバーを終了して検証用の設定・DB・地図を一式退避する。A2・B1 で更新し、B2 を既存アカウントで行う。初回設定をやり直す必要はない。初回起動やモナコの枚数を検証するときは、以下の新規ユーザーで行う。
+
 - [ ] 検証専用の一般ユーザーで、通常のデスクトップセッションにログインした。最初は Wayland / X11 や GPU の設定を変更しない。
 - [ ] `~/.geocode-web-single` が未作成で、TCP 3000 が空いている。既存データがあれば削除・上書きせず、別の試験ユーザーを使う。パッケージの導入は端末全体に影響するため、既存版の有無も確認する。
 - [ ] 以下を端末の Bash で実行し、結果を末尾に記録した。以降、`sudo` はパッケージ操作だけに使う。
@@ -34,50 +36,59 @@ dpkg-query -W geo-code-web-single-bin
 
 ### A2　検証用パッケージの照合
 
-1. Ubuntu 側で `mkdir "$HOME/geocode-u5"` を実行する。作成済みの場合は以前の試験データを保管してから、空の作業場所を用意する。
-2. ビルドした PC の `target/ubuntu-verification/` から **`GeoCode-Web-SingleBin_1.20.0_amd64.deb` と `checksums.txt`** をこのフォルダーへコピーする。Git 管理外の検証用成果物。ソースや Rust・Node.js は実機での操作には不要。
-3. 次を実行する。`checksums.txt` には Windows 版も含まれるため、該当の1行だけ照合する。
+1. ビルドした PC の `target/ubuntu-verification/v1.21.0-login/` にある検証用 ZIP を Ubuntu のホームフォルダーへ展開する。旧試験フォルダーは上書きせず別の場所に保管する。ZIP と同名のフォルダーができた場合は、中の `geocode-u5` をホーム直下に置く。
+2. `~/geocode-u5/` に手順書、`GeoCode-Web-SingleBin_1.21.0_amd64.deb`、`checksums.txt`、`検証 地図/monaco-latest.osm.pbf` の4ファイルがあることを確認する。手順書に記入する前に次を実行する。実機にソースや開発環境を用意する必要はない。
 
 ```bash
 cd "$HOME/geocode-u5"
-deb=GeoCode-Web-SingleBin_1.20.0_amd64.deb
-grep -F "  ./$deb" checksums.txt | sha256sum -c -
+deb=GeoCode-Web-SingleBin_1.21.0_amd64.deb
+sha256sum -c checksums.txt
 sha256sum "./$deb"
 dpkg-deb -f "./$deb" Package Version Architecture
 ```
 
-- [ ] `OK` と表示され、パッケージ名が `geo-code-web-single-bin`、版が `1.20.0`、アーキテクチャが `amd64`。今回の更新候補の SHA-256 は `8a210725576346926b2b9fded0ebf6bdeea039cc71732cdd42d60444a5119386`。同名の初回候補と区別する。**不一致ならインストールを中止する**。別ビルドの検証時は対応するチェックサムを使う。
+- [ ] 手順書・パッケージ・PBF の3点がすべて `OK`。パッケージ名は `geo-code-web-single-bin`、版は `1.21.0`、アーキテクチャは `amd64`。このログイン修正候補の SHA-256 は `f23f6c43b6add156c093e11b05c4a0ab0649de7b51651cedaf5d4d0d35275e23`。**不一致ならインストールを中止する。**
 
 ## B　インストールと初回起動
 
 ### B1　導入と認定の確認
 
-A2 と同じ端末で実行する。導入と PBF 取得まではインターネット接続が必要。`curl` と `file` は検証用。ダウンロードするのは [Geofabrik のモナコ地域](https://download.geofabrik.de/europe/monaco/)の OpenStreetMap データ。地域抽出の内容は更新されるため、使用したファイルの照合値を残す。
+A2 と同じ端末で実行する。依存パッケージの取得にはインターネット接続を用意する。`curl` と `file` は検証用。検証用 PBF は [Geofabrik のモナコ地域](https://download.geofabrik.de/europe/monaco/)から取得済み（[© OpenStreetMap contributors、ODbL](https://www.openstreetmap.org/copyright)）。再取得は不要。
 
 ```bash
 sudo apt update
 sudo apt install "./$deb" curl file
-dpkg-query -W geo-code-web-single-bin libgtk-3-0t64 libwebkit2gtk-4.1-0
+dpkg-query -W geo-code-web-single-bin libgtk-3-0t64 libwebkit2gtk-4.1-0 libsoup-3.0-0
 sha256sum /usr/bin/geocode_web_single
 LC_ALL=C ldd /usr/bin/geocode_web_single | grep 'not found'
 geocode_web_single local-tiles build-info --json | tee build-info.json
-mkdir "検証 地図"
-curl -fLsS --proto '=https' -o "検証 地図/monaco-latest.osm.pbf" \
-  https://download.geofabrik.de/europe/monaco-latest.osm.pbf
 sha256sum "検証 地図/monaco-latest.osm.pbf"
 ```
 
-- [ ] `ldd` の `not found` は0行。今回の導入後の実行ファイルは SHA-256 `d7c9406a78a121fbb6be11d904619171d5e17050280890176f256bb388b4362a`。
-- [ ] `execution.target` が `x86_64-unknown-linux-gnu`。次の5項目がすべて `true`。違う場合は生成へ進まず、`build-info.json` とパッケージの照合結果を保存する。
+- [ ] `ldd` の `not found` は0行。導入後の実行ファイルの SHA-256 は `3ebdf23fe45b111585da75b85f8c929b7cfa3350c502467a1437dce075e3ccb4`。
+- [ ] `app_build_id` は `e77f644f10aa9c7b63a477cc7c0eb692552e391a0c6883d72ff4343263bf4eea`。`execution.target` は `x86_64-unknown-linux-gnu`。次の5項目がすべて `true`。違う場合は生成へ進まず、`build-info.json` とパッケージの照合結果を保存する。
   - `execution.verified`、`execution.standard.verified`、`execution.osm.verified`
   - `standard_generation_verified`、`osm_generation_verified`
-- [ ] `検証 地図/monaco-latest.osm.pbf` が取得できた。代わりに手元の PBF を使う場合は D・E・F の範囲、タイル座標、予定枚数、検索地点をすべてその地域に合わせる。
+- [ ] モナコ PBF の SHA-256 は `e43e2a4d0cddb9bf21794cb8f27e12bcc0941a3fa4d57d507b3dfd555cf10f80`。別の地域を使う場合は D・E・F の範囲、タイル座標、予定枚数、検索地点をその地域に合わせる。
 
-### B2　デスクトップから起動する
+### B2　デスクトップでログイン・更新・ログアウトを確認する
 
-1. アプリ一覧で「GeoCode-Web-SingleBin」を検索して開く。「初回セットアップ」で試験用の管理者名・パスワードを設定し、「セットアップを完了する」を押す。
-2. ログインできることと、画面の文字・ボタン・地図領域を確認する。終了して、端末から `geocode_web_single` で起動し直す。
-3. 初回設定が再表示されず、同じアカウントを使えることを確認して本体を終了する。
+**旧検証版で暫定対処をした場合**は、本体と `-s` を終了した状態で、現行設定をバックアップし、`~/.geocode-web-single/geocode-web-single.env.json` の `secure_cookie` だけを元の文字列 `"true"` に戻す。`"false"` のままでは既定設定での修正を確認できない。サーバー用に意図して `"false"` に設定した運用環境は変更せず、別の試験ユーザーを使う。
+
+1. アプリ一覧で「GeoCode-Web-SingleBin」を開く。新規ユーザーは「初回セットアップ」で試験用の管理者名・パスワードを設定する。更新試験を短くするには「アクセストークン（分）」を試験用に `1` にし、リフレッシュトークンは既定のまま「セットアップを完了する」を押す。
+2. 本体のログインフォームで認証し、地図画面まで進む。右上の「ログアウト」でフォームに戻り、再ログインする。本体を終了する。
+3. 端末で `geocode_web_single` を**引数なし**で起動する。初回設定が再表示されないことを確認する。ログイン済みならログアウトし、同じアカウントで再ログインする。
+4. アクセストークンの有効期間を過ぎてから（1分設定なら約90秒後）、地図データの再読み込みなど認証を伴う操作をする。端末ログで `POST /account/refresh` が 200、その後の保護 API も 200 でログインが維持されることを確認する。更新が発生しなければ未確認と記録する。
+5. 本体を一度終了し、外部ネットワークを切って起動する。ログインフォームが表示され、ログアウトと再ログインができることを確認する。外部背景の表示はこの時点の判定に含めない。本体を終了し、必要に応じて接続を元に戻す。
+
+- [ ] 初回設定直後または旧版からの更新後、通常再起動後、オフライン時の各結果を記録した。
+- [ ] `POST /account/token` 成功後、`GET /external-site-url` と `GET /account/auth` が 200。地図画面からログイン画面に戻されない。ログイン前の 401 とは区別した。
+- [ ] 更新とログアウト（`POST /account/token/disable`）が成功し、再ログインできた。
+- [ ] 次の確認で `secure_cookie = true` と表示された。設定全文やトークンは共有しない。
+
+```bash
+python3 -c 'import json,pathlib; print("secure_cookie =", json.loads((pathlib.Path.home()/".geocode-web-single/geocode-web-single.env.json").read_text())["secure_cookie"])'
+```
 
 ```bash
 ls -ld "$HOME/.geocode-web-single"
@@ -205,9 +216,11 @@ cmp b-first.png b-restart.png && echo 'B 再起動後も一致'
 
 ## F　本体でオフライン表示を確認する
 
-1. 元資料を退避し、外部接続を切ったままアプリ一覧から起動する。ログインして通常の地図を開く。
-2. 地図右上の背景一覧から **「モナコ検証」** を選ぶ。「住所・緯度経度」に **`43.739,7.423`** を入力して「検索」を押す。ここは **緯度、経度** の順。ズーム14を起点に16〜17まで拡大し、周辺へ移動する。
-3. 本体を正常終了し、もう一度起動して同じ背景・場所を表示する。試験後は外部接続を元の状態に戻す。
+1. 元資料を退避し、外部接続を切ったままアプリ一覧から本体を起動する。`-s` は起動しない。
+2. 本体を起動したまま、同じ PC のブラウザーで `http://localhost:3000/admin` を開き、試験用の管理者でログインする。「背景地図設定」→「登録済み背景地図」から**「モナコ検証」だけ**を「編集」し、**「海外の地図も表示する」** にチェックを入れて「保存」する。既定では地図の移動範囲が日本周辺に制限される。ブラウザーはログアウトして閉じる。
+3. 本体に戻り、ログインして通常の地図を開く。すでに開いている場合は、設定を反映するため本体を再起動する。
+4. 地図右上の背景一覧から **「モナコ検証」** を選ぶ。「住所・緯度経度」に **`43.739,7.423`** を入力して「検索」を押す。ここは **緯度、経度** の順。ズーム14を起点に16〜17まで拡大し、周辺へ移動する。
+5. 本体を正常終了し、もう一度起動して同じ背景・場所を表示する。試験後は外部接続を元の状態に戻す。
 
 - [ ] ローカル背景名が選択でき、道路・建物・地名等が対象地域で確認できた。未収録の地域や文字の出ない個々のタイルだけで判定しない。
 - [ ] 拡大・縮小・移動で描画が続き、白画面や操作不能がない。初期の外部背景がオフラインで読み込めない場合は、ローカル背景の結果と区別した。
@@ -235,9 +248,10 @@ mv -n ./monaco-held.osm.pbf "検証 地図/monaco-latest.osm.pbf"
 | 症状 | 最初に確認すること |
 | --- | --- |
 | アプリ一覧にない・起動しない | 端末で `geocode_web_single` を実行し、標準エラー、3000番ポート、未解決ライブラリ、表示方式と GPU を記録する。既定セッションでの結果を残してから、利用できれば別セッションでも比較する |
+| ログインできない・フォームが表示されない | B1 の版・実行ファイルのハッシュ、WebKitGTK の版、引数なしの起動か、オンライン・オフラインの差を確認する。端末にはログイン操作直後の API 名と HTTP ステータスだけを記録する。`-s` は同じ待受でも従来の Cookie 設定に従う |
 | 取り込み・背景登録を開始できない | 本体、`-s`、別の生成ジョブの終了を確認する。ロックファイルを手で削除しない |
 | 地物の取り込みが失敗する | 「履歴」の診断、入力の形式・版、空き容量、書き込み権限を確認する。CLI で同じ面地物の扱いにするには下の指定が必要 |
-| 予定枚数が違う・白い地図 | D の経度・緯度の順、F の緯度・経度の順、PBF の範囲、選択した背景名と描画世代を確認する。E の保存 PNG を直接開き、描画と画面表示を切り分ける |
+| 予定枚数が違う・白い地図 | D の経度・緯度の順、F の「海外の地図も表示する」と緯度・経度の順、PBF の範囲、選択した背景名と描画世代を確認する。E の保存 PNG を直接開き、描画と画面表示を切り分ける |
 | B 初回も `HIT`、または 200 以外 | 既存 PNG の有無と URL を再確認する。`410` なら旧世代、`503` なら認定状態・生成待ち・上限を確認する。HTTP ステータスと起動端末のログを記録する |
 
 GUI で取り込みができなかった場合は、処理の終了を待ち、同じ条件を端末で試せる。成功済みの地図を再度取り込む必要はない。CLI の既定は不正な面で停止する。下の `--invalid-areas skip-feature` は管理画面の既定に合わせる指定で、除外された面は描画されない。CLI の成功は GUI 試験の結果と分ける。
@@ -259,6 +273,7 @@ A〜F で該当する確認項目をすべて満たせば、この範囲を合�
 | 日時・担当・新規導入 / 更新 | |
 | OS、カーネル、CPU、メモリ、GPU、Wayland / X11、GTK、WebKitGTK | |
 | パッケージ版、.deb と実行ファイルの SHA-256、3系列の認定 | |
+| B2　初回 / 更新後・再起動・オフライン、認証更新・ログアウト・再ログイン、設定値と HTTP ステータス | |
 | PBF の取得日と SHA-256、対象地域、入力資料の種類 | |
 | 取り込みジョブ ID、地物数・除外数、所要時間、完成 DB の容量 | |
 | データセット ID、描画世代 ID、背景名・相対 URL | |

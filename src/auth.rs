@@ -86,8 +86,17 @@ pub fn refresh_access_token(
     })
 }
 
+// WebKitGTK の例外はログイン用の2本に限定し、削除時も発行時と同じ属性を使う。
+fn auth_cookie_secure_attribute() -> &'static str {
+    if CONFIG.secure_cookie && !crate::config::runtime::is_webkitgtk_desktop() {
+        " Secure;"
+    } else {
+        ""
+    }
+}
+
 fn build_cookie_strings(access_token: &str, refresh_token: &str) -> (String, String) {
-    let secure = if CONFIG.secure_cookie { " Secure;" } else { "" };
+    let secure = auth_cookie_secure_attribute();
     let access_token_cookie = format!(
         "access_token={};{} HttpOnly; SameSite=Strict; max-age={}; Path=/",
         access_token,
@@ -144,7 +153,7 @@ pub fn build_clear_auth_cookie_response() -> Result<Response<axum::body::Body>, 
 pub fn with_cleared_auth_cookies(
     mut response: Response<axum::body::Body>,
 ) -> Result<Response<axum::body::Body>, AppError> {
-    let secure = if CONFIG.secure_cookie { " Secure;" } else { "" };
+    let secure = auth_cookie_secure_attribute();
     let access_cookie = format!(
         "access_token=;{} HttpOnly; SameSite=Strict; Max-Age=0; Path=/",
         secure
