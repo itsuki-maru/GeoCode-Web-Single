@@ -65,6 +65,10 @@ export function installViewerPage(kind: "glb" | "spz", filename: string, open: O
       );
     }
   }
+  if (window.parent !== window) {
+    document.documentElement.dataset.mode = location.hash === "#desktop" ? "desktop" : "mobile";
+    element("close").classList.add("compact-modal-close");
+  }
   element("close").onclick = () => stop();
   element("retry").onclick = start;
   window.addEventListener("keydown", (event) => {

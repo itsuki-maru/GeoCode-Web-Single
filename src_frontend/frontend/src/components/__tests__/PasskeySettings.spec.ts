@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PasskeySettings from "../../../../template-scripts/src/auth/PasskeySettings.vue";
@@ -29,6 +29,7 @@ vi.mock(import("../../../../template-scripts/src/auth/passkey"), async (importOr
 }));
 
 enableAutoUnmount(afterEach);
+const headerClose = "header button.close-button";
 const proof = { flow_id: "flow", credential: { id: "key" } };
 let auth: ReturnType<typeof useAuthStore>;
 beforeEach(() => {
@@ -66,6 +67,11 @@ async function settings(allowed: boolean, count: number) {
   return wrapper;
 }
 
+function expectOnlyCompactClose(wrapper: VueWrapper) {
+  expect(wrapper.get(headerClose).classes()).toContain("compact-modal-close");
+  expect(wrapper.findAll(".compact-modal-close")).toHaveLength(1);
+}
+
 async function submitRegistration() {
   const wrapper = await settings(true, 1);
   await wrapper.get(".add-button").trigger("click");
@@ -76,12 +82,23 @@ async function submitRegistration() {
 }
 
 describe("共通のパスキー設定", () => {
-  it("「閉じる」で親のユーザー設定に戻る", async () => {
+  it("PC版の一覧では見出しの「閉じる」だけを小さくし、親のユーザー設定に戻る", async () => {
     const wrapper = await settings(true, 1);
-    const close = wrapper.get(".buttons button");
+    await wrapper.setProps({ compactClose: true });
+    const close = wrapper.get(headerClose);
     expect(close.text()).toBe("閉じる");
+    expectOnlyCompactClose(wrapper);
+    expect(wrapper.find(".buttons").exists()).toBe(false);
     await close.trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
+  });
+
+  it("モバイルでも一覧と本人確認の「閉じる」だけを小さくする", async () => {
+    const wrapper = await settings(true, 1);
+    await wrapper.setProps({ mobile: true, compactClose: true });
+    expectOnlyCompactClose(wrapper);
+    await wrapper.get(".add-button").trigger("click");
+    expectOnlyCompactClose(wrapper);
   });
 
   it.each([
@@ -91,11 +108,15 @@ describe("共通のパスキー設定", () => {
     { action: "パスワードログインの許可", selector: '[role="switch"]', allowed: false },
   ])("$action を「閉じる」と変更せずに一覧に戻る", async ({ selector, allowed }) => {
     const wrapper = await settings(allowed, 1);
+    await wrapper.setProps({ compactClose: true });
     await wrapper.get(selector).trigger("click");
-    const close = wrapper.get("form .buttons button[type=button]");
+    const close = wrapper.get(headerClose);
     expect(close.text()).toBe("閉じる");
+    expectOnlyCompactClose(wrapper);
+    expect(wrapper.find("form .close-button").exists()).toBe(false);
     await close.trigger("click");
     expect(wrapper.find("form").exists()).toBe(false);
+    expectOnlyCompactClose(wrapper);
     expect(wrapper.get("li").text()).toContain("端末0");
     expect(wrapper.get('[role="switch"]').attributes("aria-checked")).toBe(String(allowed));
     expect(wrapper.emitted("close")).toBeUndefined();
@@ -183,7 +204,7 @@ describe("共通のパスキー設定", () => {
           }
           expect(wrapper.text()).toContain("認証更新中");
           await wrapper.get("form").trigger("submit");
-          if (outcome === "閉じる") await wrapper.get("form .close-button").trigger("click");
+          if (outcome === "閉じる") await wrapper.get(headerClose).trigger("click");
           if (outcome === "利用者変更") auth.setAccount("second");
           if (outcome === "画面終了") wrapper.unmount();
           if (outcome === "時間切れ") await vi.advanceTimersByTimeAsync(10_000);
@@ -226,7 +247,7 @@ describe("共通のパスキー設定", () => {
     const start = Promise.withResolvers<{ data: unknown }>();
     mocks.post.mockResolvedValueOnce({ data: {} }).mockReturnValueOnce(start.promise);
     const wrapper = await submitRegistration();
-    await wrapper.get("form .close-button").trigger("click");
+    await wrapper.get(headerClose).trigger("click");
     await wrapper.get(".add-button").trigger("click");
     start.resolve({ data: {} });
     await flushPromises();
@@ -242,7 +263,9 @@ describe("共通のパスキー設定", () => {
       .mockResolvedValueOnce({ data: {} })
       .mockReturnValueOnce(finish.promise);
     const wrapper = await submitRegistration();
-    expect(wrapper.get("form .close-button").attributes("disabled")).toBeDefined();
+    await wrapper.setProps({ compactClose: true });
+    expectOnlyCompactClose(wrapper);
+    expect(wrapper.get(headerClose).attributes("disabled")).toBeDefined();
     await wrapper.get("form").trigger("submit");
     finish.reject(new Error("offline"));
     await flushPromises();
@@ -334,7 +357,7 @@ describe("共通のパスキー設定", () => {
       [expect.stringContaining("認証が完了しませんでした")],
     ]);
     expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-    await wrapper.get("form .close-button").trigger("click");
+    await wrapper.get(headerClose).trigger("click");
     expect(wrapper.get('[role="switch"]').attributes("aria-checked")).toBe("true");
     expect(wrapper.get('[role="switch"]').text()).toBe("許可");
   });
@@ -357,7 +380,7 @@ describe("共通のパスキー設定", () => {
         expect(mocks.put).not.toHaveBeenCalled();
         expect(wrapper.text()).toContain("認証更新中");
         if (outcome === "閉じる") {
-          await wrapper.get("form .close-button").trigger("click");
+          await wrapper.get(headerClose).trigger("click");
           await flushPromises();
           expect(wrapper.find("form").exists()).toBe(false);
           expect(auth.isTokenRotationPending).toBe(false);
@@ -492,8 +515,11 @@ describe("共通のパスキー設定", () => {
 
   it("削除後に一覧を取得できない場合は両方の結果を一度に通知し、再読み込みできる", async () => {
     const wrapper = await settings(false, 2);
+    await wrapper.setProps({ compactClose: true });
+    expectOnlyCompactClose(wrapper);
     mocks.get.mockRejectedValueOnce(new Error("offline"));
     await wrapper.get("li button").trigger("click");
+    expectOnlyCompactClose(wrapper);
     await wrapper.get("form").trigger("submit");
     await flushPromises();
     expect(wrapper.emitted("message")).toEqual([
@@ -501,8 +527,11 @@ describe("共通のパスキー設定", () => {
     ]);
     const retry = wrapper.get(".buttons button");
     expect(retry.text()).toBe("再読み込み");
+    expect(wrapper.get(headerClose).text()).toBe("閉じる");
+    expectOnlyCompactClose(wrapper);
     await retry.trigger("click");
     await flushPromises();
+    expectOnlyCompactClose(wrapper);
     expect(wrapper.find('[role="switch"]').exists()).toBe(true);
     expect(wrapper.emitted("message")).toHaveLength(1);
   });

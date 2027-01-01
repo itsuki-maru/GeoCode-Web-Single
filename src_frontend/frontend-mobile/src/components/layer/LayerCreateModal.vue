@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import "../../../../template-scripts/src/common/modal-input-row.css";
 import { ref } from "vue";
 import { AxiosError } from "axios";
 import TileOverlayChoices from "./TileOverlayChoices.vue";
 import BaseModal from "@/components/common/BaseModal.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import { useLayersStore } from "@/stores/layers";
 import { addLayerUrl } from "@/router/urls";
 import apiClient from "@/axiosClient";
@@ -69,7 +71,13 @@ const layerAdd = async (): Promise<void> => {
 
 <template>
   <BaseModal :isOpen="isOpen" @close="!tilesSaving && emit('close')">
-    <h2 class="modal-h2">新規レイヤ作成</h2>
+    <ModalHeader
+      mobile
+      inline-when-fits
+      title="新規レイヤ作成"
+      :close-disabled="tilesSaving"
+      @close="emit('close')"
+    />
     <div class="layer-type" role="radiogroup" aria-label="レイヤの種類">
       <label
         ><input
@@ -88,82 +96,40 @@ const layerAdd = async (): Promise<void> => {
         />重ね合わせタイル</label
       >
     </div>
-    <div v-if="mode === 'tiles'">
-      <TileOverlayChoices
-        v-if="isOpen"
-        @busy="tilesSaving = $event"
-        @changed="emit('tilesChanged', $event)"
-        @loginRedirect="emit('loginRedirect')"
+    <div v-if="mode === 'group'" class="modal-input-row">
+      <input
+        type="text"
+        maxlength="15"
+        title="設定できるレイヤ名は15文字以内です。"
+        placeholder="レイヤ名（15字以内）"
+        class="input-textbox"
+        required
+        v-model="newLayerName"
       />
-      <button
-        class="tile-close-button"
-        type="button"
-        :disabled="tilesSaving"
-        @click="emit('close')"
-      >
-        閉じる
-      </button>
+      <button type="button" class="btn-standard" @click="layerAdd()">追加</button>
     </div>
-    <div v-else class="setting-contents">
-      <div class="init-latlng-zone">
-        <div class="latitude-zone">
-          <input
-            type="text"
-            maxlength="15"
-            title="設定できるレイヤ名は15文字以内です。"
-            placeholder="レイヤ名称（15字以内）"
-            class="input-textbox"
-            required
-            v-model="newLayerName"
-          />
-        </div>
-        <div class="btn-zone">
-          <button @click="emit('close')" class="btn-standard">閉じる</button>
-          <button @click="layerAdd()" class="btn-standard">追加</button>
-        </div>
-      </div>
-    </div>
+    <TileOverlayChoices
+      v-else-if="isOpen"
+      @busy="tilesSaving = $event"
+      @changed="emit('tilesChanged', $event)"
+      @loginRedirect="emit('loginRedirect')"
+    />
   </BaseModal>
 </template>
 
 <style scoped>
-.tile-close-button {
-  margin-top: 20px;
-}
 .layer-type {
   display: flex;
   justify-content: center;
   align-items: center;
   flex-wrap: wrap;
   gap: 16px;
-  margin: 16px 0;
+  margin-bottom: 16px;
 }
 .layer-type label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
-}
-
-.setting-contents {
-  text-align: center;
-}
-
-.input-textbox {
-  font-size: 24px;
-  width: 90%;
-  height: 40px;
-  text-align: center;
-  border-radius: 5px;
-}
-
-.btn-zone {
-  margin-top: 20px;
-  display: flex;
-  justify-content: space-between;
 }
 
 .btn-standard {

@@ -21,7 +21,7 @@ const render = (props = {}) =>
     props: { isOpen: true, imageFilename: "photo.png", imageId: "image-7", ...props },
   });
 async function confirmDelete(wrapper: ReturnType<typeof render>) {
-  await wrapper.get(".preview-content button").trigger("click");
+  await wrapper.get(".preview-content .btn-zone button").trigger("click");
   expect(wrapper.getComponent(Confirm).props("isOpen")).toBe(true);
   await wrapper
     .getComponent(Confirm)
@@ -50,8 +50,12 @@ describe("画像プレビューのパン・ズーム", () => {
     { name: "マーカー", props: marker, video: "/static/images/clip.MP4" },
     { name: "ファイル一覧", props: {}, video: "clip.MP4" },
   ];
-  async function loadImage(wrapper: ReturnType<typeof render>) {
+  async function loadImage(wrapper: ReturnType<typeof render>, width = 1920, height = 1080) {
     const image = wrapper.get("img");
+    Object.defineProperties(image.element, {
+      naturalWidth: { value: width },
+      naturalHeight: { value: height },
+    });
     const instance = {
       zoomWithWheel: vi.fn(),
       getPan: vi.fn(() => ({ x: 120, y: -50 })),
@@ -68,7 +72,7 @@ describe("画像プレビューのパン・ズーム", () => {
     );
 
   it.each(previews)(
-    "$name の画像を1〜5倍でズームでき、再表示しても操作が重複しない",
+    "$name の画像を1〜10倍でズームでき、再表示しても操作が重複しない",
     async ({ props }) => {
       const wrapper = render(props);
       expect(deps.panzoom).not.toHaveBeenCalled();
@@ -76,7 +80,7 @@ describe("画像プレビューのパン・ズーム", () => {
       expect(first.image.draggable).toBe(false);
       expect(deps.panzoom).toHaveBeenCalledExactlyOnceWith(
         first.image,
-        expect.objectContaining({ contain: "outside", minScale: 1, maxScale: 5 }),
+        expect.objectContaining({ contain: "outside", minScale: 1, maxScale: 10 }),
       );
       wheel(first.image);
       expect(first.zoomWithWheel).toHaveBeenCalledExactlyOnceWith(expect.any(WheelEvent));
@@ -110,12 +114,14 @@ describe("画像プレビューのパン・ズーム", () => {
     expect(preview.pan).toHaveBeenCalledOnce();
   });
 
-  it("画像の切り替えとモーダルの破棄で操作を解除する", async () => {
+  it("画像を切り替えると縦横比を更新し、前の画像の操作を解除する", async () => {
     const wrapper = render(marker);
-    const first = await loadImage(wrapper);
+    const first = await loadImage(wrapper, 2560, 1440);
+    expect(first.image.style.getPropertyValue("--image-ratio")).toBe(String(16 / 9));
     await wrapper.setProps({ imageFilename: "/static/images/next.png" });
     expect(first.destroy).toHaveBeenCalledOnce();
-    const second = await loadImage(wrapper);
+    const second = await loadImage(wrapper, 1440, 2560);
+    expect(second.image.style.getPropertyValue("--image-ratio")).toBe(String(9 / 16));
     wheel(second.image);
     expect(first.zoomWithWheel).not.toHaveBeenCalled();
     expect(second.zoomWithWheel).toHaveBeenCalledOnce();
@@ -151,9 +157,12 @@ describe("画像プレビューのパン・ズーム", () => {
     const wrapper = render();
     const preview = await loadImage(wrapper);
     wheel(preview.image);
-    const buttons = wrapper.findAll(".preview-content button");
-    expect(buttons.map((button) => button.text())).toEqual(["削除", "閉じる"]);
-    await buttons[0]!.trigger("click");
+    const close = wrapper.get(".preview-header button.compact-modal-close");
+    expect(close.text()).toBe("閉じる");
+    expect(wrapper.get(".preview-content .btn-zone").text()).toBe("削除");
+    const remove = wrapper.get(".preview-content .btn-zone button");
+    expect(remove.classes()).not.toContain("compact-modal-close");
+    await remove.trigger("click");
     const confirm = wrapper.getComponent(Confirm);
     expect(confirm.props("isOpen")).toBe(true);
     expect(deps.remove).not.toHaveBeenCalled();
@@ -165,7 +174,7 @@ describe("画像プレビューのパン・ズーム", () => {
     expect(wrapper.emitted("close")).toBeUndefined();
     expect(preview.destroy).not.toHaveBeenCalled();
 
-    await buttons[1]!.trigger("click");
+    await close.trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
     expect(deps.remove).not.toHaveBeenCalled();
   });
@@ -175,6 +184,7 @@ describe("media preview and deletion", () => {
   it("offers no destructive controls for a read-only preview", () => {
     const wrapper = render({ readOnly: true, imageFilename: "/public/photo.png" });
     expect(wrapper.get("img").attributes("src")).toBe("https://media.test/public/photo.png");
+    expect(wrapper.find(".preview-header").exists()).toBe(false);
     expect(wrapper.find(".preview-content button").exists()).toBe(false);
     expect(deps.remove).not.toHaveBeenCalled();
   });

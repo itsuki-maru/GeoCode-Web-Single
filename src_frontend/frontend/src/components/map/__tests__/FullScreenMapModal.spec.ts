@@ -2,6 +2,7 @@ import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import FullScreenMapModal from "../FullScreenMapModal.vue";
+import modalSource from "../FullScreenMapModal.vue?raw";
 import { refreshForMap } from "@/axiosClient";
 import { shareSnapshotFixture } from "../../share/__tests__/share-snapshot-fixture";
 
@@ -25,6 +26,28 @@ const previewRequest = {
 
 const spzRequest = { type: "openSpzViewer", filename: "01913080-e977-7abc-8def-0123456789ab.spz" };
 const glbRequest = { type: "openGlbViewer", filename: "01913080-e977-7abc-8def-0123456789ab.glb" };
+
+it("地図は表示領域全体を使い、小型の「閉じる」は地図の左下に残す", () => {
+  const style = document.createElement("style");
+  style.textContent = modalSource.match(/<style scoped>([\s\S]*?)<\/style>/)![1];
+  document.head.append(style);
+  try {
+    wrapper = mount(FullScreenMapModal, { props: { isOpen: true }, attachTo: document.body });
+    const overlay = wrapper.get(".overlay-fullscreen-map");
+    expect(getComputedStyle(overlay.element).height).toBe("100dvh");
+    const frame = getComputedStyle(overlay.get('iframe[title="全画面地図"]').element);
+    expect(frame.width).toBe("100%");
+    expect(frame.height).toBe("100%");
+    const close = overlay.get("button.compact-modal-close");
+    expect(close.text()).toBe("閉じる");
+    const button = getComputedStyle(close.element);
+    expect(button.position).toBe("fixed");
+    expect(button.left).toBe("2%");
+    expect(button.bottom).toBe("5%");
+  } finally {
+    style.remove();
+  }
+});
 
 it.each([
   [spzRequest, "previewSpz", glbRequest.filename],

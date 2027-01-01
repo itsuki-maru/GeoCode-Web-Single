@@ -11,11 +11,24 @@
   flex-direction: column;
 }
 .advanced-map-search.has-analysis .attribute-header {
+  --header-padding-block: 18px;
+  --header-padding-inline: 24px;
   flex-shrink: 0;
   flex-wrap: nowrap;
-  padding: 18px 24px;
+  padding: var(--header-padding-block) var(--header-padding-inline);
   border-bottom: 1px solid #ccc;
   gap: 12px;
+}
+/* 外枠の線1pxを含めて上端・右端から16pxにそろえる。 */
+.advanced-map-search.has-analysis
+  .attribute-header
+  > :is(.compact-modal-action, .compact-modal-close) {
+  align-self: start;
+  position: relative;
+  top: calc(15px - var(--header-padding-block));
+}
+.advanced-map-search.has-analysis .attribute-header > .compact-modal-close {
+  right: calc(15px - var(--header-padding-inline));
 }
 .advanced-map-search.has-analysis .attribute-header h2 {
   margin-right: auto;
@@ -185,12 +198,25 @@
     max-height: calc(100dvh - 16px);
   }
   .advanced-map-search.has-analysis .attribute-header {
-    padding: 12px;
-    flex-wrap: wrap;
+    --header-padding-block: 12px;
+    --header-padding-inline: 12px;
   }
   .advanced-map-search.has-analysis .attribute-header h2 {
-    width: 100%;
     font-size: 22px;
+  }
+  .advanced-map-search:is(.has-analysis, [data-mode="mobile"]) .attribute-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    justify-items: start;
+  }
+  .advanced-map-search:is(.has-analysis, [data-mode="mobile"]) .attribute-header h2 {
+    grid-area: 2 / 1 / auto / -1;
+    width: 100%;
+    text-align: center;
+  }
+  .advanced-map-search:is(.has-analysis, [data-mode="mobile"]) .attribute-header button:last-child {
+    grid-area: 1 / 2;
+    white-space: nowrap;
   }
   .advanced-map-search.has-analysis .attribute-filter-pane,
   .advanced-map-search.has-analysis .attribute-color-pane {
@@ -199,4 +225,8 @@
   .advanced-map-search.has-analysis .attribute-dialog-note {
     padding: 10px 12px;
   }
+}
+.advanced-map-search[data-mode="mobile"] {
+  max-width: calc(100vw - 2 * max(env(safe-area-inset-left), env(safe-area-inset-right)));
+  max-height: calc(100dvh - 2 * max(16px, env(safe-area-inset-top), env(safe-area-inset-bottom)));
 }

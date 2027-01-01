@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import "../../../../template-scripts/src/common/modal-input-row.css";
 import { ref, watch } from "vue";
 import BaseModal from "@/components/common/BaseModal.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import { externalSiteUrl } from "@/router/urls";
 import apiClient from "@/axiosClient";
 import { isTokenRotationError } from "../../../../template-scripts/src/auth/authErrors";
@@ -95,75 +97,41 @@ watch(
 <template>
   <BaseModal :isOpen="isOpen" @close="emit('close')">
     <div class="external-site-setting-content">
-      <h2 class="modal-h2">自分用の外部サイトURL設定</h2>
-      <div class="setting-contents">
-        <div class="input-zone">
-          <input
-            type="url"
-            maxlength="2048"
-            title="http:// または https:// で始まるURLを設定してください。"
-            placeholder="https://project.geocode-web.com"
-            class="input-textbox"
-            required
-            :disabled="isLoading"
-            v-model="siteUrl"
-          />
-        </div>
-        <p class="setting-note">右上の外部サイトボタンから別タブで開くURLを設定します。</p>
-        <div class="btn-zone">
-          <button @click="emit('close')">閉じる</button>
-          <button :disabled="isLoading" @click="saveExternalSiteUrl()">保存</button>
-        </div>
+      <ModalHeader title="自分用の外部サイトURL設定" @close="emit('close')" />
+      <div class="modal-input-row">
+        <input
+          type="url"
+          maxlength="2048"
+          title="http:// または https:// で始まるURLを設定してください。"
+          placeholder="https://project.geocode-web.com"
+          class="input-textbox"
+          required
+          :disabled="isLoading"
+          v-model="siteUrl"
+        />
+        <button type="button" :disabled="isLoading" @click="saveExternalSiteUrl()">保存</button>
       </div>
+      <p class="setting-note">右上の外部サイトボタンから別タブで開くURLを設定します。</p>
     </div>
   </BaseModal>
 </template>
 
 <style scoped>
 .external-site-setting-content {
-  width: 45vw;
-}
-
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
-}
-
-.setting-contents {
-  text-align: center;
-}
-
-.input-textbox {
-  font-size: 20px;
-  width: 90%;
-  height: 40px;
-  text-align: center;
-  border-radius: 5px;
+  width: max(520px, 45vw);
+  max-width: calc(100vw - 64px);
 }
 
 .setting-note {
-  margin: 12px auto 0;
-  width: 90%;
+  margin: 12px 0 0;
   color: #555555;
   font-size: 13px;
   text-align: left;
 }
 
-.btn-zone {
-  margin-top: 20px;
-  display: flex;
-  justify-content: space-between;
-}
-
 @media (orientation: portrait) {
   .external-site-setting-content {
-    box-sizing: border-box;
-    width: min(calc(100vw - 64px), 680px);
-  }
-
-  .btn-zone {
-    flex-wrap: wrap;
-    gap: 12px;
+    width: 680px;
   }
 }
 </style>

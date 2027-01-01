@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 
 import { defineConfig, type Plugin } from "vite";
 import { createBundledNotices } from "./build-license-notices";
+import { buildMovAssets } from "./build-mov-assets";
+import { buildSourceArchives } from "./build-sources";
 
 import {
   editorEntrySources,
@@ -79,7 +81,7 @@ function syncEditorBasemapSelection(id) {
 let editorBasemapErrorDialog;
 function showEditorBasemapError() {
   if (!editorBasemapErrorDialog) {
-    editorBasemapErrorDialog = createMapMessageDialog();
+    editorBasemapErrorDialog = createMapMessageDialog({ desktop: !editorEntryProfile.isMobile });
     map.on("unload", () => editorBasemapErrorDialog.dispose());
   }
   editorBasemapErrorDialog.show("背景地図を読み込めませんでした。現在の背景地図を維持します。", "背景地図の読み込みエラー");
@@ -209,7 +211,7 @@ const { openMarkerPopup } = createMarkerPopupRuntime({
 `;
 
 export const editorFocusBridge = `
-const previewModel = createMapModelPreview(map, () => editorParentOrigin);
+const previewModel = createMapModelPreview(map, () => editorParentOrigin, !editorEntryProfile.isMobile);
 const removeContentActions = installMapContentActions({
   downloadFile: (path) => downloadFile(path),
   previewImage: (path) => callParentImagePreview(path),
@@ -292,17 +294,23 @@ export default defineConfig({
     },
   },
   plugins: [editorEntryPlugin(), {
-    name: "bundled-third-party-licenses",
-    generateBundle() {
+    name: "bundled-third-party-assets-and-licenses",
+    async generateBundle() {
+      const mov = await buildMovAssets(templateScriptsDirectory);
+      for (const asset of mov.assets) this.emitFile({ type: "asset", ...asset });
       const marginTextWriterNotice = readFileSync(
         resolve(templateScriptsDirectory, "licenses/MarginTextWriter.txt"),
         "utf8",
       );
-      this.emitFile({
-        type: "asset",
-        fileName: "template-third-party-licenses.txt",
-        source: `${createBundledNotices(this.getModuleIds())}\n\n--------------------\n\n${marginTextWriterNotice}`,
-      });
+      const notices = [
+        createBundledNotices([...this.getModuleIds(), ...mov.moduleIds]),
+        marginTextWriterNotice,
+        mov.notice,
+      ].join("\n\n--------------------\n\n");
+      this.emitFile({ type: "asset", fileName: "template-third-party-licenses.txt", source: notices });
+      for (const asset of await buildSourceArchives(templateScriptsDirectory, mov.assets, notices)) {
+        this.emitFile({ type: "asset", ...asset });
+      }
     },
   }],
   build: {

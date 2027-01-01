@@ -2,6 +2,7 @@
 import { ref, shallowRef, computed, watch, onBeforeUnmount } from "vue";
 import type { Ref } from "vue";
 import BaseModal from "@/components/common/BaseModal.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import type { LayersData, ShareLayerCheckList } from "@/interface";
 import { generateOnetimeMapUrl } from "@/router/urls";
 import {
@@ -182,143 +183,148 @@ const genOnetimeMapUrl = async (): Promise<void> => {
     @close="!submitting && emit('close')"
   >
     <div class="onetime-setting-content">
-      <h2 class="modal-h2">
-        {{
+      <ModalHeader
+        :title="
           target
-            ? "共有マップの更新"
+            ? '共有マップの更新'
             : snapshotMode
-              ? "現在の地図を共有する"
-              : "共有マップの新規発行"
-        }}
-      </h2>
-      <p v-if="target" class="update-summary">
-        「{{ target.label ?? "未設定" }}」（{{
-          target.is_snapshot ? "全画面地図" : "レイヤ選択"
-        }}）の内容を、{{
-          snapshotMode ? "現在の全画面地図" : "今回選択するレイヤ"
-        }}で更新します。有効期限とパスワードも以下の設定に変更します。
-      </p>
-      <div class="setting-layout">
-        <div class="setting-side-panel">
-          <div class="input-area-duration">
-            <label class="field-label" for="share-label">{{
-              target ? "ラベル" : "ラベル（必須）"
-            }}</label>
-            <input
-              id="share-label"
-              class="input-minits"
-              type="text"
-              v-model="shareLabel"
-              :required="!target"
-              :disabled="submitting"
-              :placeholder="target?.label === null ? '未設定' : undefined"
-            />
+              ? '現在の地図を共有する'
+              : '共有マップの新規発行'
+        "
+        :close-disabled="submitting"
+        @close="emit('close')"
+      />
+      <div class="setting-contents">
+        <p v-if="target" class="update-summary">
+          「{{ target.label ?? "未設定" }}」（{{
+            target.is_snapshot ? "全画面地図" : "レイヤ選択"
+          }}）の内容を、{{
+            snapshotMode ? "現在の全画面地図" : "今回選択するレイヤ"
+          }}で更新します。有効期限とパスワードも以下の設定に変更します。
+        </p>
+        <div class="setting-layout">
+          <div class="setting-side-panel">
+            <div class="input-area-duration">
+              <label class="field-label" for="share-label">{{
+                target ? "ラベル" : "ラベル（必須）"
+              }}</label>
+              <input
+                id="share-label"
+                class="input-minits"
+                type="text"
+                v-model="shareLabel"
+                :required="!target"
+                :disabled="submitting"
+                :placeholder="target?.label === null ? '未設定' : undefined"
+              />
+            </div>
+            <div class="input-area-duration">
+              <label for="minits" class="field-label">有効期限（分）</label>
+              <input
+                v-model="durationMinutes"
+                type="number"
+                step="10"
+                class="input-minits"
+                id="minits"
+                :disabled="submitting"
+              />
+            </div>
+            <div class="input-area-duration password-area">
+              <label for="share-password" class="field-label">共有パスワード</label>
+              <input
+                v-model="sharePassword"
+                type="text"
+                name="share-password"
+                spellcheck="false"
+                maxlength="64"
+                class="input-minits"
+                id="share-password"
+                placeholder="未入力で保護なし"
+                :disabled="submitting"
+              />
+            </div>
+            <div v-if="!snapshotMode" class="share-option-row">
+              <label for="include-shapes" class="field-label">図形も共有する</label>
+              <input
+                v-model="includeShapes"
+                type="checkbox"
+                id="include-shapes"
+                :disabled="submitting"
+              />
+            </div>
+            <div v-if="!snapshotMode" class="share-option-row">
+              <label for="include-tile-overlays" class="field-label"
+                >重ねるタイルレイヤも共有する</label
+              >
+              <input
+                v-model="includeTileOverlays"
+                type="checkbox"
+                id="include-tile-overlays"
+                :disabled="submitting"
+              />
+            </div>
           </div>
-          <div class="input-area-duration">
-            <label for="minits" class="field-label">有効期限（分）</label>
-            <input
-              v-model="durationMinutes"
-              type="number"
-              step="10"
-              class="input-minits"
-              id="minits"
-              :disabled="submitting"
-            />
+          <div v-if="snapshotMode" class="setting-layer-panel snapshot-summary">
+            <div class="layer-table-title">共有する地図の内容</div>
+            <p v-if="snapshotError" role="alert">{{ snapshotError }}</p>
+            <template v-if="snapshotSummary">
+              <p>
+                共有ボタンを押した時点の地図を保存します。絞り込みや検索で除外されたデータは含まれません。
+              </p>
+              <dl>
+                <dt>共有対象</dt>
+                <dd>
+                  マーカー {{ snapshotSummary.markers }}件・図形 {{ snapshotSummary.shapes }}件
+                </dd>
+                <dt>色分け</dt>
+                <dd>{{ snapshotSummary.coloring ? "あり" : "なし" }}</dd>
+                <dt>背景地図</dt>
+                <dd>{{ snapshotSummary.background }}</dd>
+                <dt>地図の中心</dt>
+                <dd>
+                  {{ snapshotSummary.view.latitude.toFixed(6) }},
+                  {{ snapshotSummary.view.longitude.toFixed(6) }}
+                </dd>
+                <dt>ズーム</dt>
+                <dd>{{ snapshotSummary.view.zoom }}</dd>
+                <dt>表示中の重ねるタイルレイヤ</dt>
+                <dd>{{ snapshotSummary.tiles.join("、") || "なし" }}</dd>
+                <dt>選択中のレイヤグループ</dt>
+                <dd>{{ snapshotSummary.layers.join("、") || "なし" }}</dd>
+              </dl>
+              <p>地図画面の外にある対象も含めます。背景地図やタイル画像は閲覧時に読み込みます。</p>
+            </template>
           </div>
-          <div class="input-area-duration password-area">
-            <label for="share-password" class="field-label">共有パスワード</label>
-            <input
-              v-model="sharePassword"
-              type="text"
-              name="share-password"
-              spellcheck="false"
-              maxlength="64"
-              class="input-minits"
-              id="share-password"
-              placeholder="未入力で保護なし"
-              :disabled="submitting"
-            />
-          </div>
-          <div v-if="!snapshotMode" class="share-option-row">
-            <label for="include-shapes" class="field-label">図形も共有する</label>
-            <input
-              v-model="includeShapes"
-              type="checkbox"
-              id="include-shapes"
-              :disabled="submitting"
-            />
-          </div>
-          <div v-if="!snapshotMode" class="share-option-row">
-            <label for="include-tile-overlays" class="field-label"
-              >重ねるタイルレイヤも共有する</label
-            >
-            <input
-              v-model="includeTileOverlays"
-              type="checkbox"
-              id="include-tile-overlays"
-              :disabled="submitting"
-            />
-          </div>
-        </div>
-        <div v-if="snapshotMode" class="setting-layer-panel snapshot-summary">
-          <div class="layer-table-title">共有する地図の内容</div>
-          <p v-if="snapshotError" role="alert">{{ snapshotError }}</p>
-          <template v-if="snapshotSummary">
-            <p>
-              共有ボタンを押した時点の地図を保存します。絞り込みや検索で除外されたデータは含まれません。
-            </p>
-            <dl>
-              <dt>共有対象</dt>
-              <dd>マーカー {{ snapshotSummary.markers }}件・図形 {{ snapshotSummary.shapes }}件</dd>
-              <dt>色分け</dt>
-              <dd>{{ snapshotSummary.coloring ? "あり" : "なし" }}</dd>
-              <dt>背景地図</dt>
-              <dd>{{ snapshotSummary.background }}</dd>
-              <dt>地図の中心</dt>
-              <dd>
-                {{ snapshotSummary.view.latitude.toFixed(6) }},
-                {{ snapshotSummary.view.longitude.toFixed(6) }}
-              </dd>
-              <dt>ズーム</dt>
-              <dd>{{ snapshotSummary.view.zoom }}</dd>
-              <dt>表示中の重ねるタイルレイヤ</dt>
-              <dd>{{ snapshotSummary.tiles.join("、") || "なし" }}</dd>
-              <dt>選択中のレイヤグループ</dt>
-              <dd>{{ snapshotSummary.layers.join("、") || "なし" }}</dd>
-            </dl>
-            <p>地図画面の外にある対象も含めます。背景地図やタイル画像は閲覧時に読み込みます。</p>
-          </template>
-        </div>
-        <div v-else class="setting-layer-panel">
-          <div class="layer-table-title">共有するレイヤ</div>
-          <div class="table-sticky-layerlist">
-            <table>
-              <thead>
-                <tr>
-                  <th>LayerName</th>
-                  <th>Share</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="[id, layer] in rows" :key="id">
-                  <td>{{ layer.layerName }}</td>
-                  <td style="text-align: center">
-                    <input
-                      type="checkbox"
-                      :name="layer.layerName"
-                      v-model="layer.checked"
-                      :id="`checkedLayer-${layer.id}`"
-                      :disabled="submitting"
-                    />
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+          <div v-else class="setting-layer-panel">
+            <div class="layer-table-title">共有するレイヤ</div>
+            <div class="table-sticky-layerlist">
+              <table>
+                <thead>
+                  <tr>
+                    <th>LayerName</th>
+                    <th>Share</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="[id, layer] in rows" :key="id">
+                    <td>{{ layer.layerName }}</td>
+                    <td style="text-align: center">
+                      <input
+                        type="checkbox"
+                        :name="layer.layerName"
+                        v-model="layer.checked"
+                        :id="`checkedLayer-${layer.id}`"
+                        :disabled="submitting"
+                      />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>
       <div class="btn-zone">
-        <button :disabled="submitting" @click="emit('close')">一覧に戻る</button>
         <button
           class="share-submit"
           :disabled="submitting || !!snapshotError"
@@ -333,15 +339,17 @@ const genOnetimeMapUrl = async (): Promise<void> => {
 
 <style scoped>
 .onetime-setting-content {
+  display: flex;
+  flex-direction: column;
   width: min(78vw, 980px);
+  max-width: calc(100vw - 64px);
   max-height: calc(100dvh - 64px);
-  overflow-y: auto;
 }
 
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
-  margin-bottom: 18px;
+.setting-contents {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .setting-layout {
@@ -467,13 +475,15 @@ const genOnetimeMapUrl = async (): Promise<void> => {
 }
 
 .update-summary {
+  margin-top: 0;
   overflow-wrap: anywhere;
 }
 
 .btn-zone {
+  flex-shrink: 0;
   margin-top: 20px;
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
 }
 
 @media (max-width: 900px) {

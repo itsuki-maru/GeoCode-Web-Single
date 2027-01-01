@@ -1,6 +1,6 @@
 {
   "name": "geocode-web-frontend-mobile",
-  "version": "1.20.0",
+  "version": "1.21.0",
   "private": true,
   "scripts": {
     "dev": "vite",
@@ -15,6 +15,7 @@
     "format": "prettier --write src/"
   },
   "dependencies": {
+    "@panzoom/panzoom": "4.6.2",
     "ace-builds": "^1.45.2",
     "axios": "^1.21.0",
     "htmlparser2": "11.0.0",

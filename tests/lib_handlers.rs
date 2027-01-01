@@ -1,5 +1,6 @@
+use axum::Router;
 use axum::{
-    body::{Body, to_bytes},
+    body::{Body, Bytes, to_bytes},
     http::{HeaderMap, Request, StatusCode, header},
     response::IntoResponse,
 };
@@ -8,6 +9,7 @@ use geocode_web_single::{
     health_check_handler, index_handler, licenses_get_handler, root_handler, serve_favicon,
 };
 use std::sync::Once;
+use tower::ServiceExt;
 
 static TEST_ENV: Once = Once::new();
 
@@ -116,6 +118,64 @@ async fn licenses_handler_serves_embedded_html() {
         .await
         .expect("licenses html should be embedded");
     assert!(!html.0.is_empty());
+}
+
+async fn public_get(app: &Router, path: &str) -> (HeaderMap, Bytes) {
+    let response = app
+        .clone()
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{path}");
+    let (parts, body) = response.into_parts();
+    (
+        parts.headers,
+        to_bytes(body, 200 * 1024 * 1024).await.unwrap(),
+    )
+}
+
+// 実際に配布する dist を使い、未ログインの利用者向けのリンクと配信経路を確認する。
+#[tokio::test]
+async fn licenses_and_corresponding_sources_are_publicly_downloadable() {
+    init_test_env();
+    let pool = sqlx::SqlitePool::connect_lazy("sqlite::memory:").unwrap();
+    let app = geocode_web_single::router::build_router(
+        pool,
+        geocode_web_single::build_tera_extension().unwrap(),
+        None,
+    );
+    let (_, html) = public_get(&app, "/licanses").await;
+    let html = std::str::from_utf8(&html).unwrap();
+    for name in [
+        "geocode-frontend-sources.zip",
+        "mov-ffmpeg-sources-0.13.0.zip",
+    ] {
+        let path = format!("/assets/{name}");
+        assert!(html.contains(&format!("href=\"{path}\"")));
+        let (headers, archive) = public_get(&app, &path).await;
+        assert_eq!(headers[header::CONTENT_TYPE], "application/zip");
+        assert_eq!(headers[header::CONTENT_DISPOSITION], "attachment");
+        assert!(archive.starts_with(b"PK\x03\x04"));
+    }
+    let license_path = "/assets/template-third-party-licenses.txt";
+    assert!(html.contains(license_path));
+    let (_, text) = public_get(&app, license_path).await;
+    assert!(
+        std::str::from_utf8(&text)
+            .unwrap()
+            .contains("GNU GENERAL PUBLIC LICENSE")
+    );
+
+    let (headers, _) = public_get(&app, "/assets/mov-ffmpeg-worker-0.13.0.js").await;
+    assert!(
+        headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("'wasm-unsafe-eval'")
+    );
+    let (headers, wasm) = public_get(&app, "/assets/mov-ffmpeg-core-0.13.0.wasm").await;
+    assert_eq!(headers[header::CONTENT_TYPE], "application/wasm");
+    assert!(wasm.starts_with(b"\0asm"));
 }
 
 // faviconが埋め込みアセットから image/x-icon として返ることを確認する。

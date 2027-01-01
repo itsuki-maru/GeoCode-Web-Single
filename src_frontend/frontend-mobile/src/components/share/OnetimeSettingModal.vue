@@ -2,6 +2,7 @@
 import { ref, watch, onBeforeUnmount } from "vue";
 import type { ShareLayerCheckList, LayersData } from "@/interface";
 import BaseModal from "@/components/common/BaseModal.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import { generateOnetimeMapUrl } from "@/router/urls";
 import {
   shareSaveErrorMessage,
@@ -126,92 +127,104 @@ const genOnetimeMapUrl = async (): Promise<void> => {
 <template>
   <BaseModal :isOpen="isOpen" :close-on-overlay-click="false" @close="!submitting && emit('close')">
     <div class="share-settings">
-      <h2 class="modal-h2">{{ target ? "共有マップの更新" : "共有マップの新規発行" }}</h2>
-      <p v-if="target" class="update-summary">
-        「{{ target.label ?? "未設定" }}」（{{
-          target.is_snapshot ? "全画面地図" : "レイヤ選択"
-        }}）の内容を、今回選択するレイヤで更新します。有効期限とパスワードも以下の設定に変更します。
-      </p>
-      <div class="input-area-duration">
-        <label class="field-label" for="share-label">{{
-          target ? "ラベル" : "ラベル（必須）"
-        }}</label>
-        <input
-          id="share-label"
-          class="input-minits"
-          type="text"
-          v-model="shareLabel"
-          :required="!target"
-          :disabled="submitting"
-          :placeholder="target?.label === null ? '未設定' : undefined"
-        />
-      </div>
-      <div class="input-area-duration">
-        <label for="minits" style="font-size: 16px">有効期限（分）</label>
-        <input
-          v-model="durationMinutes"
-          type="number"
-          step="10"
-          class="input-minits"
-          :disabled="submitting"
-          id="minits"
-        />
-      </div>
-      <div class="input-area-duration password-area">
-        <label for="share-password" style="font-size: 16px">共有パスワード</label>
-        <input
-          v-model="sharePassword"
-          type="text"
-          name="share-password"
-          spellcheck="false"
-          maxlength="64"
-          class="input-minits"
-          :disabled="submitting"
-          id="share-password"
-          placeholder="未入力で保護なし"
-        />
-      </div>
-      <div class="share-option-row">
-        <label for="include-shapes" style="font-size: 16px">図形も共有する</label>
-        <input v-model="includeShapes" type="checkbox" :disabled="submitting" id="include-shapes" />
-      </div>
-      <div class="share-option-row">
-        <label for="include-tile-overlays" style="font-size: 16px"
-          >重ねるタイルレイヤも共有する</label
-        >
-        <input
-          v-model="includeTileOverlays"
-          type="checkbox"
-          :disabled="submitting"
-          id="include-tile-overlays"
-        />
-      </div>
-      <div class="table-sticky-layerlist">
-        <table>
-          <thead>
-            <tr>
-              <th id="copied-msg">LayerName</th>
-              <th>Share</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="[id, layer] in rows" :key="id">
-              <td>{{ layer.layerName }}</td>
-              <td style="text-align: center">
-                <input
-                  type="checkbox"
-                  :disabled="submitting"
-                  :name="layer.layerName"
-                  v-model="layer.checked"
-                  :id="`checkedLayer-${layer.id}`"
-                />
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <ModalHeader
+        mobile
+        inline-when-fits
+        :title="target ? '共有マップの更新' : ['共有マップの', '新規発行']"
+        :close-disabled="submitting"
+        @close="emit('close')"
+      />
+      <div class="setting-contents">
+        <p v-if="target" class="update-summary">
+          「{{ target.label ?? "未設定" }}」（{{
+            target.is_snapshot ? "全画面地図" : "レイヤ選択"
+          }}）の内容を、今回選択するレイヤで更新します。有効期限とパスワードも以下の設定に変更します。
+        </p>
+        <div class="input-area-duration">
+          <label class="field-label" for="share-label">{{
+            target ? "ラベル" : "ラベル（必須）"
+          }}</label>
+          <input
+            id="share-label"
+            class="input-minits"
+            type="text"
+            v-model="shareLabel"
+            :required="!target"
+            :disabled="submitting"
+            :placeholder="target?.label === null ? '未設定' : undefined"
+          />
+        </div>
+        <div class="input-area-duration">
+          <label for="minits" style="font-size: 16px">有効期限（分）</label>
+          <input
+            v-model="durationMinutes"
+            type="number"
+            step="10"
+            class="input-minits"
+            :disabled="submitting"
+            id="minits"
+          />
+        </div>
+        <div class="input-area-duration password-area">
+          <label for="share-password" style="font-size: 16px">共有パスワード</label>
+          <input
+            v-model="sharePassword"
+            type="text"
+            name="share-password"
+            spellcheck="false"
+            maxlength="64"
+            class="input-minits"
+            :disabled="submitting"
+            id="share-password"
+            placeholder="未入力で保護なし"
+          />
+        </div>
+        <div class="share-option-row">
+          <label for="include-shapes" style="font-size: 16px">図形も共有する</label>
+          <input
+            v-model="includeShapes"
+            type="checkbox"
+            :disabled="submitting"
+            id="include-shapes"
+          />
+        </div>
+        <div class="share-option-row">
+          <label for="include-tile-overlays" style="font-size: 16px"
+            >重ねるタイルレイヤも共有する</label
+          >
+          <input
+            v-model="includeTileOverlays"
+            type="checkbox"
+            :disabled="submitting"
+            id="include-tile-overlays"
+          />
+        </div>
+        <div class="table-sticky-layerlist">
+          <table>
+            <thead>
+              <tr>
+                <th id="copied-msg">LayerName</th>
+                <th>Share</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="[id, layer] in rows" :key="id">
+                <td>{{ layer.layerName }}</td>
+                <td style="text-align: center">
+                  <input
+                    type="checkbox"
+                    :disabled="submitting"
+                    :name="layer.layerName"
+                    v-model="layer.checked"
+                    :id="`checkedLayer-${layer.id}`"
+                  />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
       <div class="btn-zone">
-        <button :disabled="submitting" @click="emit('close')">一覧に戻る</button>
         <button class="share-submit" :disabled="submitting" @click="genOnetimeMapUrl()">
           {{ target ? "更新" : "新規発行" }}
         </button>
@@ -221,9 +234,20 @@ const genOnetimeMapUrl = async (): Promise<void> => {
 </template>
 
 <style scoped>
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
+.share-settings {
+  display: flex;
+  flex-direction: column;
+  max-height: 80dvh;
+}
+
+.setting-contents {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.setting-contents > :first-child {
+  margin-top: 0;
 }
 
 .input-area-duration {
@@ -286,10 +310,6 @@ const genOnetimeMapUrl = async (): Promise<void> => {
   max-width: 50px;
 }
 
-.share-settings {
-  max-height: 80dvh;
-  overflow: auto;
-}
 .input-area-duration {
   flex-wrap: wrap;
   align-items: center;
@@ -300,9 +320,10 @@ const genOnetimeMapUrl = async (): Promise<void> => {
   box-sizing: border-box;
 }
 .btn-zone {
+  flex-shrink: 0;
   margin-top: 18px;
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
 }
 .update-summary {
   overflow-wrap: anywhere;

@@ -54,12 +54,32 @@ describe("共通モーダル操作", () => {
     expect(wrapper.emitted("cancel")).toHaveLength(1);
   });
 
-  it("メッセージモーダルを表示して閉じる", async () => {
+  it("幅に余裕があるときはメッセージの見出しと閉じるボタンを同じ段に置く", async () => {
     const wrapper = mount(MessageModal, {
       props: { isOpen: true, message: "保存しました" },
     });
     expect(wrapper.text()).toContain("保存しました");
-    await wrapper.get("button").trigger("click");
+    expect(wrapper.find(".message-actions").exists()).toBe(false);
+    const header = wrapper.get("header.mobile-inline-header");
+    expect(header.get("h2").text()).toBe("メッセージ");
+    await header.get("button").trigger("click");
+    expect(wrapper.emitted("close")).toHaveLength(1);
+  });
+
+  it("確認操作があるときも閉じるボタンは見出しに置き、送信中は操作を止める", async () => {
+    const wrapper = mount(MessageModal, {
+      props: { isOpen: true, message: "変更しますか？", confirmLabel: "変更する", busy: true },
+    });
+    const close = wrapper.get("header button");
+    expect(close.text()).toBe("閉じる");
+    expect(wrapper.get(".message-actions").text()).toBe("変更する");
+    await close.trigger("click");
+    await wrapper.get(".base-modal-overlay").trigger("click");
+    expect(wrapper.emitted("close")).toBeUndefined();
+    await wrapper.setProps({ busy: false });
+    await wrapper.get(".message-actions button").trigger("click");
+    expect(wrapper.emitted("confirm")).toHaveLength(1);
+    await close.trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
   });
 

@@ -168,7 +168,7 @@ onBeforeUnmount(() => {
   >
     <header class="print-header">
       <span>印刷プレビュー</span>
-      <button type="button" @click="emit('close')">閉じる</button>
+      <button class="compact-modal-close" type="button" @click="emit('close')">閉じる</button>
     </header>
     <div class="print-content">
       <iframe

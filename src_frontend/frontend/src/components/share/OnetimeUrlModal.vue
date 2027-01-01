@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import { formatShareExpiration } from "../../../../template-scripts/src/map/common/share-url";
 import BaseModal from "@/components/common/BaseModal.vue";
 import { invalidateOntimeMapUrl } from "@/router/urls";
@@ -68,13 +69,19 @@ const invalidateOneTimeMap = async (): Promise<void> => {
 
 <template>
   <BaseModal
+    class="scrollable-modal"
     :isOpen="isOpen"
     :zIndex="zIndex ?? 3"
     :close-on-overlay-click="false"
     @close="emit('close')"
   >
     <div class="onetime-url-content">
-      <h2 class="modal-h2">メッセージ</h2>
+      <ModalHeader
+        title="メッセージ"
+        wrap-when-narrow
+        :close-disabled="invalidating"
+        @close="emit('close')"
+      />
       <div class="input-text-zone">
         <p>
           <strong>{{
@@ -94,7 +101,6 @@ const invalidateOneTimeMap = async (): Promise<void> => {
         <pre v-else><code :id="uuid" @click="selectTextOrClipboardCopy(uuid)">{{ url }}</code></pre>
       </div>
       <div class="btn-zone">
-        <button :disabled="invalidating" @click="emit('close')">閉じる</button>
         <button :disabled="invalidating" @click="invalidateOneTimeMap()">共有停止</button>
       </div>
     </div>
@@ -103,16 +109,22 @@ const invalidateOneTimeMap = async (): Promise<void> => {
 
 <style scoped>
 .onetime-url-content {
-  width: 35vw;
-}
-
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
+  display: flex;
+  flex-direction: column;
+  width: max(260px, 35vw);
+  max-width: calc(100vw - 64px);
+  max-height: calc(100dvh - 64px);
 }
 
 .input-text-zone {
+  overflow: auto;
+  min-height: 64px;
   text-align: center;
+}
+
+.input-text-zone > p:first-child {
+  margin: 0;
+  padding-block: 12px;
 }
 
 .expiration-text {
@@ -152,6 +164,7 @@ pre tt {
 
 #link-copy-btn {
   width: 250px;
+  max-width: calc(100% - 10px);
   background: rgb(27, 168, 161);
   height: 45px;
   font-size: 20px;
@@ -170,22 +183,13 @@ pre tt {
 .btn-zone {
   margin-top: 20px;
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
 }
 
 @media (orientation: portrait) {
   .onetime-url-content {
     box-sizing: border-box;
     width: min(calc(100vw - 64px), 680px);
-  }
-
-  #link-copy-btn {
-    max-width: calc(100% - 10px);
-  }
-
-  .btn-zone {
-    flex-wrap: wrap;
-    gap: 12px;
   }
 }
 </style>

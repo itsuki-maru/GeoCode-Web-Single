@@ -1,3 +1,4 @@
+/// <reference types="vitest/jsdom" />
 import { createPinia, setActivePinia } from "pinia";
 import { shallowMount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, ref } from "vue";
@@ -1495,6 +1496,8 @@ async function operationsReady(extraStubs: Record<string, unknown> = {}, attache
       provide: { isShowAppHeader: ref(true), showSplashScreen: ref(false) },
       stubs: {
         MapIframe: frame,
+        ModalHeader: false,
+        UploadedLinkContent: false,
         LayerListModal: operationStub("LayerListModal", ["isOpen"], {
           initSearch: initializeLayerList,
           handleOpen: initializeLayerList,
@@ -1885,6 +1888,12 @@ describe("地図画面のレイヤ・編集・共有操作", () => {
     const list = operationComponent("OnetimeListModal");
     const form = operationComponent("OnetimeSettingModal");
     const result = operationComponent("OnetimeUrlModal");
+    await clickIn(list.element, "新規発行");
+    expect(form.props("isOpen")).toBe(true);
+    await clickIn(form.element, "閉じる");
+    expect(form.props("isOpen")).toBe(false);
+    expect(list.props("isOpen")).toBe(true);
+    expect(api.post).not.toHaveBeenCalled();
     for (const [layer, label] of [
       ["a", "第一区"],
       ["b", "第二区"],
@@ -2009,7 +2018,9 @@ describe("地図画面のレイヤ・編集・共有操作", () => {
     expect(operationComponent("MessageModal").props()).toMatchObject({ isOpen: true, zIndex: 30 });
     operationComponent("MessageModal").vm.$emit("close");
     await flushPromises();
-    await clickIn(form.element, "一覧に戻る");
+    expect(form.get("header h2").text()).toBe("現在の地図を共有する");
+    await clickIn(form.element, "閉じる");
+    expect(form.props("isOpen")).toBe(false);
     expect(list.props("isOpen")).toBe(true);
     for (const [id, label] of [
       ["one", "記録A"],
@@ -2540,26 +2551,75 @@ describe("通知の検証とアップロード状態の連携", () => {
     expect(ack.mock.calls.every(([success]) => success)).toBe(true);
     expect(frameComponent().props("srcUrl")).toContain("layer=b");
   });
+});
+
+describe("自動コピーできなかったアップロードリンク", () => {
+  const originalUrl = window.location.href;
+  const writeText = vi.fn();
+  const dialog = () => wrapper!.get(".content-uploaded-message");
+  async function showLink(link: string, filename: string) {
+    operationComponent("ImageUploadModal").vm.$emit("showUploadedUrl", link, filename);
+    await flushPromises();
+  }
+  beforeEach(() => {
+    writeText.mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { userAgent: navigator.userAgent, clipboard: { writeText } });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.getSelection()?.removeAllRanges();
+    jsdom.reconfigure({ url: originalUrl });
+  });
+
   it.each(formats)(
-    "%sのコピーを拒否されたら、リンク全体を手動コピー用に選択する",
+    "%sのコピーをボタン操作でも拒否されたら、リンク全体を手動コピー用に選択する",
     async (format) => {
       await operationsReady({}, true);
       const filename = savedModel(format);
       const link = `[3D空間を開く](/images/${format}/${filename})`;
-      const writeText = vi.fn().mockRejectedValue(new Error("denied"));
-      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-      operationComponent("ImageUploadModal").vm.$emit("showUploadedUrl", link, filename);
+      writeText.mockRejectedValue(new Error("denied"));
+      await showLink(link, filename);
+      expect(dialog().find("pre").exists()).toBe(false);
+      await dialog().get(".upload-copy-button").trigger("click");
       await flushPromises();
-      await wrapper!.get(".content-uploaded-message code").trigger("click");
-      await flushPromises();
-      expect(writeText).toHaveBeenCalledWith(link);
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(link);
+      expect(dialog().get("code").text()).toBe(link);
       expect(window.getSelection()?.toString()).toBe(link);
       expect(operationMessage()).not.toContain("コピーしました");
-      window.getSelection()?.removeAllRanges();
     },
   );
 
-  it("進捗を表示モーダルへ反映し、公開したアップロードリンクをコピーできる", async () => {
+  it("HTTPではボタンを表示せず、クリックでリンク全体を選択する", async () => {
+    jsdom.reconfigure({ url: "http://example.test/" });
+    await operationsReady({}, true);
+    const link = "?[動画](/video.mp4)";
+    await showLink(link, "video.mp4");
+    expect(dialog().find(".upload-copy-button").exists()).toBe(false);
+    await dialog().get("code").trigger("click");
+    expect(writeText).not.toHaveBeenCalled();
+    expect(window.getSelection()?.toString()).toBe(link);
+  });
+
+  it.each([
+    ["photo.png", "![写真](/photo.png)"],
+    ["video.mp4", "?[動画](/video.mp4)"],
+    ["file.pdf", "[資料](/file.pdf)"],
+  ])("%sのMarkdownを見せずボタンから再試行できる", async (file, link) => {
+    jsdom.reconfigure({ url: "https://example.test/" });
+    await operationsReady({}, true);
+    await showLink(link, file);
+    expect(dialog().text()).not.toContain(link);
+    expect(dialog().find("pre").exists()).toBe(false);
+    expect(dialog().get(".upload-copy-button").text()).toBe("リンクをコピー");
+    await dialog().get(".upload-copy-button").trigger("click");
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(link);
+    expect(operationMessage()).toContain("コピーしました");
+    await dialog().get("header button.compact-modal-close").trigger("click");
+    expect(wrapper!.find(".content-uploaded-message").exists()).toBe(false);
+  });
+
+  it("進捗を表示モーダルへ反映する", async () => {
     await operationsReady({}, true);
     const progress = {
       isOpen: true,
@@ -2574,22 +2634,6 @@ describe("通知の検証とアップロード状態の連携", () => {
       isOpen: true,
       progress,
     });
-    if (OPERATIONS_MOBILE)
-      operationComponent("ImageUploadModal").vm.$emit("uploaded", "![写真](/photo.png)", "file");
-    else
-      operationComponent("ImageUploadModal").vm.$emit(
-        "showUploadedUrl",
-        "![写真](/photo.png)",
-        "file",
-      );
-    await flushPromises();
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    await wrapper!.get("code#file-uploaded").trigger("click");
-    expect(writeText).toHaveBeenCalledExactlyOnceWith("![写真](/photo.png)");
-    expect(operationMessage()).toContain("コピーしました");
-    await wrapper!.get(".content-uploaded-message button").trigger("click");
-    expect(wrapper!.get("code").text()).toBe("");
   });
 });
 

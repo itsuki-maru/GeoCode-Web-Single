@@ -84,6 +84,17 @@ Leafletの `L`、marked、filterXSS等はTera HTMLが先に読み込む。npm管
 
 ベクタ背景を選ぶ場合だけMapLibre本体・CSS・Workerを読み込む。bridgeも既存の `window.L` を使用し、Workerは既存の `/assets/{uri}` に合わせた単一階層のJSとして配信する。`template-third-party-licenses.txt` はViteのモジュール一覧に加え、MapLibre本体・Workerの同梱source mapに現れる依存と実行時依存も収録する。依存や提供元のライセンス本文を取得できない場合はビルドを失敗させ、無言で省略しない。
 
+MOV選択時に、PC・モバイルの共通処理が `/assets/mov-ffmpeg-0.13.0.js` を読み込む。[build-mov-assets.ts](build-mov-assets.ts) が変換処理と専用Workerを別々のESモジュールにまとめ、シングルスレッド版の `@ffmpeg/core` のJSとWasmを合わせて4ファイルを出力する。バージョンを変更するときは、[読込元](src/media/mov.ts)、[変換処理](src/entries/mov-ffmpeg.ts)、サーバーが専用CSPを付けるWorker名とライセンスの参照先も合わせる。
+
+#### 対応ソースの配布
+
+通常のViteビルドで [build-sources.ts](build-sources.ts) が次のZIPを生成し、ライセンス画面（`/licanses`）から同じ配布元の `/assets/` にリンクする。利用者がダウンロードを選ぶまでZIPは読み込まない。
+
+- `geocode-frontend-sources.zip` はこの版のPC・モバイル・管理画面・共通スクリプト・HTMLテンプレート、依存ロック、[ビルド手順](licenses/Frontend-SOURCES.md)とMIT全文。収録対象はフロントエンドのビルド入力に限定し、サーバー実装、環境変数ファイル、ローカルのnpm設定は収録しない。配布にはクリーンな作業ツリーを使う。
+- `mov-ffmpeg-sources-0.13.0.zip` は [上流のビルド定義](https://github.com/ffmpegwasm/ffmpeg.wasm/blob/v0.13.0/Dockerfile) に対応するソース、パッチ、ビルドスクリプト、[再ビルド手順](licenses/FFmpeg-SOURCES.md)、バイナリのSHA-256。両ZIPに `template-third-party-licenses.txt` を収録し、MIT・GPL本文や第三者の著作権表示を単独でも提供する。
+
+初回は[取得先とSHA-256の一覧](licenses/ffmpeg-sources.json)に従い約127 MBを取得し、リポジトリ直下の `target/mov-sources/downloads/` に保存する。既存の対応ソースZIPを展開した `sources/` の絶対パスを環境変数 `GEOCODE_FFMPEG_SOURCE_DIR` に指定するとソース取得の通信は発生しない。欠損やハッシュ不一致時はビルドが失敗する。コア更新時はnpmのロック、JS・Wasmのハッシュ、ライブラリのリビジョン・ライセンスと再ビルド手順、ZIP名と各リンク、配布処理を一緒に見直す。過去の配布版に対応するZIPもその版と一緒に保管する。
+
 ## 4. 初期データ
 
 | データ                                  | 利用画面                   | 主な項目                                                                                              |
@@ -107,7 +118,7 @@ Tera変数の正本とJSON埋め込み処理は [テンプレート仕様](../..
 ## 5. ページ別動作
 
 - **3D空間ビューア**は [SPZ](src/entries/spz-viewer.ts) と [GLB](src/entries/glb-viewer.ts) の専用画面でのみ Three.js を読み込む。[共通処理](src/viewer/)で形式と保存名を確認し、同一オリジンから1回だけ取得する。親に `{形式}-viewer-ready`、終了時に `{形式}-viewer-close` と保存名を通知する。閉じる操作やページ離脱で通信を中断し、描画資源を解放する。
-  - 両形式で[共通スタイル](src/viewer/viewer.css)を使用する。画面全体を描画領域とし、右上に「閉じる」ボタンを重ねる。ヘッダーやファイル情報は表示しない。アプリの[アイコン](../frontend/public/icon-192x192.png)はビルド時に埋め込み、ブラウザのタブに表示する。
+  - 両形式で[共通スタイル](src/viewer/viewer.css)を使用する。画面全体を描画領域とし、右上に「閉じる」ボタンを重ねる。モーダルでは起動中・表示中・エラー時とも上端・右端から各16px空け、端末のセーフエリアがそれより広い場合はそちらを優先する。単独のタブで開いた場合は画面サイズに応じて余白を変える。ヘッダーやファイル情報は表示しない。アプリの[アイコン](../frontend/public/icon-192x192.png)はビルド時に埋め込み、ブラウザのタブに表示する。
   - SPZは先頭8 KiBまでを検査して、先頭を含むストリームをSparkへ渡す。[SPZの試験手順](../../docs/SPZ_VIEWER_IMPLEMENTATION_PLAN.md)を参照。
   - GLBは先頭12バイトの宣言長が保存済みファイルの実サイズと一致することを確認し、1つのバッファに受信する。埋め込み画像・参照先の検査後にGLTFLoaderへ渡す。ローカルのファイル選択とサンプルは試作に限定する。[GLBの試験手順](../../docs/GLB_VIEWER_IMPLEMENTATION_PLAN.md)を参照。
 - **登録画面・一覧**は [共通のVueコンポーネント](src/media/) を各アプリでビルドし、各アプリの `@/` からストア、APIクライアント、共通UIを参照する。[登録前検査](src/media/upload-ui.ts)でSPZ・GLBの形式を確認し、選択時と送信直前に公開設定を取得する。GLBではBINの全体を読み込まずに三角形数・テクスチャ数を集計する。[一覧のプレビュー](src/media/ModelPreviewModal.vue)は保存名に対応する専用画面をiframeで開き、オリジン・ウィンドウ・保存名・形式を照合した起動と終了の通知を受け取る。
@@ -119,7 +130,8 @@ Tera変数の正本とJSON埋め込み処理は [テンプレート仕様](../..
 - **位置共有**: `/live-api/maps/{publicId}/positions` を取得して位置表示を更新する。公開レイヤ・タイルと位置情報を扱う専用entryで、通常地図bootstrapとは別構成。
 - **公開フォーム**: フォーム定義から入力UIを構築し、画像縮小などを行い、指定されたsubmissionPathへFormDataをPOSTする。マーカー・図形で共有する。
 - **画像プレビュー**: Teraが設定した対象を表示し、Panzoom等で操作する。
-  - 一時共有地図ではPC・モバイルとも、マーカー本文と図形メモの画像を[ページ内のダイアログ](src/map/common/temporary-image-preview.ts)で開く。同一オリジンの `/static/images/{filename}` から元画像を取得し、Panzoomで1〜5倍の拡大・縮小と移動を行う。印刷用の地図にはこの操作を登録しない。
+  - モバイル版の通常地図では `image-preview.html` の表示領域に合わせて画像全体を表示する。ファイル一覧と[画像の拡大・移動処理](src/media/mobile-image-zoom.ts)を共有し、画像自体を初期表示の1〜10倍に拡大・縮小する。回転時には画像の縦横比に合わせて表示枠と移動範囲を更新する。
+  - 一時共有地図の通常共有・スナップショット共有では、マーカー本文と図形メモの画像を[ページ内のダイアログ](src/map/common/temporary-image-preview.ts)で開く。同一オリジンの `/static/images/{filename}` から元画像を取得し、縦横比を保って全体が収まる最大サイズで表示する。PC版では各辺に白枠と背景クリック用の余白を16pxずつ確保し、モバイル版では画面全体を使う。共通の拡大・移動処理で初期表示の1〜10倍に拡大・縮小し、画面回転時は倍率を保って表示枠と移動範囲を更新する。印刷用の地図にはこの操作を登録しない。
 
 細かな図形種別、制限値、共有期限、印刷用紙、ナウキャストの仕様は [ルート仕様書](../../SPECIFICATION.md) を参照する。
 
@@ -317,7 +329,7 @@ npm run build
 - 初期map APIから取得したquery/as_ofと対象IDをmap-filter JSON APIに渡す。候補は追加条件で狭めず、0件でも編集・解除できる。候補・件数・検索は読み取りトランザクション内で取得する。
 - answer-filter.tsはorigin・親window・requestId・更新IDを確認し、初期対象の部分集合だけを受け付ける。対象IDは種別を含む。保持済みレイヤを再利用し、iframeを再読み込みしない。中心・ズーム・名前検索・レイヤ選択を保持する。
 - 共通検索のisRecordAllowedは任意の判定関数。未指定の通常地図は従来動作。登録地図では検索解除・レイヤ切替でも追加条件を維持する。表示件数は実際に表示中のレイヤを数え、表示不可の対象と区別する。
-- 失敗時は直前の地図を維持し、古い応答・閉じた画面の応答を破棄する。解除は元の一覧条件へ戻す。範囲変更は「表示対象に合わせる」で明示的に行う。閉じるボタンは左下。一覧状態・通常地図設定は保存変更しない。
+- 失敗時は直前の地図を維持し、古い応答・閉じた画面の応答を破棄する。解除は元の一覧条件へ戻す。範囲変更は「表示対象に合わせる」で明示的に行う。「閉じる」はヘッダー右上に配置する。一覧状態・通常地図設定は保存変更しない。
 - answer-preview.tsは継承した初期位置の維持・件数・query/targetsのready通知を担当する。継承位置がないか不正な場合だけ対象全体へ合わせる。手動の「表示範囲の移動」は引き続き利用できる。失敗はform-answer-map-error.htmlで通知する。HTMLのJSON値はjson_encode_for_html経由とし、成功・失敗ともno-store。
 - 色分けUI・凡例は追加絞り込みへ置き換える。answer-analysis.tsと任意analysis入力は旧呼び出しの互換性維持に限って残す。
 
@@ -354,7 +366,9 @@ npm run build
 
 `map/common/answer-coloring.ts` と `answer-map-presets.ts` をPC・モバイルVueから再エクスポートし、条件型・検証を共用する。`map-analysis.ts` は通常地図と登録地図の分類優先処理を共用し、通常地図のレイヤースコープを既存map-filterへ接続する。`coloring-editor.ts` はDOM部品で、VueのAnswerColoringPanelは薄いラッパーとなる。詳しい検索は同部品と保存条件ダイアログを組み込む。
 
-「詳しい検索と色分け」は最大1440px・高さ90dvhとし、幅1000px超では左に絞り込み、右に色分けを配置する。それ以下では1列に並べる。色分けはh3の見出しで常時表示し、登録分析のサイドパネルは従来のdetails・矢印・全幅実行ボタンと書式を維持する。専用CSSは `.advanced-map-search.has-analysis` 内に限定する。保存条件の一覧は `map-presets-table.ts` とCSSをVue・テンプレート双方から使用し、同じ6列の表を表示する。呼び出しは下書きの復元だけを行い、一覧を残して完了メッセージを表示する。全画面の別画面地図には専用のリロードボタンを設けない。
+「詳しい検索と色分け」は最大1440px・高さ90dvhとし、幅1000px超では左に絞り込み、右に色分けを配置する。それ以下では1列に並べる。「保存した検索条件」と「閉じる」は共通の小型サイズで上端を揃え、横幅は各ラベルに合わせる。「閉じる」は枠線を含む上端・右端から各16px空ける。幅600px以下では上段左に「保存した検索条件」、右に「閉じる」、下段中央に見出しを置く。
+
+色分けはh3の見出しで常時表示し、登録分析のサイドパネルは従来のdetails・矢印・全幅実行ボタンと書式を維持する。専用CSSは `.advanced-map-search.has-analysis` 内に限定する。保存条件の一覧は `map-presets-table.ts` とCSSをVue・テンプレート双方から使用し、同じ6列の表を表示する。呼び出しは下書きの復元だけを行い、一覧を残して完了メッセージを表示する。全画面の別画面地図には専用のリロードボタンを設けない。
 
 既存ProgressSpinnerのSVG定義とアニメーションを `progress-spinner.ts` / CSSへ共通化する。テンプレートではnative dialogの最前面にスピナーを表示し、検索・色分け・条件呼び出しの完了、失敗、中断、タイムアウトで解除する。PCトップの検索は `mapObjectFilter` のrequestIdとruntimeIdが一致する完了通知を待ち、別画面地図は同画面内の適用処理を待つ。
 

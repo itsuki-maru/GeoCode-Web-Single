@@ -1,5 +1,6 @@
 import { inspectSpzUpload } from "../spz-viewer/media";
 import { inspectGlbUpload, modelFormat } from "./model";
+import { convertMovToMp4, isMovFile } from "./mov";
 import { uploadSizeError } from "./upload-limit";
 
 interface Poster {
@@ -24,6 +25,7 @@ export function isModelSelection(selection: Selection | null): selection is Mode
 export function initialUploadState() {
   return {
     selection: null as Selection | null,
+    conversion: null as { fileName: string; message: string; percent: number | null } | null,
     inspecting: false,
     isPrivate: undefined as boolean | undefined,
     checkingPrivacy: false,
@@ -85,8 +87,11 @@ export function uploadSelection(
 ) {
   let generation = 0;
   let preparing = false;
+  let converter: AbortController | undefined;
   function clear() {
     ++generation;
+    converter?.abort();
+    converter = undefined;
     if (preparing) deps.progress();
     preparing = false;
     Object.assign(state, initialUploadState());
@@ -124,9 +129,6 @@ export function uploadSelection(
     const kind = modelFormat(file.name);
     if (modelOnly && !kind)
       return deps.notify("拡張子が .spz または .glb のファイルを選んでください。");
-    if (!kind && !deps.allowedTypes.includes(file.type)) {
-      return deps.notify("許可されていない形式のファイルです。");
-    }
     if (kind) {
       state.inspecting = true;
       try {
@@ -147,8 +149,46 @@ export function uploadSelection(
       await checkPrivacy();
       return;
     }
+    const mov = isMovFile(file);
+    if (!mov && !deps.allowedTypes.includes(file.type)) {
+      return deps.notify("許可されていない形式のファイルです。");
+    }
     const sizeError = uploadSizeError(file, limitMb);
     if (sizeError) return deps.notify(sizeError);
+    // MOV原本は選択状態に入れない。ポスター生成の失敗時にも変換済みMP4のみを扱う。
+    if (mov) {
+      converter = new AbortController();
+      state.conversion = {
+        fileName: file.name,
+        message: "MP4への変換を準備しています。",
+        percent: null,
+      };
+      try {
+        file = await convertMovToMp4(file, {
+          limitMb,
+          signal: converter.signal,
+          onProgress(message, percent) {
+            if (id !== generation || !state.conversion) return;
+            state.conversion.message = message;
+            state.conversion.percent = percent;
+          },
+        });
+        if (id !== generation) return;
+        if (uploadSizeError(file, limitMb)) {
+          state.error = `変換後のMP4が上限の${limitMb} MiBを超えています。`;
+          return;
+        }
+      } catch (error) {
+        if (id !== generation) return;
+        state.error = error instanceof Error ? error.message : "MOVをMP4に変換できませんでした。";
+        return;
+      } finally {
+        if (id === generation) {
+          converter = undefined;
+          state.conversion = null;
+        }
+      }
+    }
     if (file.type === "application/pdf") {
       state.selection = { kind: "pdf", file };
       return;

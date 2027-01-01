@@ -1,3 +1,4 @@
+/// <reference types="vitest/jsdom" />
 import { createPinia, setActivePinia } from "pinia";
 import { shallowMount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, ref } from "vue";
@@ -1426,7 +1427,7 @@ describe("table visibility without reloading the map", () => {
     wrapper!.getComponent({ name: "MapToolbar" }).vm.$emit("openFunction");
     await flushPromises();
     expect(table().props("active")).toBe(true);
-    await wrapper!.get("#function-close-elm").trigger("click");
+    await wrapper!.get("#content-function > #function-close-elm:first-child").trigger("click");
     expect(table().props("active")).toBe(false);
     await flushPromises();
     expect(frameComponent().vm).toBe(frameVm);
@@ -1466,6 +1467,8 @@ async function operationsReady(extraStubs: Record<string, unknown> = {}, attache
       provide: { isShowAppHeader: ref(true), showSplashScreen: ref(false) },
       stubs: {
         MapIframe: frame,
+        ModalHeader: false,
+        UploadedLinkContent: false,
         LayerListModal: operationStub("LayerListModal", ["isOpen"], {
           initSearch: initializeLayerList,
           handleOpen: initializeLayerList,
@@ -1596,19 +1599,15 @@ describe("地図画面のレイヤ・編集・共有操作", () => {
     expect(modal.props()).toMatchObject({ isOpen: false, targetId: "" });
   });
 
-  it("アップロード画像を編集中のオブジェクトにだけ挿入する", async () => {
+  it("動画を登録すると編集中のオブジェクトにMP4のリンクを挿入したことを通知する", async () => {
     await operationsReady();
-    const upload = operationComponent("ImageUploadModal");
-    upload.vm.$emit("uploaded", "![画像](https://example.test/file.png)", "file");
-    await flushPromises();
-    expect(insertMarkdown).not.toHaveBeenCalled();
     operationComponent("MapObjectTable").vm.$emit("editObject", "marker", "a");
     await flushPromises();
-    upload.vm.$emit("uploaded", "![画像](https://example.test/file.png)", "file");
+    const link = "?[旅行.mp4](https://example.test/file.mp4)";
+    operationComponent("ImageUploadModal").vm.$emit("uploaded", link, "file.mp4");
     await flushPromises();
-    expect(insertMarkdown).toHaveBeenCalledExactlyOnceWith(
-      "![画像](https://example.test/file.png)",
-    );
+    expect(insertMarkdown).toHaveBeenCalledExactlyOnceWith(link);
+    expect(operationMessage()).toContain("動画のリンクを挿入しました。");
   });
 
   it("3D空間の登録を取り消した後は通常のファイル追加に戻れる", async () => {
@@ -1826,6 +1825,13 @@ describe("地図画面のレイヤ・編集・共有操作", () => {
     await flushPromises();
     expect(list.props("isOpen")).toBe(true);
     expect(form.props("isOpen")).toBe(false);
+
+    await clickIn(list.element, "新規発行");
+    expect(form.props("isOpen")).toBe(true);
+    await clickIn(form.element, "閉じる");
+    expect(form.props("isOpen")).toBe(false);
+    expect(list.props("isOpen")).toBe(true);
+    expect(api.post).not.toHaveBeenCalled();
 
     for (const [layer, label] of [
       ["a", "第一区"],
@@ -2211,7 +2217,7 @@ it("マーカー削除APIの失敗時に原本と地図を保持する", async (
   expect(operationMessage()).toBe("マーカーを削除できませんでした。");
 });
 
-describe("通知の検証とアップロード状態の連携", () => {
+describe("地図オブジェクトの差分通知の検証", () => {
   it.each([
     { operation: "upsert", objectType: "marker", object: { id: "bad", geojson: {} } },
     { operation: "upsert", objectType: "shape", object: { id: "bad", marker_name: "bad" } },
@@ -2297,26 +2303,100 @@ describe("通知の検証とアップロード状態の連携", () => {
     expect(ack.mock.calls.every(([success]) => success)).toBe(true);
     expect(frameComponent().props("srcUrl")).toContain("layer=b");
   });
+});
+
+describe("ファイルのアップロード完了時のリンク", () => {
+  const photoLink = "![写真](/photo.png)";
+  const originalUrl = window.location.href;
+  const writeText = vi.fn();
+  const manualDialog = () => wrapper!.find("#overlay-uploaded-message");
+  async function uploaded(link: string, filename: string) {
+    operationComponent("ImageUploadModal").vm.$emit("uploaded", link, filename);
+    await flushPromises();
+  }
+
+  beforeEach(() => {
+    writeText.mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { userAgent: navigator.userAgent, clipboard: { writeText } });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.getSelection()?.removeAllRanges();
+    jsdom.reconfigure({ url: originalUrl });
+  });
+
+  it.each([
+    ["photo.png", photoLink],
+    ["video.mp4", "?[動画](/video.mp4)"],
+    ["file.pdf", "[資料](/file.pdf)"],
+    ...formats.map((format) => [savedModel(format), modelLink(format)]),
+  ])("%sのリンク全体を自動コピーし、完了通知だけを表示する", async (filename, link) => {
+    jsdom.reconfigure({ url: "https://example.test/" });
+    await operationsReady({}, true);
+    await uploaded(link, filename);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(link);
+    expect(insertMarkdown).not.toHaveBeenCalled();
+    expect(manualDialog().exists()).toBe(false);
+    expect(operationComponent("MessageModal").props("isOpen")).toBe(true);
+    expect(operationMessage()).toBe("アップロード完了。リンクをクリップボードにコピーしました。");
+  });
+
+  it.each(["marker", "shape"])("%sの編集中はコピーせず本文に挿入する", async (type) => {
+    await operationsReady({}, true);
+    operationComponent("MapObjectTable").vm.$emit("editObject", type, "a");
+    await flushPromises();
+    await uploaded(photoLink, "photo.png");
+    expect(insertMarkdown).toHaveBeenCalledExactlyOnceWith(photoLink);
+    expect(writeText).not.toHaveBeenCalled();
+    expect(manualDialog().exists()).toBe(false);
+  });
+
+  it("クリップボード非対応でも手動コピー用にリンクを表示する", async () => {
+    vi.stubGlobal("navigator", { userAgent: navigator.userAgent });
+    await operationsReady({}, true);
+    await uploaded(photoLink, "photo.png");
+    expect(manualDialog().isVisible()).toBe(true);
+    expect(manualDialog().find(".upload-copy-button").exists()).toBe(false);
+    expect(manualDialog().get("code").text()).toBe(photoLink);
+    expect(operationMessage()).not.toContain("コピーしました");
+  });
+
+  it("通常のHTTPではコピーを試さず、タップでリンク全体を選択する", async () => {
+    jsdom.reconfigure({ url: "http://example.test/" });
+    await operationsReady({}, true);
+    await uploaded(photoLink, "photo.png");
+    expect(manualDialog().isVisible()).toBe(true);
+    expect(manualDialog().find(".upload-copy-button").exists()).toBe(false);
+    await manualDialog().get("code").trigger("click");
+    expect(writeText).not.toHaveBeenCalled();
+    expect(window.getSelection()?.toString()).toBe(photoLink);
+  });
+
   it.each(formats)(
-    "%sのコピーを拒否されたら、リンク全体を手動コピー用に選択する",
+    "%sの自動コピーと再試行を拒否されたら、リンク全体を手動コピー用に選択する",
     async (format) => {
       await operationsReady({}, true);
       const filename = savedModel(format);
       const link = `[3D空間を開く](/images/${format}/${filename})`;
-      const writeText = vi.fn().mockRejectedValue(new Error("denied"));
-      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-      operationComponent("ImageUploadModal").vm.$emit("uploaded", link, filename);
+      writeText.mockRejectedValue(new Error("denied"));
+      await uploaded(link, filename);
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(link);
+      expect(manualDialog().isVisible()).toBe(true);
+      expect(manualDialog().find("code").exists()).toBe(false);
+      await manualDialog().get(".upload-copy-button").trigger("click");
       await flushPromises();
-      await wrapper!.get("#link-copy-btn").trigger("click");
-      await flushPromises();
-      expect(writeText).toHaveBeenCalledWith(link);
+      expect(writeText).toHaveBeenNthCalledWith(2, link);
+      expect(manualDialog().get("code").text()).toBe(link);
       expect(window.getSelection()?.toString()).toBe(link);
       expect(operationMessage()).not.toContain("コピーしました");
-      window.getSelection()?.removeAllRanges();
+      await manualDialog().get("header button").trigger("click");
+      await uploaded(photoLink, "photo.png");
+      expect(manualDialog().find("code").exists()).toBe(false);
+      expect(manualDialog().get(".upload-copy-button").text()).toBe("リンクをコピー");
     },
   );
 
-  it("進捗を表示モーダルへ反映し、公開したアップロードリンクをコピーできる", async () => {
+  it("アップロードの進捗を表示モーダルへ反映する", async () => {
     await operationsReady({}, true);
     const progress = {
       isOpen: true,
@@ -2331,22 +2411,31 @@ describe("通知の検証とアップロード状態の連携", () => {
       isOpen: true,
       progress,
     });
-    if (OPERATIONS_MOBILE)
-      operationComponent("ImageUploadModal").vm.$emit("uploaded", "![写真](/photo.png)", "file");
-    else
-      operationComponent("ImageUploadModal").vm.$emit(
-        "showUploadedUrl",
-        "![写真](/photo.png)",
-        "file",
-      );
+  });
+
+  it.each([
+    ["photo.png", photoLink],
+    ["video.mp4", "?[動画](/video.mp4)"],
+    ["file.pdf", "[資料](/file.pdf)"],
+  ])("%sの自動コピーが拒否されたらMarkdownを見せずに再試行できる", async (file, link) => {
+    jsdom.reconfigure({ url: "http://localhost/" });
+    await operationsReady({}, true);
+    writeText.mockRejectedValueOnce(new Error("denied"));
+    await uploaded(link, file);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(link);
+    expect(manualDialog().isVisible()).toBe(true);
+    expect(manualDialog().text()).not.toContain(link);
+    expect(manualDialog().find("pre").exists()).toBe(false);
+    await manualDialog().get(".upload-copy-button").trigger("click");
     await flushPromises();
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    await wrapper!.get("#link-copy-btn").trigger("click");
-    expect(writeText).toHaveBeenCalledExactlyOnceWith("![写真](/photo.png)");
+    expect(writeText).toHaveBeenNthCalledWith(2, link);
     expect(operationMessage()).toContain("コピーしました");
-    await wrapper!.get("#message-close-btn").trigger("click");
-    expect(wrapper!.get("code").text()).toBe("");
+    const dialog = wrapper!.get("#content-uploaded-message");
+    expect(dialog.get("header h2").text()).toBe("メッセージ");
+    expect(dialog.get("header").classes()).toContain("mobile-inline-header");
+    expect(dialog.find(".btn-close").exists()).toBe(false);
+    await dialog.get("header .compact-modal-close").trigger("click");
+    expect(manualDialog().exists()).toBe(false);
   });
 });
 

@@ -74,14 +74,16 @@ const onDelete = async (): Promise<void> => {
 
 <template>
   <BaseModal :isOpen="isOpen && !deleteOnly" :zIndex="readOnly ? 15 : 2" @close="emit('close')">
+    <header v-if="!readOnly" class="preview-header">
+      <button type="button" class="compact-modal-close" @click="emit('close')">閉じる</button>
+    </header>
     <div class="preview-content">
       <div v-if="imageUrl" class="image-preview">
         <video v-if="isMP4(imageFilename)" controls :src="imageUrl" id="img-preview"></video>
         <ZoomableImage v-else-if="isOpen" :key="imageUrl" :src="imageUrl" />
       </div>
       <div class="btn-zone" v-if="!readOnly">
-        <button @click.prevent="showDeleteConfirm = true">削除</button>
-        <button @click.prevent="emit('close')">閉じる</button>
+        <button type="button" @click="showDeleteConfirm = true">削除</button>
       </div>
     </div>
   </BaseModal>
@@ -96,32 +98,47 @@ const onDelete = async (): Promise<void> => {
 </template>
 
 <style scoped>
+.preview-header {
+  text-align: right;
+  margin-bottom: 12px;
+}
+
 .preview-content {
-  max-width: 50vw;
-  height: auto;
-  width: auto;
+  /* 外側のクリック領域とモーダル内の余白を各辺16pxずつ残す。 */
+  max-width: calc(100vw - 64px);
+  --preview-max-height: calc(100dvh - 64px);
   background: #fff;
   text-align: center;
 }
 
-.preview-content :deep(#img-preview) {
-  max-width: 100%;
-  max-height: 70vh;
+/* 一覧では画像の上下に「閉じる」と「削除」の領域を確保する。 */
+.preview-header + .preview-content {
+  --preview-max-height: calc(100dvh - 12rem);
 }
 
 .btn-zone {
   margin-top: 20px;
   display: flex;
-  justify-content: space-between;
+}
+
+/* 動画は従来の表示サイズを維持する。 */
+@media (orientation: landscape) {
+  .preview-content:has(video) {
+    max-width: 50vw;
+  }
+
+  video#img-preview {
+    max-height: 70vh;
+  }
 }
 
 @media (orientation: portrait) {
-  .preview-content {
-    max-width: calc(100vw - 64px);
-  }
-
-  .preview-content :deep(#img-preview) {
+  video#img-preview {
     max-height: calc(100dvh - 160px);
   }
+}
+
+.preview-header + .preview-content video#img-preview {
+  max-height: min(70vh, var(--preview-max-height));
 }
 </style>

@@ -13,9 +13,24 @@ vi.mock("@panzoom/panzoom", () => ({ default: panzoom }));
 
 const path = "/static/images/photo.png?size=full#image";
 const stopMapPan = vi.fn();
+const observe = vi.fn();
+const disconnect = vi.fn();
+let resize: () => void;
 let preview: ReturnType<typeof createTemporaryImagePreview>;
 
 beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resize = callback;
+      }
+      observe = observe;
+      disconnect = disconnect;
+    },
+  );
+  observe.mockClear();
+  disconnect.mockClear();
   // jsdom では未実装のダイアログ開閉と close イベントを再現する。
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
@@ -32,21 +47,46 @@ beforeEach(() => {
 
 afterEach(() => {
   preview.dispose();
+  vi.unstubAllGlobals();
+  delete document.documentElement.dataset.mode;
   document.body.replaceChildren();
   Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
   Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
 });
 
-function show() {
+function show(mode = "desktop") {
+  document.documentElement.dataset.mode = mode;
   preview.open(path);
   const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
-  const image = dialog.querySelector("img")!;
-  return { dialog, image };
+  const stage = dialog.querySelector<HTMLElement>(".image-stage")!;
+  const viewport = stage.querySelector<HTMLElement>(".zoom-viewport")!;
+  const image = viewport.querySelector("img")!;
+  const bounds = vi.spyOn(stage, "getBoundingClientRect");
+  bounds.mockReturnValue(new DOMRect(0, 0, mode === "desktop" ? 1216 : 400, 800));
+  return { dialog, stage, viewport, image, bounds };
+}
+
+function loadImage(image: HTMLImageElement) {
+  Object.defineProperties(image, {
+    complete: { value: true },
+    naturalWidth: { value: 640 },
+    naturalHeight: { value: 360 },
+  });
+  image.dispatchEvent(new Event("load"));
 }
 
 function wheel(image: HTMLImageElement) {
   image.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true, cancelable: true }));
 }
+
+it("画像プレビューを小型の「閉じる」ボタンで閉じる", () => {
+  const { dialog } = show();
+  const button = dialog.querySelector("button")!;
+  expect(button.textContent).toBe("閉じる");
+  expect(button.classList.contains("compact-modal-close")).toBe(true);
+  button.click();
+  expect(dialog.isConnected).toBe(false);
+});
 
 it("同一オリジンの画像配信パス以外ではダイアログを開かない", () => {
   for (const url of [
@@ -88,28 +128,37 @@ it("画像の表示中は地図にキー入力を渡さず、印刷ショート�
   }
 });
 
-it("元画像の読み込み後に1〜5倍で操作でき、閉じて開き直すと初期状態に戻る", () => {
-  const first = show();
+it.each(["desktop", "mobile"])("%s で画像全体を表示し、1〜10倍で操作できる", (mode) => {
+  const first = show(mode);
   expect(first.image.src).toBe(new URL(path, location.href).href);
   expect(first.image.draggable).toBe(false);
   expect(panzoom).not.toHaveBeenCalled();
-  first.image.dispatchEvent(new Event("load"));
+  expect(first.viewport.hidden).toBe(true);
+  loadImage(first.image);
+  expect(first.viewport.hidden).toBe(false);
+  expect(observe).toHaveBeenCalledWith(first.stage);
+  const size = () => [first.viewport.style.width, first.viewport.style.height];
+  expect(size()).toEqual(mode === "desktop" ? ["1216px", "684px"] : ["400px", "225px"]);
   expect(panzoom).toHaveBeenCalledExactlyOnceWith(
     first.image,
-    expect.objectContaining({ contain: "outside", minScale: 1, maxScale: 5 }),
+    expect.objectContaining({ contain: "outside", minScale: 1, maxScale: 10 }),
   );
   const original = panzoom.mock.results[0].value;
   wheel(first.image);
   expect(original.zoomWithWheel).toHaveBeenCalledOnce();
-  window.dispatchEvent(new Event("resize"));
+  first.bounds.mockReturnValue(new DOMRect(0, 0, 800, 360));
+  resize();
+  expect(size()).toEqual(["640px", "360px"]);
   expect(original.pan).toHaveBeenCalledWith(20, -10);
+  expect(panzoom).toHaveBeenCalledOnce();
 
   first.dialog.querySelector("button")!.click();
   expect(first.dialog.isConnected).toBe(false);
   expect(original.destroy).toHaveBeenCalledOnce();
-  const reopened = show();
+  expect(disconnect).toHaveBeenCalledOnce();
+  const reopened = show(mode);
   expect(reopened.image).not.toBe(first.image);
-  reopened.image.dispatchEvent(new Event("load"));
+  loadImage(reopened.image);
   expect(panzoom).toHaveBeenCalledTimes(2);
   wheel(reopened.image);
   expect(panzoom.mock.results[1].value.zoomWithWheel).toHaveBeenCalledOnce();
@@ -118,7 +167,7 @@ it("元画像の読み込み後に1〜5倍で操作でき、閉じて開き直�
 
 it.each(["Escape", "dispose"])("%s でダイアログと画像操作を解除する", (action) => {
   const { dialog, image } = show();
-  image.dispatchEvent(new Event("load"));
+  loadImage(image);
   const instance = panzoom.mock.results[0].value;
   if (action === "dispose") preview.dispose();
   else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) dialog.close();
@@ -133,14 +182,14 @@ it.each(["Escape", "dispose"])("%s でダイアログと画像操作を解除す
 it("閉じた後で読み込みが完了してもズームを開始しない", () => {
   const { dialog, image } = show();
   dialog.querySelector("button")!.click();
-  image.dispatchEvent(new Event("load"));
+  loadImage(image);
   expect(panzoom).not.toHaveBeenCalled();
 });
 
 it("プレビュー中の画面回転で地図の自動パンを止め、閉じた後は干渉しない", () => {
   const { dialog, image } = show();
   window.dispatchEvent(new Event("resize"));
-  image.dispatchEvent(new Event("load"));
+  loadImage(image);
   window.dispatchEvent(new Event("resize"));
   expect(stopMapPan).toHaveBeenCalledTimes(2);
   dialog.close();

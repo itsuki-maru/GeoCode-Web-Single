@@ -70,6 +70,14 @@
                 color: #b91c1c;
             }
 
+            /* 親画面の左下にある「閉じる」（下端5%、高さ36px）との間に8px空ける。 */
+            #map .leaflet-top.leaflet-left {
+                max-height: calc(95% - 44px);
+                overflow-y: auto;
+                scrollbar-gutter: stable;
+                overscroll-behavior-y: contain;
+            }
+
             /* 下の操作ボタンを確保し、レイヤ一覧だけを残りの高さに収める。 */
             #map .leaflet-top.leaflet-right {
                 display: flex;

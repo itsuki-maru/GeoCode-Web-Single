@@ -64,6 +64,15 @@ async function submit(wrapper: ReturnType<typeof render>["wrapper"]) {
   await wrapper.get("form").trigger("submit");
   await flushPromises();
 }
+async function closeMessage(wrapper: ReturnType<typeof render>["wrapper"]) {
+  const dialog = wrapper.get("#content-message");
+  expect(dialog.get("header h2").text()).toBe("メッセージ");
+  expect(dialog.find(".btn-close").exists()).toBe(false);
+  const close = dialog.get("header button.compact-modal-close");
+  expect(close.text()).toBe("閉じる");
+  await close.trigger("click");
+  expect(wrapper.get<HTMLElement>("#overlay-message").element.style.display).toBe("none");
+}
 async function challenge() {
   deps.post.mockResolvedValueOnce({ data: { totp_required: true, challenge_id: "challenge-7" } });
   const state = render();
@@ -124,9 +133,7 @@ describe("login and two-factor authentication", () => {
     expect(deps.login).not.toHaveBeenCalled();
     expect(deps.push).not.toHaveBeenCalled();
     expect(visible.value).toBe(false);
-    await wrapper.get("#overlay-message button").trigger("click");
-    await flushPromises();
-    expect(wrapper.get("#overlay-message").attributes("style")).toContain("display: none");
+    await closeMessage(wrapper);
   });
   it.each([new Error("offline"), { isAxiosError: true }])(
     "never authenticates after a transport failure",
@@ -166,7 +173,7 @@ describe("login and two-factor authentication", () => {
     await form.trigger("submit");
     await flushPromises();
     expect(deps.post).toHaveBeenCalledTimes(2);
-    await wrapper.get("#overlay-message button").trigger("click");
+    await closeMessage(wrapper);
     await form.get("input").setValue("234567");
     await form.trigger("submit");
     await flushPromises();
@@ -352,8 +359,6 @@ describe("account creation", () => {
     expect(deps.push).not.toHaveBeenCalled();
     expect(wrapper.get<HTMLInputElement>("#username").element.value).toBe("");
     expect(wrapper.text()).toContain("使用できないユーザー名です。");
-    await wrapper.get("#overlay-message button").trigger("click");
-    await flushPromises();
-    expect(wrapper.get("#overlay-message").attributes("style")).toContain("display: none");
+    await closeMessage(wrapper);
   });
 });

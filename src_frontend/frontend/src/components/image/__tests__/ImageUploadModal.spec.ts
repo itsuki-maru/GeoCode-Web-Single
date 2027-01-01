@@ -7,6 +7,7 @@ const deps = vi.hoisted(() => ({
   post: vi.fn(),
   get: vi.fn(),
   resize: vi.fn(),
+  convert: vi.fn(),
   poster: vi.fn(),
   refresh: vi.fn(),
 }));
@@ -16,6 +17,10 @@ vi.mock("@/composables/useImageResize", () => ({
 }));
 vi.mock("@/composables/useVideoPoster", () => ({
   useVideoPoster: () => ({ generateVideoPoster: deps.poster }),
+}));
+vi.mock(import("../../../../../template-scripts/src/media/mov"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  convertMovToMp4: deps.convert,
 }));
 vi.mock("@/stores/images", () => ({ useImageStore: () => ({ initList: deps.refresh }) }));
 vi.mock("@/setting", () => ({ baseUrl: "https://app.example.test" }));
@@ -64,6 +69,18 @@ async function upload(wrapper: ReturnType<typeof render>) {
 }
 
 describe("asset upload validation, lifecycle and output", () => {
+  it.each([false, true])("PC版の見出しから閉じる（3D専用 %s）", async (modelMode) => {
+    const wrapper = render();
+    await wrapper.setProps({ modelMode });
+    expect(wrapper.get(".modal-header h2").text()).toBe(
+      modelMode ? "3D空間の追加" : "ファイルの追加",
+    );
+    expect(wrapper.find(".btn-zone").exists()).toBe(false);
+    const close = wrapper.get(".modal-header .modal-close-button");
+    expect(close.text()).toBe("閉じる");
+    await close.trigger("click");
+    expect(wrapper.emitted("close")).toHaveLength(1);
+  });
   it("keeps upload disabled until a supported file is selected", async () => {
     const wrapper = render();
     expect(button(wrapper).element.disabled).toBe(true);
@@ -173,6 +190,11 @@ describe("asset upload validation, lifecycle and output", () => {
     await select(wrapper, file());
     await button(wrapper).trigger("click");
     expect(button(wrapper).element.disabled).toBe(true);
+    const close = wrapper.get<HTMLButtonElement>(".modal-header .modal-close-button");
+    expect(close.element.disabled).toBe(true);
+    await close.trigger("click");
+    await wrapper.get(".base-modal-overlay").trigger("click");
+    expect(wrapper.emitted("close")).toBeUndefined();
     await button(wrapper).trigger("click");
     expect(deps.post).toHaveBeenCalledOnce();
     const callback = deps.post.mock.calls[0]![2].onUploadProgress;
@@ -193,6 +215,7 @@ describe("asset upload validation, lifecycle and output", () => {
     resolve({ data: { uuid_filename: "saved.png" } });
     await flushPromises();
     expect(wrapper.emitted("uploaded")).toHaveLength(1);
+    expect(close.element.disabled).toBe(false);
   });
   it("アップロード時に上限を超えた場合はサーバーが返した上限を案内する", async () => {
     const wrapper = render();
@@ -242,6 +265,93 @@ describe("asset upload validation, lifecycle and output", () => {
       ]);
     });
   }
+});
+
+describe("MOVの選択とMP4への変換", () => {
+  it.each(["video/quicktime", "", "video/mp4"])(
+    "MIMEが '%s' でも変換したMP4だけをポスター生成・送信・リンクに使う",
+    async (type) => {
+      const wrapper = render();
+      expect(wrapper.get('input[type="file"]').attributes("accept")).toContain(".mov");
+      const original = file(type, "旅行.MoV");
+      const converted = file("video/mp4", "旅行.mp4");
+      deps.convert.mockResolvedValueOnce(converted);
+      deps.post.mockResolvedValueOnce({ data: { uuid_filename: "saved.mp4" } });
+      await select(wrapper, original);
+      expect(deps.convert).toHaveBeenCalledWith(
+        original,
+        expect.objectContaining({ limitMb: 100 }),
+      );
+      expect(deps.poster).toHaveBeenCalledWith(converted);
+      expect(deps.resize).not.toHaveBeenCalled();
+      expect(deps.post).not.toHaveBeenCalled();
+      expect(wrapper.text()).toContain("旅行.mp4");
+      await upload(wrapper);
+      const body = deps.post.mock.calls[0]![1] as FormData;
+      expect(body.get("upload_file")).toBe(converted);
+      expect(body.get("asset_kind")).toBe("video");
+      expect(body.has("poster_file")).toBe(true);
+      expect(wrapper.emitted("uploaded")?.[0]?.[0]).toContain("?[旅行.mp4]");
+      expect(wrapper.emitted("message")?.at(-1)).toEqual(["動画のリンクを挿入しました。"]);
+    },
+  );
+
+  it("3D専用モードと入力上限超過では変換せず、変換エラーや出力上限超過では送信しない", async () => {
+    const wrapper = render();
+    const original = file("video/quicktime", "clip.mov");
+    await wrapper.setProps({ modelMode: true });
+    expect(wrapper.get('input[type="file"]').attributes("accept")).not.toContain(".mov");
+    await select(wrapper, original);
+    await wrapper.setProps({ modelMode: false });
+    const large = file("", "large.mov");
+    Object.defineProperty(large, "size", { value: 100 * 1024 ** 2 + 1 });
+    await select(wrapper, large);
+    expect(deps.convert).not.toHaveBeenCalled();
+    deps.convert.mockRejectedValueOnce(new Error("MOVを変換できません。"));
+    await select(wrapper, original);
+    expect(wrapper.get('[role="alert"]').text()).toContain("MOVを変換できません。");
+    expect(button(wrapper).element.disabled).toBe(true);
+    const converted = file("video/mp4", "clip.mp4");
+    Object.defineProperty(converted, "size", { value: large.size });
+    deps.convert.mockResolvedValueOnce(converted);
+    await select(wrapper, original);
+    expect(wrapper.get('[role="alert"]').text()).toContain("100 MiB");
+    expect(button(wrapper).element.disabled).toBe(true);
+    expect(deps.poster).not.toHaveBeenCalled();
+    expect(deps.post).not.toHaveBeenCalled();
+  });
+
+  it.each(["中止", "再選択", "閉じる"])(
+    "変換中の進捗を表示し、%s後は処理を中断して遅れた応答を無視する",
+    async (action) => {
+      const wrapper = render();
+      let finish!: (value: File) => void;
+      deps.convert.mockReturnValueOnce(
+        new Promise<File>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      await select(wrapper, file("", "clip.MOV"));
+      const { signal, onProgress } = deps.convert.mock.calls[0]![1];
+      expect(signal.aborted).toBe(false);
+      expect(button(wrapper).element.disabled).toBe(true);
+      onProgress("MP4に変換しています。", 42);
+      await flushPromises();
+      expect(wrapper.get('[role="status"]').text()).toContain("MP4に変換しています。");
+      expect(wrapper.get("progress").element.value).toBe(42);
+      if (action === "中止") await wrapper.get(".btn-secondary").trigger("click");
+      if (action === "再選択") await select(wrapper, file("application/pdf", "other.pdf"));
+      if (action === "閉じる") await wrapper.setProps({ isOpen: false });
+      expect(signal.aborted).toBe(true);
+      onProgress("変換が完了しました。", 100);
+      finish(file("video/mp4", "clip.mp4"));
+      await flushPromises();
+      expect(wrapper.find("progress").exists()).toBe(false);
+      expect(deps.poster).not.toHaveBeenCalled();
+      expect(button(wrapper).element.disabled).toBe(action !== "再選択");
+      if (action === "再選択") expect(wrapper.text()).toContain("other.pdf");
+    },
+  );
 });
 
 // ヘッダー検査だけを通るNGSP v4。ストリームの検証はサーバーが行う。

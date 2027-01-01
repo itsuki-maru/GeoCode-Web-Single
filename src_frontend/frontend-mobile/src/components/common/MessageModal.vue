@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import BaseModal from "./BaseModal.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -25,15 +26,20 @@ const emit = defineEmits<{
     :closeOnOverlayClick="!busy"
     @close="!props.busy && emit('close')"
   >
-    <h2 class="modal-h2">メッセージ</h2>
+    <ModalHeader
+      mobile
+      inline-when-fits
+      title="メッセージ"
+      :close-disabled="busy"
+      @close="emit('close')"
+    />
     <div class="input-text-zone">
       <p>
         <strong>{{ message }}</strong>
       </p>
     </div>
-    <div class="btn-close">
-      <button :disabled="busy" @click="emit('close')">閉じる</button>
-      <button v-if="confirmLabel" type="button" :disabled="busy" @click="emit('confirm')">
+    <div v-if="confirmLabel" class="message-actions">
+      <button type="button" :disabled="busy" @click="emit('confirm')">
         {{ confirmLabel }}
       </button>
     </div>
@@ -41,22 +47,18 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
-}
-
 .input-text-zone {
+  padding-block: 12px;
+  overflow-wrap: anywhere;
   text-align: center;
 }
 
-.btn-close {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 16px;
-  margin-top: 20px;
+.input-text-zone p {
+  margin: 0;
+}
+
+.message-actions {
+  margin-top: 16px;
   text-align: center;
-  align-items: center;
 }
 </style>

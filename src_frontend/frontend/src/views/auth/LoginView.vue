@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, inject, onBeforeUnmount } from "vue";
 import PasskeyLoginButton from "../../../../template-scripts/src/auth/PasskeyLoginButton.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import type { Ref } from "vue";
 import {
   passwordLoginError,
@@ -225,15 +226,18 @@ const loginInfo = ref(loginInfoInit);
     <!-- 各種メッセージモーダル -->
     <div id="overlay-message" v-show="isMessageModal">
       <div id="content-message">
-        <h2 class="modal-h2">メッセージ</h2>
-        <div class="input-text-zone">
-          <p>
-            <strong>{{ messageText }}</strong>
-          </p>
-        </div>
-        <div class="btn-close">
-          <button v-on:click="messageModalOpenClose('No Message')">閉じる</button>
-        </div>
+        <ModalHeader title="メッセージ" wrap-when-narrow>
+          <button
+            type="button"
+            class="compact-modal-close"
+            @click="messageModalOpenClose('No Message')"
+          >
+            閉じる
+          </button>
+        </ModalHeader>
+        <p class="input-text-zone">
+          <strong>{{ messageText }}</strong>
+        </p>
       </div>
     </div>
   </section>
@@ -447,6 +451,8 @@ body {
 }
 
 .input-text-zone {
+  margin: 0;
+  padding-block: 12px;
   text-align: center;
 }
 
@@ -504,6 +510,9 @@ a {
   z-index: 20;
   width: clamp(300px, 40vw, 420px);
   max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   padding: 1em;
   background: whitesmoke;
   border-radius: 10px;
@@ -562,12 +571,6 @@ a {
 
 .totp input {
   text-align: center;
-}
-
-.btn-close {
-  margin-top: 20px;
-  text-align: center;
-  align-items: center;
 }
 
 button {

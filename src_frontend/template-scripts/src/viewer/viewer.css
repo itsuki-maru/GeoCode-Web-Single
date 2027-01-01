@@ -1,4 +1,6 @@
 /* GeoCode-Web の3D空間画面。形式別のスタイルは描画領域と補助表示に限定する。 */
+@import "../common/compact-modal-close.css";
+
 :root {
   --panel: whitesmoke;
   --action: #5f5f5f;
@@ -100,6 +102,9 @@ canvas:focus-visible {
 }
 button:active {
   background: #e8e8e8;
+}
+:root[data-mode] {
+  --pad: 16px;
 }
 #viewer {
   position: relative;
@@ -208,7 +213,7 @@ button:active {
   }
 }
 @media (max-height: 520px) {
-  :root {
+  :root:not([data-mode]) {
     --top: max(6px, env(safe-area-inset-top));
   }
   #viewer {

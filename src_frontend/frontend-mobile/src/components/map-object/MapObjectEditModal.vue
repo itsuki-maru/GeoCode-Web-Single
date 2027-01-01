@@ -518,7 +518,12 @@ defineExpose({ insertUploadedMarkdown });
     >
       <header class="mobile-data-header">
         <h2 id="map-object-edit-h2">{{ isShape ? "図形情報の編集" : "マーカー情報の編集" }}</h2>
-        <button type="button" class="close-button" :disabled="updateBusy" @click="emit('close')">
+        <button
+          type="button"
+          class="close-button compact-modal-close"
+          :disabled="updateBusy"
+          @click="emit('close')"
+        >
           閉じる
         </button>
       </header>

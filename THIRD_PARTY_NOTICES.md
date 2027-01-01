@@ -22,8 +22,20 @@ The following files are bundled under `src_frontend/*/public` and/or copied into
 | Panzoom | `panzoom.min.js` | MIT |
 | Three.js | GLB・SPZの描画、GLTFLoaderによるGLBの読み込み | MIT |
 | @sparkjsdev/spark | SPZの読み込みと描画 | MIT |
+| @ffmpeg/ffmpeg 0.13.0 | MOV変換用のJavaScriptラッパー・Worker | MIT |
+| @ffmpeg/core 0.13.0 | FFmpeg・x264などを含むシングルスレッド版のJS・Wasm | GPL-2.0-or-later |
 | Font Awesome Free | `all.min.css` and referenced icon/font assets if distributed | Icons: CC BY 4.0; Fonts: SIL OFL 1.1; Code: MIT |
 | GitHub Markdown CSS or derived GitHub-style CSS | `github.css` | Verify the exact source and license before release. |
+
+## MOV動画の変換と対応ソース
+
+ブラウザーで実行する [FFmpeg.wasm 0.13.0](https://github.com/ffmpegwasm/ffmpeg.wasm/tree/v0.13.0) のコアにはGNU GPLバージョン2以降が適用されます。GPLが及ぶ結合物の全体については、そのGPLの条件が適用されます。アプリケーションの自作部分に対するMITライセンスは、GPLに基づく改変・再配布の権利を制限しません。
+
+配布版の「OSS Licenses」（`/licanses`）から以下を取得できます。
+
+- `/assets/mov-ffmpeg-sources-0.13.0.zip` にはコアと組み込みライブラリの対応ソース、パッチ、ビルド用ファイルを収録しています。
+- `/assets/geocode-frontend-sources.zip` には共通フロントエンドとMOV変換処理のソース、ビルド用ファイルを収録しています。
+- `/assets/template-third-party-licenses.txt` にはGNU GPLバージョン2全文、FFmpeg.wasmの著作権表示とライセンス、上流ソースの参照先を収録しています。
 
 ## Frontend npm Dependencies
 
@@ -79,5 +91,6 @@ Before publishing source or binaries:
 - Confirm that `.env`, SQLite databases, local configuration, test credentials, and personal data are not included.
 - Confirm that screenshots and user guide images do not disclose private data.
 - Confirm that bundled minified files retain required notices, or that this file includes equivalent attribution.
+- 「OSS Licenses」から両方のソースZIPとライセンス本文を取得でき、配布するフロントエンドとWasmに対応していることを確認してください。
 - Include this file and the root `LICENSE` in source archives and binary distributions when practical.
 - Re-run dependency license review after adding or upgrading dependencies.

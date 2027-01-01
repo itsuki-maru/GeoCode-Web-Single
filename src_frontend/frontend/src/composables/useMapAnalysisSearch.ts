@@ -227,6 +227,7 @@ export function useMapAnalysisSearch(
   };
   onMounted(() => {
     modal = createAdvancedMapSearchModal({
+      desktop: true,
       transport,
       getApplied: () => markers.attributeSearch,
       hasAppliedPresetFilter: () => markers.aiFilterTargets !== null,

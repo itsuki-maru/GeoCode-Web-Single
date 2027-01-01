@@ -1,0 +1,191 @@
+{
+  "version": "0.13.0",
+  "coreSha256": {
+    "js": "3768cf6956aed622263e073851e8fbda70fc18edf6b4daa66d04ae55ed262b5f",
+    "wasm": "835a6df221f059011db44c2d3a77bdfc3028518e505e9deb05c380ccc6fd5996"
+  },
+  "sources": [
+    {
+      "name": "ffmpeg.wasm",
+      "revision": "v0.13.0",
+      "commit": "446408e72652486ca7f759ee777440e93cc81d40",
+      "filename": "ffmpeg.wasm-0.13.0.tar.gz",
+      "upstream": "https://github.com/ffmpegwasm/ffmpeg.wasm.git#446408e72652486ca7f759ee777440e93cc81d40",
+      "url": "https://codeload.github.com/ffmpegwasm/ffmpeg.wasm/tar.gz/refs/tags/v0.13.0",
+      "sha256": "5fbc7d5a345d76d458671f19be04de17498ae4dfc2b4fc11c24223778608077c",
+      "bytes": 1264257
+    },
+    {
+      "name": "x264",
+      "revision": "b35605ace3ddf7c1a5d67a2eb553f034aef41d55",
+      "filename": "x264-b35605ace3dd.tar.gz",
+      "upstream": "https://code.videolan.org/videolan/x264.git#b35605ace3ddf7c1a5d67a2eb553f034aef41d55",
+      "url": "https://codeload.github.com/mirror/x264/tar.gz/b35605ace3ddf7c1a5d67a2eb553f034aef41d55",
+      "sha256": "cd71a7515b0e9a012e1ac9b1f8415bebcaf6fc97d4db32286642ac4c0fbe24f9",
+      "bytes": 1040327
+    },
+    {
+      "name": "x265",
+      "revision": "e444744c03978c1fb4e037168967020cf2648427",
+      "filename": "x265-e444744c0397.tar.gz",
+      "upstream": "https://bitbucket.org/multicoreware/x265_git.git#e444744c03978c1fb4e037168967020cf2648427",
+      "url": "https://bitbucket.org/multicoreware/x265_git/get/e444744c03978c1fb4e037168967020cf2648427.tar.gz",
+      "sha256": "0a3d41f6b4e2fe5a49d783d6631bd1a49c44cdf999074a3ff09e2cb71ac8ed33",
+      "bytes": 1836260
+    },
+    {
+      "name": "libvpx",
+      "revision": "6df3ec34557879fff673706f4a1d9fbd0f3a6f0e",
+      "filename": "libvpx-6df3ec345578.tar.gz",
+      "upstream": "https://github.com/webmproject/libvpx.git#6df3ec34557879fff673706f4a1d9fbd0f3a6f0e",
+      "url": "https://codeload.github.com/webmproject/libvpx/tar.gz/6df3ec34557879fff673706f4a1d9fbd0f3a6f0e",
+      "sha256": "073bd6202e4c55c8cb759abbb123aecd4cc8d99f52ba27af790178cfb1108423",
+      "bytes": 5675704
+    },
+    {
+      "name": "lame",
+      "revision": "2badea1974ae36cb8312afe99cff1e6b3b5decee",
+      "filename": "lame-2badea1974ae.tar.gz",
+      "upstream": "https://github.com/ffmpegwasm/lame.git#2badea1974ae36cb8312afe99cff1e6b3b5decee",
+      "url": "https://codeload.github.com/ffmpegwasm/lame/tar.gz/2badea1974ae36cb8312afe99cff1e6b3b5decee",
+      "sha256": "0d97ba0776988f5730e0ce1fa936e7c5d6836c757993ba55073513fe89cf410a",
+      "bytes": 1525181
+    },
+    {
+      "name": "ogg",
+      "revision": "be05b13e98b048f0b5a0f5fa8ce514d56db5f822",
+      "filename": "ogg-be05b13e98b0.tar.gz",
+      "upstream": "https://github.com/xiph/ogg.git#be05b13e98b048f0b5a0f5fa8ce514d56db5f822",
+      "url": "https://codeload.github.com/xiph/ogg/tar.gz/be05b13e98b048f0b5a0f5fa8ce514d56db5f822",
+      "sha256": "b2ff5c003e5697507169f7d614d64dc4e8bf030c85ad081bec75c164566f8246",
+      "bytes": 254382
+    },
+    {
+      "name": "theora",
+      "revision": "8e4808736e9c181b971306cc3f05df9e61354004",
+      "filename": "theora-8e4808736e9c.tar.gz",
+      "upstream": "https://github.com/xiph/theora.git#8e4808736e9c181b971306cc3f05df9e61354004",
+      "url": "https://codeload.github.com/xiph/theora/tar.gz/8e4808736e9c181b971306cc3f05df9e61354004",
+      "sha256": "83e1c8682d6496352286fa0967aeda5d78c422110312d111cf99fdf03ed73db0",
+      "bytes": 1220802
+    },
+    {
+      "name": "opus",
+      "revision": "1.6.1",
+      "filename": "opus-1.6.1.tar.gz",
+      "upstream": "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz",
+      "url": "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz",
+      "sha256": "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1",
+      "bytes": 10472813
+    },
+    {
+      "name": "vorbis",
+      "revision": "0657aee69dec8508a0011f47f3b69d7538e9d262",
+      "filename": "vorbis-0657aee69dec.tar.gz",
+      "upstream": "https://github.com/xiph/vorbis.git#0657aee69dec8508a0011f47f3b69d7538e9d262",
+      "url": "https://codeload.github.com/xiph/vorbis/tar.gz/0657aee69dec8508a0011f47f3b69d7538e9d262",
+      "sha256": "6ccc3fa4cfd3072f9a772025cc8fd712098d081c00171b09b6627ffced7faa88",
+      "bytes": 1235008
+    },
+    {
+      "name": "zlib",
+      "revision": "da607da739fa6047df13e66a2af6b8bec7c2a498",
+      "filename": "zlib-da607da739fa.tar.gz",
+      "upstream": "https://github.com/madler/zlib.git#da607da739fa6047df13e66a2af6b8bec7c2a498",
+      "url": "https://codeload.github.com/madler/zlib/tar.gz/da607da739fa6047df13e66a2af6b8bec7c2a498",
+      "sha256": "b9258cf6254e7f7c37f1cd61dba943a1c5ea3cff5718c789834dac359094f5f7",
+      "bytes": 1567269
+    },
+    {
+      "name": "libwebp",
+      "revision": "4fa21912338357f89e4fd51cf2368325b59e9bd9",
+      "filename": "libwebp-4fa219123383.tar.gz",
+      "upstream": "https://github.com/webmproject/libwebp.git#4fa21912338357f89e4fd51cf2368325b59e9bd9",
+      "url": "https://codeload.github.com/webmproject/libwebp/tar.gz/4fa21912338357f89e4fd51cf2368325b59e9bd9",
+      "sha256": "923f3382a47a2af185c3240c954cf004428b237bd7317413a95146d01eb4b94b",
+      "bytes": 3834766
+    },
+    {
+      "name": "freetype",
+      "revision": "0a0221a1347e2f1e07c395263540026e9a0aa7c7",
+      "filename": "freetype-0a0221a1347e.tar.gz",
+      "upstream": "https://github.com/freetype/freetype.git#0a0221a1347e2f1e07c395263540026e9a0aa7c7",
+      "url": "https://codeload.github.com/freetype/freetype/tar.gz/0a0221a1347e2f1e07c395263540026e9a0aa7c7",
+      "sha256": "11cd478953fc1d382f20a233b8e2aed6c31b47cbf0568c4bdb3334bcc1550698",
+      "bytes": 2517889
+    },
+    {
+      "name": "fribidi",
+      "revision": "b93119f5fdc7ea47672cc304c1455ffa6dfe7536",
+      "filename": "fribidi-b93119f5fdc7.tar.gz",
+      "upstream": "https://github.com/fribidi/fribidi.git#b93119f5fdc7ea47672cc304c1455ffa6dfe7536",
+      "url": "https://codeload.github.com/fribidi/fribidi/tar.gz/b93119f5fdc7ea47672cc304c1455ffa6dfe7536",
+      "sha256": "f309091695b3b0f2fd5f9caa7941d906ab08df9ab8f9931bf5ee674bc00b489b",
+      "bytes": 2161272
+    },
+    {
+      "name": "harfbuzz",
+      "revision": "863d3f7787c6df18d20e4535c5906bf3eb803bd5",
+      "filename": "harfbuzz-863d3f7787c6.tar.gz",
+      "upstream": "https://github.com/harfbuzz/harfbuzz.git#863d3f7787c6df18d20e4535c5906bf3eb803bd5",
+      "url": "https://codeload.github.com/harfbuzz/harfbuzz/tar.gz/863d3f7787c6df18d20e4535c5906bf3eb803bd5",
+      "sha256": "35d6211b9310646c8d6b7c06d697439efd26d787ec8fff2508e6b936836ca492",
+      "bytes": 38790161
+    },
+    {
+      "name": "libass",
+      "revision": "4a05d8127f525943ebf45fdc6497c9e665947f0d",
+      "filename": "libass-4a05d8127f52.tar.gz",
+      "upstream": "https://github.com/libass/libass.git#4a05d8127f525943ebf45fdc6497c9e665947f0d",
+      "url": "https://codeload.github.com/libass/libass/tar.gz/4a05d8127f525943ebf45fdc6497c9e665947f0d",
+      "sha256": "3546ecc8748c62e100a9dd18e52ea2d17d7facedf89cfcad97000ad60b1bce2b",
+      "bytes": 351823
+    },
+    {
+      "name": "zimg",
+      "revision": "f819b14e8f39d1282400b0d9543e8ef73c1b2bbd",
+      "filename": "zimg-f819b14e8f39.tar.gz",
+      "upstream": "https://github.com/sekrit-twc/zimg.git#f819b14e8f39d1282400b0d9543e8ef73c1b2bbd",
+      "url": "https://codeload.github.com/sekrit-twc/zimg/tar.gz/f819b14e8f39d1282400b0d9543e8ef73c1b2bbd",
+      "sha256": "4dc9faba466bce429226f0f5454cb7948ec2b70f6b5b6de383898227b38e51da",
+      "bytes": 326822
+    },
+    {
+      "name": "dav1d",
+      "revision": "54706fc6bc0cdecab7e9593974a4039cc038fca7",
+      "filename": "dav1d-54706fc6bc0c.tar.gz",
+      "upstream": "https://code.videolan.org/videolan/dav1d.git#54706fc6bc0cdecab7e9593974a4039cc038fca7",
+      "url": "https://codeload.github.com/videolan/dav1d/tar.gz/54706fc6bc0cdecab7e9593974a4039cc038fca7",
+      "sha256": "9edb11a2108b375cc58370354e705feebc93430bb780130363815c1e1ac0c250",
+      "bytes": 1751896
+    },
+    {
+      "name": "FFmpeg",
+      "revision": "946fcce07b6dcd0331c8cc609192aeff5e1924f8",
+      "filename": "FFmpeg-946fcce07b6d.tar.gz",
+      "upstream": "https://github.com/FFmpeg/FFmpeg.git#946fcce07b6dcd0331c8cc609192aeff5e1924f8",
+      "url": "https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/946fcce07b6dcd0331c8cc609192aeff5e1924f8",
+      "sha256": "0aa2b1de2a5698b20a23e93d539a9a8e82ca0117496c5bdf05d198805f42bb3b",
+      "bytes": 17333895
+    },
+    {
+      "name": "emscripten",
+      "revision": "6.0.10",
+      "commit": "d6c521a7f05449857c76bd99e396895583cf2083",
+      "filename": "emscripten-6.0.10.tar.gz",
+      "upstream": "https://github.com/emscripten-core/emscripten.git#d6c521a7f05449857c76bd99e396895583cf2083",
+      "url": "https://codeload.github.com/emscripten-core/emscripten/tar.gz/refs/tags/6.0.10",
+      "sha256": "182f4b8aa2b649c434da199886c637f32b017259f97907554e7c31385cf401b6",
+      "bytes": 32906716
+    },
+    {
+      "name": "dlg",
+      "revision": "395ccad2c1e0daae535c4d20bb0a3f2424648e17",
+      "filename": "dlg-395ccad2c1e0.tar.gz",
+      "upstream": "https://github.com/nyorain/dlg.git#395ccad2c1e0daae535c4d20bb0a3f2424648e17",
+      "url": "https://codeload.github.com/nyorain/dlg/tar.gz/395ccad2c1e0daae535c4d20bb0a3f2424648e17",
+      "sha256": "263a4a3777d9839e34cd41db988310659e0c00eab37beb7aedd30511a460133b",
+      "bytes": 837072
+    }
+  ]
+}

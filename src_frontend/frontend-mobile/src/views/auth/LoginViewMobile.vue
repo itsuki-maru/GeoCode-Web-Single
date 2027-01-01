@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, inject, onBeforeUnmount } from "vue";
 import PasskeyLoginButton from "../../../../template-scripts/src/auth/PasskeyLoginButton.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import type { Ref } from "vue";
 import {
   passwordLoginError,
@@ -219,14 +220,16 @@ const loginInfo = ref(loginInfoInit);
     <!-- 各種メッセージモーダル -->
     <div id="overlay-message" v-show="isMessageModal">
       <div id="content-message">
-        <h2 class="modal-h2">メッセージ</h2>
+        <ModalHeader
+          mobile
+          inline-when-fits
+          title="メッセージ"
+          @close="messageModalOpenClose('No Message')"
+        />
         <div class="input-text-zone">
           <p>
             <strong>{{ messageText }}</strong>
           </p>
-        </div>
-        <div class="btn-close">
-          <button v-on:click="messageModalOpenClose('No Message')">閉じる</button>
         </div>
       </div>
     </div>
@@ -443,6 +446,7 @@ body {
 }
 
 .input-text-zone {
+  padding-block: 12px;
   text-align: center;
 }
 
@@ -499,6 +503,9 @@ a {
 #content-message {
   z-index: 20;
   width: 80%;
+  max-height: calc(100dvh - 64px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   padding: 1em;
   background: whitesmoke;
   border-radius: 10px;
@@ -543,10 +550,8 @@ a {
   text-align: center;
 }
 
-.btn-close {
-  margin-top: 20px;
-  text-align: center;
-  align-items: center;
+#content-message p {
+  margin: 0;
 }
 
 button {

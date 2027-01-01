@@ -439,7 +439,7 @@ const rotateUrl = async (): Promise<void> => {
         </div>
         <button
           type="button"
-          class="close-button btn-close"
+          class="close-button btn-close compact-modal-close"
           :disabled="saving || applying"
           @click="emit('close')"
         >
@@ -723,11 +723,19 @@ const rotateUrl = async (): Promise<void> => {
 
 .form-content {
   border: 0;
-  padding: 0;
-  margin: 0;
+  /* 本文だけをスクロールし、スクロールバーの幅が見出しに影響しないようにする。 */
+  grid-row: 3;
+  overflow: auto;
+  padding: 0 6px 6px;
+  margin: 0 -6px -6px;
   min-width: 0;
+  min-height: 80px;
 }
 .form-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  /* 見出し、任意のステータスメッセージ、設定本文 */
+  grid-template-rows: auto auto minmax(0, 1fr);
   width: min(860px, 86vw);
   max-height: 86vh;
   overflow-y: auto;
@@ -747,6 +755,10 @@ h2,
 h3,
 p {
   margin-top: 0;
+}
+header > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 header p,
 .status,
@@ -769,6 +781,9 @@ button:disabled {
 }
 .close-button {
   align-self: flex-start;
+  flex-shrink: 0;
+  /* 設定本文の内余白6pxを「閉じる」だけ相殺する。 */
+  margin: -6px -6px 0 0;
   border: 1px solid transparent;
   padding: 0.6em 1.2em;
   background-color: #5f5f5f;
@@ -938,7 +953,6 @@ footer {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  header,
   footer {
     flex-wrap: wrap;
   }
@@ -951,6 +965,17 @@ footer {
 
   header {
     align-items: flex-start;
+  }
+}
+
+@media (max-width: 380px) {
+  header {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .close-button {
+    order: -1;
+    align-self: flex-end;
   }
 }
 </style>

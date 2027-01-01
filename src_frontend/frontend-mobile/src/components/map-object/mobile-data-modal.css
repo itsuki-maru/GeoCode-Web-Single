@@ -69,6 +69,7 @@ body .mobile-data-modal.base-modal-overlay > .base-modal-content {
 }
 
 .mobile-data-header > button {
+  align-self: flex-start;
   flex: 0 0 auto;
   min-height: 40px;
   margin: 0;
@@ -116,7 +117,11 @@ body .mobile-data-modal.base-modal-overlay > .base-modal-content {
 }
 
 @media (max-height: 500px) {
-  .mobile-data-header,
+  /* ヘッダーの高さと見出しの幅を保ち、「閉じる」の上と右を16px空ける。 */
+  .mobile-data-header {
+    gap: 8px;
+    padding: 16px 16px 8px 12px;
+  }
   .mobile-data-body {
     padding: 12px;
   }

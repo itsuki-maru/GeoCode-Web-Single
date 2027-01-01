@@ -436,7 +436,7 @@ const rotateUrl = async (): Promise<void> => {
         </div>
         <button
           type="button"
-          class="close-button btn-close"
+          class="close-button btn-close compact-modal-close"
           :disabled="saving || applying"
           @click="emit('close')"
         >
@@ -717,6 +717,10 @@ h3,
 p {
   margin-top: 0;
 }
+header > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 header p,
 .status,
 .empty {
@@ -739,6 +743,8 @@ button:disabled {
 .close-button {
   align-self: flex-start;
   flex-shrink: 0;
+  /* 本文用の内余白6pxを「閉じる」の上と右だけ相殺する。 */
+  margin: -6px -6px 0 0;
   border: 1px solid transparent;
   padding: 0.4em 0.8em;
   background-color: #5f5f5f;
@@ -892,6 +898,16 @@ footer {
   }
   header {
     align-items: flex-start;
+  }
+}
+@media (max-width: 340px) {
+  header {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .close-button {
+    order: -1;
+    align-self: flex-end;
   }
 }
 </style>

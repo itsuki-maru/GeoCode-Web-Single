@@ -5,6 +5,7 @@ import UserPrivacySetting from "@/components/UserPrivacySetting.vue";
 import { getUserInfoUrl, passkeysUrl, userPasswordUpdateUrl } from "@/router/urls";
 import { useApplicationInitStore } from "@/stores/appInits";
 import { useAuthStore } from "@/stores/auth";
+import PasswordUpdateForm from "../../../../template-scripts/src/auth/PasswordUpdateForm.vue";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -56,6 +57,31 @@ async function openForm() {
 }
 
 describe("パスワード変更時の本人確認", () => {
+  it("PC版では見出しの「閉じる」だけを小さくし、保存中は無効にする", async () => {
+    const save = Promise.withResolvers<void>();
+    mocks.post.mockResolvedValueOnce({ data: start }).mockReturnValueOnce(save.promise);
+    const { form } = await openForm();
+    const close = form.get<HTMLButtonElement>("header button[type=button]");
+    expect(close.text()).toBe("閉じる");
+    expect(close.classes()).toContain("compact-modal-close");
+    expect(form.findAll(".compact-modal-close")).toHaveLength(1);
+    expect(close.element.disabled).toBe(false);
+    expect(form.get(".btn-zone").text()).toBe("更新");
+    await form.trigger("submit");
+    await flushPromises();
+    expect(close.classes()).toContain("compact-modal-close");
+    expect(close.element.disabled).toBe(true);
+    save.resolve();
+    await flushPromises();
+  });
+
+  it("モバイルでも「閉じる」だけを小さくする", async () => {
+    const form = mount(PasswordUpdateForm, { props: { mobile: true, compactClose: true } });
+    await flushPromises();
+    expect(form.get("header button.compact-modal-close").text()).toBe("閉じる");
+    expect(form.findAll(".compact-modal-close")).toHaveLength(1);
+  });
+
   it("未使用の登録鍵でもパスキーを初期選択し、確認成功後にだけ新しいパスワードを送る", async () => {
     const { wrapper, form } = await openForm();
     expect(form.get<HTMLInputElement>('input[type="radio"]').element.checked).toBe(true);
@@ -220,7 +246,7 @@ describe("パスワード変更時の本人確認", () => {
     await form.trigger("submit");
     await form.trigger("submit");
     await flushPromises();
-    if (action === "閉じる") await form.get("button[type=button]").trigger("click");
+    if (action === "閉じる") await form.get("header button[type=button]").trigger("click");
     else useAuthStore().identityEpoch++;
     finish(proof);
     await flushPromises();

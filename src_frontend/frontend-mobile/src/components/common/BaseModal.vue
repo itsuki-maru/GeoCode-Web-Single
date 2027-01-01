@@ -54,6 +54,20 @@ const handleOverlayClick = () => {
   border-radius: 10px;
 }
 
+/* 横向きでも上端が画面外に出ないよう、長い内容だけをスクロールさせる。 */
+.base-modal-overlay:has(.mobile-modal-header) {
+  box-sizing: border-box;
+  padding: max(8px, env(safe-area-inset-top)) env(safe-area-inset-right)
+    max(8px, env(safe-area-inset-bottom)) env(safe-area-inset-left);
+}
+
+.base-modal-content:has(.mobile-modal-header) {
+  min-width: 0;
+  max-height: calc(100% - 2em);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
 .v-enter-active,
 .v-leave-active {
   transition: all 0.3s ease-in-out;

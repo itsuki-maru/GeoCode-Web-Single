@@ -1,0 +1,22 @@
+/* 「閉じる」は3Dビューアなどの画面固有の書体を継承しない。 */
+button.compact-modal-close,
+button.ai-close {
+  font-family: sans-serif !important;
+}
+
+/* 「閉じる」と並ぶ小型の操作ボタンとは寸法だけを共有する。 */
+button.compact-modal-close,
+button.compact-modal-action {
+  box-sizing: border-box;
+  min-height: 36px !important;
+  padding: 0.35em 0.8em !important;
+  font-size: 14px !important;
+  line-height: 1.4 !important;
+  white-space: nowrap;
+}
+
+/* PCでは和文が少し上寄りに見えるため、上下の余白の合計を保って字面を下げる。 */
+[data-mode="desktop"]
+  :is(button.compact-modal-close, button.compact-modal-action, button.ai-close) {
+  padding-block: calc(0.35em + 0.75px) calc(0.35em - 0.75px) !important;
+}

@@ -243,7 +243,12 @@ const submit = async () => {
     >
       <header class="desktop-data-header">
         <h2>{{ answerId ? "フォーム登録内容の編集" : "フォーム登録" }}</h2>
-        <button class="btn-close" type="button" :disabled="saving" @click="emit('close')">
+        <button
+          class="btn-close compact-modal-close"
+          type="button"
+          :disabled="saving"
+          @click="emit('close')"
+        >
           閉じる
         </button>
       </header>
@@ -532,6 +537,9 @@ textarea {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+header > .compact-modal-close {
+  border: 1px solid transparent;
 }
 .btn-save {
   background: #179b7e;

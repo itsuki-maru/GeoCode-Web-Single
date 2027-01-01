@@ -8,6 +8,7 @@ import { useRouter } from "vue-router";
 import AccountSettingRow from "../../../template-scripts/src/auth/AccountSettingRow.vue";
 import PasskeySettings from "../../../template-scripts/src/auth/PasskeySettings.vue";
 import PasswordUpdateForm from "../../../template-scripts/src/auth/PasswordUpdateForm.vue";
+import ModalHeader from "../../../template-scripts/src/common/ModalHeader.vue";
 import { totpSettingError } from "../../../template-scripts/src/auth/authErrors";
 import {
   authRequestTimeout,
@@ -318,103 +319,103 @@ watch(
     <div id="content-update-user" :class="{ 'passkey-panel': passkeySettingsOpen }">
       <PasskeySettings
         v-if="passkeySettingsOpen && passkeysConfigured"
+        compact-close
         @close="passkeySettingsOpen = false"
         @message="emit('message', $event)"
         @policy="setPasswordPolicy"
       />
       <template v-else>
-        <h2 class="modal-h2">プライバシー設定の変更</h2>
-        <table>
-          <thead>
-            <tr>
-              <th>Status</th>
-              <th>Set</th>
-            </tr>
-          </thead>
-          <tbody>
-            <AccountSettingRow
-              label="プライバシーモード"
-              title="アカウントのプライバシー設定を切り替えます。"
-              :enabled="isUserPrivate"
-              :reading="readingInfo"
-              :saving="savingPrivacy"
-              @toggle="togglePrivacy"
-            />
-            <AccountSettingRow
-              label="2段階認証"
-              title="アカウントの2段階認証設定を切り替えます。"
-              :enabled="isTotpAuth"
-              :reading="readingInfo"
-              :disabled="savingPrivacy"
-              @toggle="openTotpModal"
-            />
-            <tr v-if="unconfirmed">
-              <td class="mode">{{ readingInfo ? "設定を確認中" : "未確認の設定があります" }}</td>
-              <td>
-                <button
-                  type="button"
-                  class="recheck-account"
-                  :disabled="readingInfo || savingPrivacy"
-                  @click="readAccountInfo"
-                >
-                  再確認
-                </button>
-              </td>
-            </tr>
-            <tr v-if="isAllowUserUpdatePassword">
-              <td class="mode"><strong>パスワード変更</strong></td>
-              <td>
-                <button
-                  class="setting-btn"
-                  type="button"
-                  :disabled="readingInfo || savingPrivacy"
-                  @click="isOpenPasswordUpdateModal = true"
-                >
-                  変更
-                </button>
-              </td>
-            </tr>
-            <tr v-if="passkeysConfigured">
-              <td class="mode"><strong>パスキーとログイン方法</strong></td>
-              <td>
-                <button class="setting-btn" type="button" @click="passkeySettingsOpen = true">
-                  管理
-                </button>
-              </td>
-            </tr>
-            <tr>
-              <td class="mode">
-                <strong><label for="map-cache-hours">地図キャッシュの有効時間</label></strong>
-                <p id="map-cache-hours-help">
-                  このブラウザで使う設定です。0時間にするとキャッシュを使わずに取得します。
-                </p>
-              </td>
-              <td>
-                <span class="cache-hours-value">
-                  <input
-                    id="map-cache-hours"
-                    v-model="cacheHours"
-                    type="number"
-                    min="0"
-                    step="any"
-                    inputmode="decimal"
-                    :disabled="!authStore.accountId"
-                    aria-describedby="map-cache-hours-help"
-                    @input="cacheHoursSaveFailed = false"
-                    @change="applyCacheHours"
-                    @keydown.enter.prevent="($event.currentTarget as HTMLInputElement).blur()"
-                  />
-                  時間
-                </span>
-                <p v-if="cacheHoursSaveFailed" class="cache-hours-error" role="alert">
-                  このブラウザに設定を保存できませんでした。
-                </p>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <div class="btn-zone">
-          <button v-on:click="openCloseUserSettingModal()">閉じる</button>
+        <ModalHeader title="プライバシー設定の変更" @close="openCloseUserSettingModal" />
+        <div class="privacy-settings-body">
+          <table>
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>Set</th>
+              </tr>
+            </thead>
+            <tbody>
+              <AccountSettingRow
+                label="プライバシーモード"
+                title="アカウントのプライバシー設定を切り替えます。"
+                :enabled="isUserPrivate"
+                :reading="readingInfo"
+                :saving="savingPrivacy"
+                @toggle="togglePrivacy"
+              />
+              <AccountSettingRow
+                label="2段階認証"
+                title="アカウントの2段階認証設定を切り替えます。"
+                :enabled="isTotpAuth"
+                :reading="readingInfo"
+                :disabled="savingPrivacy"
+                @toggle="openTotpModal"
+              />
+              <tr v-if="unconfirmed">
+                <td class="mode">{{ readingInfo ? "設定を確認中" : "未確認の設定があります" }}</td>
+                <td>
+                  <button
+                    type="button"
+                    class="recheck-account"
+                    :disabled="readingInfo || savingPrivacy"
+                    @click="readAccountInfo"
+                  >
+                    再確認
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="isAllowUserUpdatePassword">
+                <td class="mode"><strong>パスワード変更</strong></td>
+                <td>
+                  <button
+                    class="setting-btn"
+                    type="button"
+                    :disabled="readingInfo || savingPrivacy"
+                    @click="isOpenPasswordUpdateModal = true"
+                  >
+                    変更
+                  </button>
+                </td>
+              </tr>
+              <tr v-if="passkeysConfigured">
+                <td class="mode"><strong>パスキーとログイン方法</strong></td>
+                <td>
+                  <button class="setting-btn" type="button" @click="passkeySettingsOpen = true">
+                    管理
+                  </button>
+                </td>
+              </tr>
+              <tr>
+                <td class="mode">
+                  <strong><label for="map-cache-hours">地図キャッシュの有効時間</label></strong>
+                  <p id="map-cache-hours-help">
+                    このブラウザで使う設定です。0時間にするとキャッシュを使わずに取得します。
+                  </p>
+                </td>
+                <td>
+                  <span class="cache-hours-value">
+                    <input
+                      id="map-cache-hours"
+                      v-model="cacheHours"
+                      type="number"
+                      min="0"
+                      step="any"
+                      inputmode="decimal"
+                      :disabled="!authStore.accountId"
+                      aria-describedby="map-cache-hours-help"
+                      @input="cacheHoursSaveFailed = false"
+                      @change="applyCacheHours"
+                      @keydown.enter.prevent="($event.currentTarget as HTMLInputElement).blur()"
+                    />
+                    時間
+                  </span>
+                  <p v-if="cacheHoursSaveFailed" class="cache-hours-error" role="alert">
+                    このブラウザに設定を保存できませんでした。
+                  </p>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </template>
     </div>
@@ -423,6 +424,7 @@ watch(
   <!-- パスワード更新モーダル -->
   <div id="overlay-update-password" v-if="isOpenPasswordUpdateModal && isAllowUserUpdatePassword">
     <PasswordUpdateForm
+      compact-close
       @close="isOpenPasswordUpdateModal = false"
       @login-required="showPasswordUpdateNotice"
       @message="messageModalOpenClose"
@@ -479,41 +481,45 @@ watch(
   <!-- QR生成モーダル -->
   <div id="overlay-gen-qrcode" v-if="totpDialog && totpDialog !== 'disable'">
     <div id="content-gen-qrcode">
-      <h2 class="modal-h2">2段階認証</h2>
-      <p v-if="totpDialog === 'loading'" role="status">QRコードを準備しています…</p>
-      <p v-else-if="totpDialog === 'expired'" role="alert">
-        セッションの有効期限が切れました。再度ログインしてください。
-      </p>
-      <template v-else-if="totpDialog === 'error'">
-        <p role="alert">QRコードを表示できませんでした。再取得してください。</p>
-        <button class="setting-btn" type="button" @click="openTotpModal()">再取得</button>
-      </template>
-      <p v-else>このQRコードをGoogle Authenticator等で読み取ってください。</p>
-      <div v-show="totpDialog === 'ready'" class="setting-contents">
-        <div class="qrcode">
-          <canvas :key="requestId" ref="totpQrCodeCanvas" width="128" height="128"></canvas>
+      <ModalHeader
+        title="2段階認証"
+        wrap-when-narrow
+        :close-disabled="submitting"
+        @close="closeTotpModal"
+      />
+      <div class="totp-setup">
+        <p v-if="totpDialog === 'loading'" role="status">QRコードを準備しています…</p>
+        <p v-else-if="totpDialog === 'expired'" role="alert">
+          セッションの有効期限が切れました。再度ログインしてください。
+        </p>
+        <template v-else-if="totpDialog === 'error'">
+          <p role="alert">QRコードを表示できませんでした。再取得してください。</p>
+          <button class="setting-btn" type="button" @click="openTotpModal()">再取得</button>
+        </template>
+        <p v-else>このQRコードをGoogle Authenticator等で読み取ってください。</p>
+        <div v-show="totpDialog === 'ready'" class="setting-contents">
+          <div class="qrcode">
+            <canvas :key="requestId" ref="totpQrCodeCanvas" width="128" height="128"></canvas>
+          </div>
         </div>
-      </div>
-      <form class="post-code" @submit.prevent="submitTotp">
-        <label class="post-code-label" for="totp-enable-code">確認コード（6桁）：</label>
-        <input
-          id="totp-enable-code"
-          class="post-code-input"
-          inputmode="numeric"
-          autocomplete="one-time-code"
-          pattern="[0-9]{6}"
-          :disabled="totpDialog !== 'ready' || submitting"
-          v-model.trim="token"
-          maxlength="6"
-          required
-          placeholder="XXXXXX"
-        />
-        <button class="post-code-btn" type="submit" :disabled="!canSubmit">
-          {{ submitting ? "確認中..." : "認証して有効化" }}
-        </button>
-      </form>
-      <div class="btn-close">
-        <button type="button" @click="closeTotpModal()" :disabled="submitting">閉じる</button>
+        <form class="post-code" @submit.prevent="submitTotp">
+          <label class="post-code-label" for="totp-enable-code">確認コード（6桁）：</label>
+          <input
+            id="totp-enable-code"
+            class="post-code-input"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            pattern="[0-9]{6}"
+            :disabled="totpDialog !== 'ready' || submitting"
+            v-model.trim="token"
+            maxlength="6"
+            required
+            placeholder="XXXXXX"
+          />
+          <button class="post-code-btn" type="submit" :disabled="!canSubmit">
+            {{ submitting ? "確認中..." : "認証して有効化" }}
+          </button>
+        </form>
       </div>
     </div>
   </div>
@@ -521,15 +527,14 @@ watch(
   <!-- 各種メッセージモーダル -->
   <div id="overlay-message" v-show="isMessageModal">
     <div id="content-message">
-      <h2 class="modal-h2">メッセージ</h2>
-      <div class="input-text-zone">
-        <p>
-          <strong>{{ messageText }}</strong>
-        </p>
-      </div>
-      <div class="message-btn-close">
-        <button v-on:click="messageModalOpenClose('No Message')">閉じる</button>
-      </div>
+      <ModalHeader
+        title="メッセージ"
+        wrap-when-narrow
+        @close="messageModalOpenClose('No Message')"
+      />
+      <p class="input-text-zone">
+        <strong>{{ messageText }}</strong>
+      </p>
     </div>
   </div>
 </template>
@@ -563,6 +568,16 @@ watch(
 
 #content-update-user.passkey-panel {
   width: min(540px, calc(100vw - 24px));
+}
+
+#content-update-user:not(.passkey-panel) {
+  display: flex;
+  flex-direction: column;
+  min-width: min(500px, calc(100vw - 32px));
+}
+
+.privacy-settings-body {
+  overflow: auto;
 }
 
 .recheck-account,
@@ -701,12 +716,20 @@ th:nth-child(2) {
 
 #content-gen-qrcode {
   z-index: 16;
-  width: 40%;
+  width: max(40%, 300px);
   padding: 1em;
   background: whitesmoke;
   border-radius: 10px;
+}
+
+.totp-setup {
   display: grid;
+  grid-template-columns: minmax(0, max-content);
   justify-content: center;
+}
+
+.totp-setup > p {
+  margin-top: 0;
 }
 
 .qrcode {
@@ -725,6 +748,7 @@ th:nth-child(2) {
 }
 
 .post-code-input {
+  min-width: 0;
   font-size: 24px;
   height: 40px;
   text-align: center;
@@ -733,7 +757,6 @@ th:nth-child(2) {
 
 .post-code-btn {
   margin-top: 12px;
-  margin-bottom: 36px;
   background-color: #184aa5;
   font-size: 16px;
 }
@@ -764,13 +787,22 @@ th:nth-child(2) {
 #content-message {
   z-index: 20;
   width: 20%;
+  min-width: min(268px, calc(100vw - 64px));
   padding: 1em;
   background: whitesmoke;
   border-radius: 10px;
 }
 
-.message-btn-close {
-  text-align: center;
+#content-message > p {
+  margin: 0;
+  padding-block: 12px;
+}
+
+#content-gen-qrcode,
+#content-message {
+  max-height: calc(100dvh - 2em - 32px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 768px) {
@@ -813,6 +845,23 @@ th:nth-child(2) {
 
   #content-gen-qrcode {
     width: min(calc(100vw - 32px), 600px);
+  }
+}
+
+/* 確認コード欄と認証ボタンの幅300pxを確保できるよう、狭い画面では左右の余白を詰める。 */
+@media (width < 364px) {
+  #overlay-gen-qrcode {
+    padding-inline: 0;
+  }
+
+  #content-gen-qrcode {
+    box-sizing: border-box;
+    width: min(100%, 316px);
+    padding-inline: 8px;
+  }
+
+  #content-gen-qrcode > .modal-header {
+    padding-inline: 8px;
   }
 }
 </style>

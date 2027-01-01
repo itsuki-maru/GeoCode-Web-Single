@@ -25,6 +25,70 @@ beforeEach(() => {
   api.put.mockResolvedValue({});
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
+describe("モバイルの設定モーダル", () => {
+  it("メッセージ、パスワード変更、設定の順に各見出しから閉じる", async () => {
+    const w = mount(UserPrivacySetting, { attachTo: document.body });
+    w.vm.openCloseUserSettingModal();
+    await flushPromises();
+    const settings = w.get("#content-update-user");
+    const header = settings.get("header.mobile-inline-header");
+    expect(header.get("h2").text()).toBe("プライバシー設定の変更");
+    expect(header.get("button").text()).toBe("閉じる");
+    await settings.get(".setting-btn").trigger("click");
+    const form = w.get("#content-update-password");
+    expect(form.get("header #password-update-title").text()).toBe("パスワード変更");
+    expect(form.get("header .compact-modal-close").text()).toBe("閉じる");
+    expect(form.get(".btn-zone").text()).toBe("更新");
+    await form.trigger("submit");
+    const message = w.get("#content-message");
+    expect(message.isVisible()).toBe(true);
+    await message.get("header.mobile-inline-header button").trigger("click");
+    expect(message.isVisible()).toBe(false);
+    await form.get("header button[type=button]").trigger("click");
+    expect(w.find("#content-update-password").exists()).toBe(false);
+    expect(settings.isVisible()).toBe(true);
+    await settings.get("header button").trigger("click");
+    expect(settings.isVisible()).toBe(false);
+    expect(api.put).not.toHaveBeenCalled();
+    w.unmount();
+  });
+
+  it("パスキーの確認画面を閉じると一覧に戻り、次に閉じると設定に戻る", async () => {
+    Object.assign(useApplicationInitStore().appInitData, {
+      passkeyEnabled: true,
+      passkeyOrigin: location.origin,
+    });
+    const w = mount(UserPrivacySetting);
+    w.vm.openCloseUserSettingModal();
+    await flushPromises();
+    api.get.mockResolvedValueOnce({
+      data: { password_login_allowed: true, password_login_revision: 1, is_totp_enabled: false },
+    });
+    api.get.mockResolvedValueOnce({
+      data: { items: [{ id: "a", label: "端末", created_at: "2026-01-01" }], max_count: 5 },
+    });
+    await w
+      .findAll(".setting-btn")
+      .find((button) => button.text() === "管理")!
+      .trigger("click");
+    await flushPromises();
+    const panel = w.get(".passkey-settings");
+    expect(panel.get("header #passkeys-title").text()).toBe("パスキーとログイン方法");
+    expect(panel.get("header .compact-modal-close").text()).toBe("閉じる");
+    expect(panel.find(".buttons").exists()).toBe(false);
+    await panel.get("li button").trigger("click");
+    expect(panel.get("header .compact-modal-close").text()).toBe("閉じる");
+    expect(panel.get("form .buttons").text()).toBe("パスキーを削除");
+    await panel.get("header .close-button").trigger("click");
+    expect(panel.find("form").exists()).toBe(false);
+    expect(panel.get("li").text()).toContain("端末");
+    await panel.get("header .close-button").trigger("click");
+    expect(w.get("#content-update-user header h2").text()).toBe("プライバシー設定の変更");
+    expect(api.post).not.toHaveBeenCalled();
+    w.unmount();
+  });
+});
+
 describe("アカウント設定の失敗系", () => {
   it("入力途中は保存せず、確定した有効時間を利用者別に保存して開き直したときに表示する", async () => {
     const auth = useAuthStore();

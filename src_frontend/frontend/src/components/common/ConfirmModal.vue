@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import BaseModal from "./BaseModal.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 
 defineProps<{
   isOpen: boolean;
@@ -14,16 +15,15 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <BaseModal :isOpen="isOpen" :zIndex="2" @close="emit('cancel')">
+  <BaseModal class="scrollable-modal" :isOpen="isOpen" :zIndex="2" @close="emit('cancel')">
     <div class="confirm-modal-content">
-      <h2 class="modal-h2">{{ title }}</h2>
+      <ModalHeader :title="title" wrap-when-narrow @close="emit('cancel')" />
       <div class="input-text-zone">
         <p>
           <strong>{{ message }}</strong>
         </p>
       </div>
       <div class="btn-zone">
-        <button @click="emit('cancel')">閉じる</button>
         <button @click="emit('confirm')">削除</button>
       </div>
     </div>
@@ -32,12 +32,9 @@ const emit = defineEmits<{
 
 <style scoped>
 .confirm-modal-content {
-  width: 20vw;
-}
-
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
+  width: max(16em, 20vw);
+  max-width: calc(100vw - 64px);
+  overflow-wrap: anywhere;
 }
 
 .input-text-zone {
@@ -47,18 +44,13 @@ const emit = defineEmits<{
 .btn-zone {
   margin-top: 20px;
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
 }
 
 @media (orientation: portrait) {
   .confirm-modal-content {
     box-sizing: border-box;
     width: min(calc(100vw - 64px), 480px);
-  }
-
-  .btn-zone {
-    flex-wrap: wrap;
-    gap: 12px;
   }
 }
 </style>

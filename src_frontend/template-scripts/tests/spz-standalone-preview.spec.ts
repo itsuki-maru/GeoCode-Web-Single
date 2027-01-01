@@ -1,6 +1,12 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createMapModelPreview } from "../src/map/common/model-preview";
 import { createStandaloneModelPreview } from "../src/viewer/standalone-preview";
+
+// VitestではインラインCSSが空になるため、起動前の操作位置の検証に実際のスタイルを使う。
+vi.mock("../src/viewer/preview.css?inline", () => ({
+  default: readFileSync("src/viewer/preview.css", "utf8"),
+}));
 
 const first = "019370ab-5054-7e40-9ba2-3c76cd38acca.spz";
 const second = "019370ab-5054-7e40-9ba2-3c76cd38accb.glb";
@@ -69,6 +75,24 @@ it("埋め込み地図からは確認済みの親に保存名の形式に合う�
   expect(dialog()).toBeNull();
 });
 
+it("単独表示のPC地図は起動待ちと失敗時も右上に小型の閉じるボタンを置く", () => {
+  const map = { stop: vi.fn(), once: vi.fn() };
+  const open = createMapModelPreview(map, undefined, true);
+  open(second);
+  expect(dialog().dataset.mode).toBe("desktop");
+  const close = dialog().querySelector<HTMLButtonElement>("button.compact-modal-close")!;
+  expect(close.textContent).toBe("閉じる");
+  expect(getComputedStyle(close).gridRow).toBe("1");
+  expect(getComputedStyle(close).justifySelf).toBe("end");
+  expect(frame().src).toBe(location.origin + "/images/glb/" + second + "#desktop");
+  frame().dispatchEvent(new Event("load"));
+  vi.advanceTimersByTime(1500);
+  expect(dialog().querySelector('[role="status"]')?.textContent).toContain("開けません");
+  expect(document.activeElement).toBe(close);
+  close.click();
+  expect(dialog()).toBeNull();
+});
+
 it("正規の保存名だけを受け付け、他のモーダルの上には重ねない", () => {
   for (const name of ["../" + first, first + "?x", "https://other.test/" + first, "photo.jpg"]) {
     preview.open(name);
@@ -115,13 +139,17 @@ it("起動通知が届かない応答を隠し、閉じる操作で地図上の�
   document.body.append(link);
   link.focus();
   preview.open(first);
+  expect(dialog().dataset.mode).toBe("mobile");
+  const close = dialog().querySelector("button")!;
+  expect(close.classList.contains("compact-modal-close")).toBe(true);
   const source = frame().contentWindow;
   frame().dispatchEvent(new Event("load"));
   vi.advanceTimersByTime(1500);
   expect(frame()).toBeNull();
   send("spz-viewer-ready", first, source);
   expect(dialog().querySelector('[role="status"]')?.textContent).toContain("開けません");
-  dialog().querySelector("button")!.click();
+  expect(document.activeElement).toBe(close);
+  close.click();
   expect(dialog()).toBeNull();
   expect(document.activeElement).toBe(link);
 });

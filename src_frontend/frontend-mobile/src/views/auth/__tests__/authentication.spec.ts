@@ -124,7 +124,7 @@ describe("login and two-factor authentication", () => {
     expect(deps.login).not.toHaveBeenCalled();
     expect(deps.push).not.toHaveBeenCalled();
     expect(visible.value).toBe(false);
-    await wrapper.get("#overlay-message button").trigger("click");
+    await wrapper.get("#overlay-message header.mobile-inline-header button").trigger("click");
     await flushPromises();
     expect(wrapper.get("#overlay-message").attributes("style")).toContain("display: none");
   });
@@ -352,7 +352,7 @@ describe("account creation", () => {
     expect(deps.push).not.toHaveBeenCalled();
     expect(wrapper.get<HTMLInputElement>("#username").element.value).toBe("");
     expect(wrapper.text()).toContain("使用できないユーザー名です。");
-    await wrapper.get("#overlay-message button").trigger("click");
+    await wrapper.get("#overlay-message header.mobile-inline-header button").trigger("click");
     await flushPromises();
     expect(wrapper.get("#overlay-message").attributes("style")).toContain("display: none");
   });

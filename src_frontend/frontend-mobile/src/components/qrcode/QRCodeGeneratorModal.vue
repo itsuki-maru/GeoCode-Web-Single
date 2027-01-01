@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import "../../../../template-scripts/src/common/modal-input-row.css";
 import { ref, watch } from "vue";
 import QRCode from "qrcode";
 import BaseModal from "@/components/common/BaseModal.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 
 defineProps<{
   isOpen: boolean;
@@ -78,65 +80,32 @@ function saveQRCode(): void {
 
 <template>
   <BaseModal :isOpen="isOpen" @close="emit('close')">
-    <h2 class="modal-h2">QRコード生成</h2>
-    <div class="setting-contents">
-      <div class="qrcode">
-        <canvas v-show="isGenerateOk" ref="qrCodeCanvas" width="128" height="128"></canvas>
-      </div>
-      <div class="init-latlng-zone">
-        <div class="latitude-zone">
-          <input
-            type="text"
-            maxlength="150"
-            title=""
-            placeholder="文字列を入力"
-            class="input-textbox"
-            required
-            v-model="qrCodeText"
-          />
-        </div>
-        <div :class="{ 'btn-zone': isGenerateOk, 'btn-close': !isGenerateOk }">
-          <button @click="emit('close')">閉じる</button>
-          <button v-if="isGenerateOk" @click="saveQRCode()">保存</button>
-        </div>
-      </div>
+    <ModalHeader mobile inline-when-fits title="QRコード生成" @close="emit('close')" />
+    <canvas
+      v-show="isGenerateOk"
+      ref="qrCodeCanvas"
+      class="qrcode"
+      width="128"
+      height="128"
+    ></canvas>
+    <div class="modal-input-row">
+      <input
+        type="text"
+        maxlength="150"
+        title=""
+        placeholder="文字列を入力"
+        class="input-textbox"
+        required
+        v-model="qrCodeText"
+      />
+      <button v-if="isGenerateOk" type="button" @click="saveQRCode()">保存</button>
     </div>
   </BaseModal>
 </template>
 
 <style scoped>
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
-}
-
-.setting-contents {
-  text-align: center;
-}
-
 .qrcode {
-  margin-bottom: 5%;
-  display: grid;
-  place-items: center;
-}
-
-.input-textbox {
-  font-size: 24px;
-  width: 90%;
-  height: 40px;
-  text-align: center;
-  border-radius: 5px;
-}
-
-.btn-zone {
-  margin-top: 20px;
-  display: flex;
-  justify-content: space-between;
-}
-
-.btn-close {
-  margin-top: 20px;
-  text-align: center;
-  align-items: center;
+  display: block;
+  margin: 0 auto 16px;
 }
 </style>

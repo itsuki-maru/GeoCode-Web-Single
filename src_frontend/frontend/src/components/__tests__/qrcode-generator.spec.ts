@@ -19,6 +19,8 @@ describe("QRコードの生成と非同期更新", () => {
       "data:image/png;base64,TEST",
     );
     const w = mount(QRCodeGeneratorModal, { props: { isOpen: true } });
+    expect(w.get(".modal-header h2").text()).toBe("QRコード生成");
+    expect(w.find(".btn-zone").exists()).toBe(false);
     expect(saveButton(w)).toBeUndefined();
     await w.get("input").setValue("https://example.test");
     await flushPromises();
@@ -27,7 +29,9 @@ describe("QRコードの生成と非同期更新", () => {
       "https://example.test",
       expect.objectContaining({ width: 128 }),
     );
-    await saveButton(w)!.trigger("click");
+    const save = w.get(".modal-input-row > input + button");
+    expect(save.text()).toBe("保存");
+    await save.trigger("click");
     expect(click).toHaveBeenCalledTimes(1);
     expect(click.mock.instances[0]).toMatchObject({
       download: "qrcode.png",
@@ -37,10 +41,7 @@ describe("QRコードの生成と非同期更新", () => {
     await flushPromises();
     expect(clear).toHaveBeenCalledWith(0, 0, 128, 128);
     expect(saveButton(w)).toBeUndefined();
-    await w
-      .findAll("button")
-      .find((b) => b.text() === "閉じる")!
-      .trigger("click");
+    await w.get(".modal-header .modal-close-button").trigger("click");
     expect(w.emitted("close")).toHaveLength(1);
     w.unmount();
   });

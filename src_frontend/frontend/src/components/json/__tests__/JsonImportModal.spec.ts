@@ -34,6 +34,18 @@ beforeEach(() => {
 });
 afterEach(() => wrapper.unmount());
 
+it("見出しから閉じられ、下部にはインポートとクリアの操作だけを残す", async () => {
+  const header = wrapper.get(".modal-header");
+  expect(header.get("h2").text()).toBe("データのインポート（JSON）");
+  expect(wrapper.find(".btn-zone").exists()).toBe(false);
+  expect(wrapper.findAll(".action-row button").map((b) => b.text())).toEqual([
+    "インポート",
+    "選択をクリア",
+  ]);
+  await header.get("button").trigger("click");
+  expect(wrapper.emitted("close")).toHaveLength(1);
+});
+
 describe("JSON取込の再試行", () => {
   it.each([
     { isAxiosError: true, message: "network" },

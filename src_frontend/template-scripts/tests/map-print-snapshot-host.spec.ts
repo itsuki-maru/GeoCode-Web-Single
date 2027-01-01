@@ -67,6 +67,10 @@ describe("全画面地図の印刷ホスト", () => {
     expect(frame()).not.toBeNull();
     await vi.advanceTimersByTimeAsync(15000);
     expect(document.querySelector(".print-loading")?.textContent).toContain("読み込めませんでした");
+    const close = document.querySelector(".print-header .compact-modal-close");
+    expect(close?.textContent).toBe("閉じる");
+    expect(document.querySelector(".print-loading button")?.textContent).toBe("再試行");
+    expect(document.querySelector(".print-loading .compact-modal-close")).toBeNull();
     expect(frame()).toBeNull();
     expect(getState.mock.calls[0]![0].aborted).toBe(true);
   });

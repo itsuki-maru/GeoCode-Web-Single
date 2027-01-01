@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import BaseModal from "@/components/common/BaseModal.vue";
+import ModalHeader from "../../../../template-scripts/src/common/ModalHeader.vue";
 import { authCheckUrl, importJsonUrl } from "@/router/urls";
 import apiClient from "@/axiosClient";
 import {
@@ -120,76 +121,76 @@ const clearJson = (): void => {
 <template>
   <BaseModal :isOpen="isOpen" @close="emit('close')">
     <div class="json-import-content">
-      <h2 class="modal-h2">データのインポート（JSON）</h2>
-      <p class="upload-lead">エクスポート済みの JSON ファイルを 1 件選択してインポートします。</p>
-      <p>
-        version 3は20MiB、旧形式は5MiBまでです。画像は参照のみで、取り込み後の公開は無効になります。
-      </p>
-      <p>
-        結果を確認できない場合は同じファイルで再試行できます。成功後の再取り込みではコピーが増えます。
-      </p>
-      <div v-if="syncFailed" class="sync-retry" role="status">
-        <p>インポートは完了しています。再取り込みせずに画面の表示だけを更新できます。</p>
-        <button type="button" :disabled="syncBusy || isJsonSendNow" @click="emit('retrySync')">
-          表示を再更新
-        </button>
-      </div>
-
-      <div class="upload-panel">
-        <label for="jsonfile" class="file-picker-card">
-          <span class="file-picker-title">JSONファイルを選択</span>
-          <span class="file-picker-subtitle">クリックして .json ファイルを追加</span>
-        </label>
-        <input
-          ref="fileInputRef"
-          type="file"
-          accept=".json,application/json"
-          id="jsonfile"
-          class="file-input"
-          :disabled="isJsonSendNow"
-          @change="onJsonSelect"
-        />
-
-        <div class="selection-summary" :class="{ empty: !selectedFileName }">
-          <template v-if="selectedFileName">
-            <div class="summary-row">
-              <span class="summary-label">選択中</span>
-              <span class="summary-value file-name">{{ selectedFileName }}</span>
-            </div>
-            <div class="summary-meta">
-              <span class="meta-chip">JSON</span>
-              <span class="meta-chip">{{ formatFileSize(selectedFileSize) }}</span>
-              <span v-if="selectedMimeType" class="meta-chip meta-chip-muted">{{
-                selectedMimeType
-              }}</span>
-            </div>
-          </template>
-          <p v-else class="empty-text">
-            まだファイルは選択されていません。インポート前に内容を確認してください。
-          </p>
-        </div>
-
-        <div class="action-row">
-          <button
-            type="submit"
-            class="btn-file-upload"
-            :disabled="!isImportReady"
-            @click.prevent="importJsonData()"
-          >
-            {{ isJsonSendNow ? "インポート中..." : "インポート" }}
-          </button>
-          <button
-            type="button"
-            class="btn-secondary"
-            :disabled="!selectedFileName || isJsonSendNow"
-            @click.prevent="clearJson()"
-          >
-            選択をクリア
+      <ModalHeader title="データのインポート（JSON）" @close="emit('close')" />
+      <div class="json-import-body">
+        <p class="upload-lead">エクスポート済みの JSON ファイルを 1 件選択してインポートします。</p>
+        <p>
+          version
+          3は20MiB、旧形式は5MiBまでです。画像は参照のみで、取り込み後の公開は無効になります。
+        </p>
+        <p>
+          結果を確認できない場合は同じファイルで再試行できます。成功後の再取り込みではコピーが増えます。
+        </p>
+        <div v-if="syncFailed" class="sync-retry" role="status">
+          <p>インポートは完了しています。再取り込みせずに画面の表示だけを更新できます。</p>
+          <button type="button" :disabled="syncBusy || isJsonSendNow" @click="emit('retrySync')">
+            表示を再更新
           </button>
         </div>
-      </div>
-      <div class="btn-zone">
-        <button @click.prevent="emit('close')">閉じる</button>
+
+        <div class="upload-panel">
+          <label for="jsonfile" class="file-picker-card">
+            <span class="file-picker-title">JSONファイルを選択</span>
+            <span class="file-picker-subtitle">クリックして .json ファイルを追加</span>
+          </label>
+          <input
+            ref="fileInputRef"
+            type="file"
+            accept=".json,application/json"
+            id="jsonfile"
+            class="file-input"
+            :disabled="isJsonSendNow"
+            @change="onJsonSelect"
+          />
+
+          <div class="selection-summary" :class="{ empty: !selectedFileName }">
+            <template v-if="selectedFileName">
+              <div class="summary-row">
+                <span class="summary-label">選択中</span>
+                <span class="summary-value file-name">{{ selectedFileName }}</span>
+              </div>
+              <div class="summary-meta">
+                <span class="meta-chip">JSON</span>
+                <span class="meta-chip">{{ formatFileSize(selectedFileSize) }}</span>
+                <span v-if="selectedMimeType" class="meta-chip meta-chip-muted">{{
+                  selectedMimeType
+                }}</span>
+              </div>
+            </template>
+            <p v-else class="empty-text">
+              まだファイルは選択されていません。インポート前に内容を確認してください。
+            </p>
+          </div>
+
+          <div class="action-row">
+            <button
+              type="submit"
+              class="btn-file-upload"
+              :disabled="!isImportReady"
+              @click.prevent="importJsonData()"
+            >
+              {{ isJsonSendNow ? "インポート中..." : "インポート" }}
+            </button>
+            <button
+              type="button"
+              class="btn-secondary"
+              :disabled="!selectedFileName || isJsonSendNow"
+              @click.prevent="clearJson()"
+            >
+              選択をクリア
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </BaseModal>
@@ -197,16 +198,18 @@ const clearJson = (): void => {
 
 <style scoped>
 .json-import-content {
-  width: min(40vw, 560px);
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100vw - 64px));
+  max-height: calc(100dvh - 64px);
 }
 
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
+.json-import-body {
+  overflow-y: auto;
 }
 
 .upload-lead {
-  margin: 12px 0 0;
+  margin: 0;
   line-height: 1.5;
 }
 
@@ -332,17 +335,7 @@ const clearJson = (): void => {
   cursor: not-allowed;
 }
 
-@media (max-width: 900px) {
-  .json-import-content {
-    width: min(70vw, 560px);
-  }
-}
-
 @media (max-width: 640px) {
-  .json-import-content {
-    width: min(90vw, 560px);
-  }
-
   .action-row {
     flex-direction: column;
   }

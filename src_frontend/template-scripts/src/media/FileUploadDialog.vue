@@ -2,6 +2,7 @@
 import { computed, ref, reactive, watch, onBeforeUnmount } from "vue";
 import type { UploadProgressState } from "@/interface";
 import BaseModal from "@/components/common/BaseModal.vue";
+import ModalHeader from "../common/ModalHeader.vue";
 import { useImageResize } from "@/composables/useImageResize";
 import { useVideoPoster } from "@/composables/useVideoPoster";
 import { ALLOWED_MIME_TYPES, isMP4, isPDF } from "@/composables/useFileTypeCheck";
@@ -35,6 +36,7 @@ const emit = defineEmits<{
 }>();
 
 const imageStore = useImageStore();
+const title = computed(() => (props.modelMode ? "3D空間の追加" : "ファイルの追加"));
 const appInit = useApplicationInitStore();
 const uploadLimitMb = computed(() => appInit.appInitData.maxUploadFileSizeMb);
 const { resizeImageWithCanvas } = useImageResize();
@@ -47,7 +49,7 @@ const pickerTypes = computed(() =>
     ? undefined
     : props.modelMode
       ? ".spz,.glb"
-      : [...ALLOWED_MIME_TYPES, ".spz", ".glb"].join(","),
+      : [...ALLOWED_MIME_TYPES, ".mov", "video/quicktime", ".spz", ".glb"].join(","),
 );
 const kindLabel = { image: "画像", video: "動画", pdf: "PDF", spz: "3D空間", glb: "3D空間" };
 const isUploadReady = computed(
@@ -183,9 +185,20 @@ const uploadImage = async () => {
 </script>
 
 <template>
-  <BaseModal :isOpen="isOpen" :closeOnOverlayClick="!form.uploading" @close="emit('close')">
+  <BaseModal
+    :isOpen="isOpen"
+    class="file-upload"
+    :closeOnOverlayClick="!form.uploading"
+    @close="emit('close')"
+  >
+    <ModalHeader
+      :mobile="mobile"
+      inline-when-fits
+      :title="title"
+      :close-disabled="form.uploading"
+      @close="emit('close')"
+    />
     <div class="upload-modal-content" :class="{ mobile }">
-      <h2 class="modal-h2">{{ modelMode ? "3D空間の追加" : "ファイルの追加" }}</h2>
       <p class="upload-lead" v-if="modelMode">
         Scaniverse などで書き出した SPZ（スプラット）か GLB（メッシュ）を選択してください。
       </p>
@@ -205,7 +218,7 @@ const uploadImage = async () => {
             modelMode ? "SPZ・GLBファイルを選択" : "ファイルを選択"
           }}</span>
           <span class="file-picker-subtitle">{{
-            modelMode ? "SPZ v2・v3・v4 / GLB 2.0" : "JPEG, PNG, WebP, GIF, MP4, PDF, SPZ, GLB"
+            modelMode ? "SPZ v2・v3・v4 / GLB 2.0" : "JPEG, PNG, WebP, GIF, MP4, MOV, PDF, SPZ, GLB"
           }}</span>
         </button>
         <input
@@ -222,6 +235,18 @@ const uploadImage = async () => {
           <p v-if="form.inspecting" class="empty-text" role="status">
             3D空間のデータを確認しています…
           </p>
+          <div v-else-if="form.conversion" class="summary-row">
+            <span class="summary-value file-name">{{ form.conversion.fileName }}</span>
+            <span role="status" class="empty-text">{{ form.conversion.message }}</span>
+            <div class="conversion-progress">
+              <progress
+                aria-label="MP4への変換"
+                :value="form.conversion.percent ?? undefined"
+                max="100"
+              />
+              <span v-if="form.conversion.percent !== null">{{ form.conversion.percent }}%</span>
+            </div>
+          </div>
           <template v-else-if="form.selection">
             <div class="summary-row">
               <span class="summary-label">選択中</span>
@@ -267,6 +292,7 @@ const uploadImage = async () => {
             <template v-if="modelMode">
               SPZは500万点・展開後256 MiBまで、GLBは画像を含めて1ファイルにまとめてください。
             </template>
+            <template v-else>MOVはこの端末でMP4に変換します。</template>
           </p>
           <p class="upload-error" v-if="form.error" role="alert">{{ form.error }}</p>
         </div>
@@ -289,28 +315,24 @@ const uploadImage = async () => {
           <button
             type="button"
             class="btn-secondary"
-            :disabled="(!form.selection && !form.inspecting) || form.uploading"
+            :disabled="(!form.selection && !form.inspecting && !form.conversion) || form.uploading"
             @click="imageClear()"
           >
-            選択をクリア
+            {{ form.conversion ? "変換を中止" : "選択をクリア" }}
           </button>
         </div>
-      </div>
-      <div class="btn-zone">
-        <button
-          type="button"
-          :disabled="form.uploading"
-          @click="emit('close')"
-          class="btn-standard"
-        >
-          閉じる
-        </button>
       </div>
     </div>
   </BaseModal>
 </template>
 
 <style scoped>
+.file-upload :deep(.base-modal-content) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 72px);
+}
+
 .upload-modal-content {
   max-height: calc(100dvh - 72px);
   overflow-y: auto;
@@ -332,18 +354,14 @@ const uploadImage = async () => {
   line-height: 1.5;
 }
 
-.modal-h2 {
-  border-bottom: solid 2px #acacac;
-  text-align: center;
-}
-
-.upload-lead,
-.upload-context {
-  margin: 12px 0 0;
+.upload-lead {
+  margin: 0;
   line-height: 1.5;
 }
 
 .upload-context {
+  margin: 12px 0 0;
+  line-height: 1.5;
   color: #3559a9;
 }
 
@@ -403,6 +421,20 @@ const uploadImage = async () => {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.conversion-progress {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: #1d3776;
+  font-variant-numeric: tabular-nums;
+}
+
+.conversion-progress progress {
+  flex: 1;
+  min-width: 0;
+  accent-color: #1c3abe;
 }
 
 .summary-label {
@@ -476,18 +508,8 @@ const uploadImage = async () => {
   cursor: not-allowed;
 }
 
-.mobile .btn-zone {
-  margin-top: 20px;
-  display: flex;
-  justify-content: flex-end;
-}
-
-.mobile .btn-standard {
-  min-width: 90px;
-}
-
 .upload-modal-content:not(.mobile) {
-  width: min(40vw, 560px);
+  width: clamp(380px, 40vw, 560px);
 }
 @media (max-width: 900px) {
   .upload-modal-content:not(.mobile) {

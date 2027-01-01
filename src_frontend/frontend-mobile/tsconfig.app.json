@@ -18,6 +18,9 @@
       "@/*": [
         "./src/*"
       ],
+      "@panzoom/panzoom": [
+        "./node_modules/@panzoom/panzoom"
+      ],
       "htmlparser2": [
         "./node_modules/htmlparser2"
       ],
