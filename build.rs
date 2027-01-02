@@ -112,6 +112,8 @@ fn certify_render_execution(manifest_root: &Path) {
     let manifest = fs::read(manifest_root.join("res/tile-render-execution.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    let standard = manifest.as_ref().and_then(|m| m.get("standard"));
+    let osm = manifest.as_ref().and_then(|m| m.get("osm"));
     // metadataはコンパイルを開始せず、解決済みの機能と対象環境の依存辺を取得する。
     let metadata = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .current_dir(manifest_root)
@@ -149,9 +151,7 @@ fn certify_render_execution(manifest_root: &Path) {
         .as_ref()
         .map_err(Clone::clone)
         .and_then(|hash| {
-            manifest
-                .as_ref()
-                .and_then(|manifest| manifest.get("standard"))
+            standard
                 .ok_or_else(|| "標準地図の実行認定記録がありません。".to_owned())
                 .and_then(|manifest| render_execution::assess(manifest, &config, hash))
         });
@@ -167,18 +167,11 @@ fn certify_render_execution(manifest_root: &Path) {
         .as_ref()
         .map_err(Clone::clone)
         .and_then(|hash| {
-            manifest
-                .as_ref()
-                .and_then(|m| m.get("osm"))
-                .ok_or_else(|| "名称付き地図の認定記録がありません。".to_owned())
+            osm.ok_or_else(|| "名称付き地図の認定記録がありません。".to_owned())
                 .and_then(|m| {
                     let bytes = fs::read(manifest_root.join("res/fonts/NotoSansCJKjp-Regular.otf"))
                         .map_err(|_| "固定フォントを確認できません。".to_owned())?;
-                    let actual = format!("{:x}", Sha256::digest(bytes));
-                    if m["font_sha256"].as_str() != Some(&actual) {
-                        return Err("固定フォントの内容が認定と一致しません。".into());
-                    }
-                    render_execution::assess(m, &config, hash)
+                    render_execution::assess_osm(m, &config, hash, &bytes)
                 })
         });
     let reason = assessed.as_ref().err().map(String::as_str);
@@ -211,11 +204,15 @@ fn certify_render_execution(manifest_root: &Path) {
         source,
     )
     .expect("write render execution assessment");
-    if let Some(reason) = reason {
-        println!("cargo:warning=道路地図の新規生成は未認定構成のため停止します: {reason}");
-    }
-    if let Err(reason) = standard_assessed {
-        println!("cargo:warning=標準地図の新規生成は未認定構成のため停止します: {reason}");
+    for (series, assessment, policy) in [
+        ("道路地図", &assessed, manifest.as_ref()),
+        ("標準地図", &standard_assessed, standard),
+        ("名称付き地図", &osm_assessed, osm),
+    ] {
+        if let Some(warning) = render_execution::build_warning(series, assessment, policy, &config)
+        {
+            println!("cargo:warning={warning}");
+        }
     }
 }
 

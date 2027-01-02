@@ -321,8 +321,10 @@ pub(crate) async fn open_existing_pool(
             options.get_filename().display()
         ));
     }
-    let pool = SqlitePoolOptions::new()
-        .max_connections(2)
+    let builder = SqlitePoolOptions::new().max_connections(2);
+    #[cfg(unix)]
+    let builder = crate::db::usage::protect(builder, options.get_filename())?;
+    let pool = builder
         .connect_with(
             options
                 .read_only(!writable)

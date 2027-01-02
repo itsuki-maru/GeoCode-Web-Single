@@ -195,7 +195,7 @@ impl RenderOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum FileIdentity {
     #[cfg(unix)]
-    Unix { device: u64, inode: u64 },
+    Unix { device: u64, inode: u64, links: u64 },
     #[cfg(windows)]
     Windows { volume: u32, index: u64 },
     #[cfg(not(unix))]
@@ -210,7 +210,13 @@ struct FileFingerprint {
 }
 
 fn fingerprint(path: &Path) -> std::io::Result<FileFingerprint> {
+    // Unix では別の FD を閉じるだけで同一プロセスの SQLite ロックが外れる。
+    // 接続の前後と描画時はファイルを開かず、パスの属性だけで照合する。
+    #[cfg(unix)]
+    let metadata = fs::symlink_metadata(path)?;
+    #[cfg(not(unix))]
     let file = File::open(path)?;
+    #[cfg(not(unix))]
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(std::io::Error::new(
@@ -224,6 +230,7 @@ fn fingerprint(path: &Path) -> std::io::Result<FileFingerprint> {
         FileIdentity::Unix {
             device: metadata.dev(),
             inode: metadata.ino(),
+            links: metadata.nlink(),
         }
     };
     #[cfg(windows)]

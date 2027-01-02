@@ -217,7 +217,7 @@ GET         /live-api/maps/{public_id}/positions
 
 `LIVE_LOCATION_HISTORY_ENABLED=true` の場合のみ、共有開始時と正常に受理した位置更新を SQLite の `live_location_history` に追加保存します。未設定・`false` は従来どおり最新位置のみ保存します。不正な値は起動エラーになります。
 
-通常のデスクトップ起動では `~/.geocode-web-single/geocode-web-single.env.json` の `"live_location_history_enabled"` を文字列 `"true"` に変更し、アプリを再起動してください。設定JSONから環境変数へ反映するため、通常起動ではこのJSON設定が優先されます。古い設定には `"false"` が補完されます。
+通常のデスクトップ起動では `~/.geocode-web-single/geocode-web-single.env.json` の `"live_location_history_enabled"` を文字列 `"true"` に変更し、アプリを再起動してください。通常起動ではこのJSON設定が優先されます。古い設定には `"false"` が補完されます。
 
 - 履歴テーブルは起動時のDB移行で追加されます。既存位置の履歴への補完は行いません。
 - マップ掲載の有無によらず、許可されたアカウントから受理した位置を記録します。
@@ -419,6 +419,17 @@ Ctrl+C でグレースフルシャットダウンする。
 - `tauri-cli`
 - Windows では WebView2 が利用可能であること
 
+リポジトリのルートで rustup 経由の Cargo を使うと、[rust-toolchain.toml](rust-toolchain.toml) により Rust 1.99.1 が選ばれる。Windows・Ubuntu ともに同じ版を使い、PC 全体の既定版は変更しない。オフラインで作業する場合は接続できるうちにツールチェーンと開発用の整形ツールを用意する。
+
+```sh
+rustup toolchain install 1.99.1 --profile minimal
+rustup component add rustfmt --toolchain 1.99.1
+rustup show active-toolchain
+rustc --version
+```
+
+ローカル地図のビルド警告に「コンパイラの構成が未認定」と表示されたら、警告の認定値と使用値を比較する。[Rust の選択と認定結果の確認](CONTRIBUTING.md#rust-の選択と認定結果の確認)に従い、ビルドした実行ファイルを `local-tiles build-info --json` で確認する。配布済みアプリの利用に Rust は不要。
+
 開発ツール用に `.env.example` を `.env` としてコピーする。配布アプリの実行時設定は `~/.geocode-web-single/geocode-web-single.env.json` を使用する。OSRMの接続例外はこのJSONの `osrm_allowed_origins` に、AIの接続例外は起動プロセスの環境変数 `AI_ALLOWED_ORIGINS` に指定する。[AIの導入](docs/AI_ASSISTANT.md#管理者による導入)・[OSRMの接続設定](docs/OSRM.md#接続設定)
 
 ```powershell
@@ -509,7 +520,13 @@ cargo sqlx prepare
 
 ### 5. Tauri アプリのビルド
 
+`cargo tauri build` を直接実行しても Vue の変更は既存の資材に反映されません。古い資材にはログイン・新規登録画面の外部フォント参照が残り、オフラインで画面が開かない場合があります。ソース更新後は上記の隔離ビルドで資材を再生成し、Rust の `GEOCODE_FRONTEND_DIST` と Tauri の `build.frontendDist` に同じ絶対パスを指定してください。
+
+既存資材を確認する場合は、プロジェクトのルートから実際に埋め込むディレクトリを指定します。既定の `dist` を使う場合は `node src_frontend/frontend/scripts/verify-auth-css.mjs dist` を実行します。検査に失敗した場合はビルドを止め、資材を再生成してください。
+
 ```powershell
+node src_frontend/frontend/scripts/verify-auth-css.mjs "$env:GEOCODE_FRONTEND_DIST"
+if ($LASTEXITCODE -ne 0) { throw "認証画面の CSS を確認してください。" }
 @{ build = @{ frontendDist = $env:GEOCODE_FRONTEND_DIST } } |
     ConvertTo-Json | Set-Content target/tauri-frontend-config.json -Encoding utf8
 cargo tauri build --config target/tauri-frontend-config.json

@@ -208,7 +208,24 @@ fn managed_paths_cannot_escape_the_configured_root() {
         record.database_path = path.into();
         assert!(record.resolve_path(&dir.0).is_err(), "{path}");
     }
+    #[cfg(unix)]
+    for path in [
+        r"one\data.sqlite",
+        r"C:\Maps\data.sqlite",
+        "D:/Maps/data.sqlite",
+        r"\\server\share\data.sqlite",
+    ] {
+        record.database_path = path.into();
+        let error = record.resolve_path(&dir.0).unwrap_err();
+        assert!(error.contains("Windows"), "{path}: {error}");
+    }
     record.storage_kind = "external".into();
+    #[cfg(unix)]
+    {
+        let literal = dir.0.join(r"one\data.sqlite");
+        record.database_path = literal.to_string_lossy().into_owned();
+        assert_eq!(record.resolve_path(&dir.0).unwrap(), literal);
+    }
     record.database_path = dir.0.join("external.sqlite").to_string_lossy().into_owned();
     assert_eq!(
         record.resolve_path(Path::new("unused")).unwrap(),
@@ -241,12 +258,14 @@ fn tile_roots_reject_aliases_and_nested_directories_without_creating_them() {
             "{error}"
         );
     }
-    #[cfg(windows)]
     {
         let mut value = setup.clone();
         value.tile_dataset_path = common.to_string_lossy().into_owned();
-        value.tile_work_path = common.to_string_lossy().to_uppercase();
+        value.tile_work_path = dir.0.join("SAME-ROOT").to_string_lossy().into_owned();
+        #[cfg(windows)]
         assert!(LocalTileConfig::from_setup(&value).is_err());
+        #[cfg(unix)]
+        assert!(LocalTileConfig::from_setup(&value).is_ok());
     }
     assert!(!common.exists());
     assert!(LocalTileConfig::from_setup(&setup).is_ok());

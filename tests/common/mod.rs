@@ -4,7 +4,7 @@ use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
 use std::{path::PathBuf, sync::Once};
 
 static TEST_ENV: Once = Once::new();
-const TEST_FILES_DIR: &str = "target\\handler-tests";
+const TEST_FILES_DIR: &str = "target/handler-tests";
 // 従来のリクエスト上限（105 MiB）を超える主ファイルもテストする。
 pub const TEST_UPLOAD_MIB: usize = 110;
 
@@ -20,7 +20,7 @@ pub fn init_test_env() {
         std::env::set_var("APP_TITLE", "GeoCode Test");
         std::env::set_var("CREATEDATABASE_PATH", ":memory:");
         std::env::set_var("DATABASE_URL", "sqlite::memory:");
-        std::env::set_var("SECRET_KEY", "test-secret-key");
+        std::env::set_var("SECRET_KEY", "test-secret-key-at-least-32-characters");
         std::fs::create_dir_all(TEST_FILES_DIR).expect("test files directory should be created");
         std::env::set_var("IMAGE_FILES_PATH", TEST_FILES_DIR);
         std::env::set_var("UPLOAD_FILE_PATH", TEST_FILES_DIR);

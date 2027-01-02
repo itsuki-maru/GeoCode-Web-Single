@@ -195,63 +195,111 @@ pub fn dependency_fingerprint_for_roots(
     Ok(format!("{:x}", hash.finalize()))
 }
 
+const COMPILER_MISMATCH: &str = "コンパイラの構成が未認定です。";
+
+/// CLI・HTTP にも使う認定理由をそのまま保ち、ビルド警告にだけ比較値を添える。
+pub fn build_warning(
+    series: &str,
+    result: &Result<(), String>,
+    policy: Option<&Value>,
+    config: &ExecutionConfig,
+) -> Option<String> {
+    let reason = result.as_ref().err()?;
+    let message = format!("{series}の新規生成は未認定構成のため停止します: {reason}");
+    if reason != COMPILER_MISMATCH {
+        return Some(message);
+    }
+
+    // ビルドスクリプトの出力は行単位で Cargo に解釈される。
+    let single_line = |value: &str, fallback: &str| {
+        let value: String = value
+            .chars()
+            .filter(|c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
+            .collect();
+        if value.trim().is_empty() {
+            fallback.to_owned()
+        } else {
+            value
+        }
+    };
+    let expected = policy
+        .and_then(|p| p["configurations"][&config.target]["compiler"].as_str())
+        .unwrap_or_default();
+    Some(format!(
+        "{message}対象={}、認定値={}、使用値={}",
+        single_line(&config.target, "取得不可"),
+        single_line(expected, "未登録"),
+        single_line(&config.compiler, "取得不可"),
+    ))
+}
+
 /// 未認定構成は世代を増やさず、公開PNGの新規生成を停止する。
 pub fn assess(
     manifest: &Value,
     config: &ExecutionConfig,
     dependency_hash: &str,
 ) -> Result<(), String> {
-    if manifest["format"].as_u64() != Some(1) {
+    if manifest["format"].as_u64() != Some(2) {
         return Err("実行構成の認定記録が未対応です。".into());
     }
-    if manifest["dependency_fingerprint"].as_str() != Some(dependency_hash) {
+    // 対象の構成を先に1件だけ選択する。複数OSの許可リストの直積を認定しない。
+    let approved = manifest["configurations"]
+        .get(&config.target)
+        .ok_or("描画対象の実行環境が未認定です。")?;
+    if approved["dependency_fingerprint"].as_str() != Some(dependency_hash) {
         return Err("描画・取り込み依存の構成が未認定です。".into());
     }
-    let strings = |key: &str| -> Vec<&str> {
-        manifest[key].as_array().map_or_else(Vec::new, |array| {
-            array.iter().filter_map(Value::as_str).collect()
-        })
-    };
-    if !strings("compilers").contains(&config.compiler.as_str()) {
-        return Err("コンパイラの構成が未認定です。".into());
+    if approved["compiler"].as_str() != Some(&config.compiler) {
+        return Err(COMPILER_MISMATCH.into());
     }
-    if !strings("targets").contains(&config.target.as_str()) {
-        return Err("描画対象の実行環境が未認定です。".into());
-    }
-    if !strings("opt_levels").contains(&config.opt_level.as_str()) {
+    if !approved["opt_levels"].as_array().is_some_and(|levels| {
+        levels
+            .iter()
+            .any(|value| value.as_str() == Some(&config.opt_level))
+    }) {
         return Err("描画の最適化設定が未認定です。".into());
     }
-    if config.compiler_wrapper {
+    // 有無だけではラッパー自体を同定できないため、使用する構成は引き続き拒否する。
+    if config.compiler_wrapper || approved["compiler_wrapper"] != false {
         return Err("コンパイラのラッパーが未認定です。".into());
     }
-    let matches = |key: &str, actual: &[String]| -> bool {
-        manifest[key].as_array().is_some_and(|alternatives| {
-            alternatives.iter().any(|candidate| {
-                candidate.as_array().is_some_and(|array| {
-                    array.len() == actual.len()
-                        && array
-                            .iter()
-                            .zip(actual)
-                            .all(|(expected, actual)| expected.as_str() == Some(actual.as_str()))
-                })
-            })
-        })
-    };
-    if !matches("target_feature_sets", &config.target_features) {
+    if approved["target_features"] != json!(config.target_features) {
         return Err("CPU機能の構成が未認定です。".into());
     }
-    if !matches("rustflag_sets", &config.rustflags) {
+    if approved["rustflags"] != json!(config.rustflags) {
         return Err("描画ビルドの追加フラグが未認定です。".into());
     }
-    if !matches("application_feature_sets", &config.application_features) {
+    if approved["application_features"] != json!(config.application_features) {
         return Err("アプリケーションの機能構成が未認定です。".into());
     }
     Ok(())
 }
 
+/// 固定フォントの差は、名称付き系列だけの認定に反映する。
+pub fn assess_osm(
+    manifest: &Value,
+    config: &ExecutionConfig,
+    dependency_hash: &str,
+    font: &[u8],
+) -> Result<(), String> {
+    let actual = format!("{:x}", Sha256::digest(font));
+    if manifest["font_sha256"].as_str() != Some(&actual) {
+        return Err("固定フォントの内容が認定と一致しません。".into());
+    }
+    assess(manifest, config, dependency_hash)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn manifest(fingerprint: &str, features: &[&str]) -> Value {
+        json!({"format":2, "configurations":{"target":{
+            "dependency_fingerprint":fingerprint, "compiler":"compiler", "opt_levels":["0", "3"],
+            "target_features":features, "rustflags":[], "application_features":[],
+            "compiler_wrapper":false
+        }}})
+    }
 
     fn metadata() -> Value {
         let mut packages =
@@ -337,9 +385,8 @@ mod tests {
         }
         let road = dependency_fingerprint(&baseline).unwrap();
         let standard = standard_dependency_fingerprint(&baseline).unwrap();
-        let manifest = |fingerprint: &str| json!({"format":1,"dependency_fingerprint":fingerprint,"compilers":["compiler"],"targets":["target"],"opt_levels":["0"],"target_feature_sets":[[]],"rustflag_sets":[[]],"application_feature_sets":[[]]});
-        let road_manifest = manifest(&road);
-        let standard_manifest = manifest(&standard);
+        let road_manifest = manifest(&road, &[]);
+        let standard_manifest = manifest(&standard, &[]);
         let config = ExecutionConfig {
             compiler: "compiler".into(),
             target: "target".into(),
@@ -424,9 +471,7 @@ mod tests {
     #[test]
     fn reject_uncertified_configurations_and_exclude_diagnostic_information_from_contract_identity()
     {
-        let manifest = json!({"format":1,"dependency_fingerprint":"deps","compilers":["compiler"],
-            "targets":["target"],"opt_levels":["0","3"],"target_feature_sets":[["sse2"]],
-            "rustflag_sets":[[]],"application_feature_sets":[[]]});
+        let manifest = manifest("deps", &["sse2"]);
         let config = ExecutionConfig {
             compiler: "compiler".into(),
             target: "target".into(),
@@ -440,7 +485,7 @@ mod tests {
         let mut changed = config.clone();
         changed.opt_level = "3".into();
         assert!(assess(&manifest, &changed, "deps").is_ok());
-        for change in 0..6 {
+        for change in 0..7 {
             let mut changed = config.clone();
             match change {
                 0 => changed.compiler.push('2'),
@@ -448,10 +493,181 @@ mod tests {
                 2 => changed.target_features.push("fma".into()),
                 3 => changed.rustflags.push("-Ctarget-cpu=native".into()),
                 4 => changed.application_features.push("experimental".into()),
+                5 => changed.opt_level = "s".into(),
                 _ => changed.compiler_wrapper = true,
             }
             assert!(assess(&manifest, &changed, "deps").is_err(), "構成{change}");
         }
         assert!(assess(&manifest, &config, "changed-deps").is_err());
+        for key in [
+            "compiler_wrapper",
+            "target_features",
+            "rustflags",
+            "application_features",
+        ] {
+            let mut incomplete = manifest.clone();
+            incomplete["configurations"]["target"]
+                .as_object_mut()
+                .unwrap()
+                .remove(key);
+            assert!(assess(&incomplete, &config, "deps").is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn compiler_warning_uses_the_current_series_and_target_only() {
+        let mut policies: Value =
+            serde_json::from_str(include_str!("../res/tile-render-execution.json")).unwrap();
+        for (series, policy) in [
+            ("道路地図", ""),
+            ("標準地図", "standard"),
+            ("名称付き地図", "osm"),
+        ] {
+            let policy = if policy.is_empty() {
+                &mut policies
+            } else {
+                &mut policies[policy]
+            };
+            for target in ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"] {
+                let approved = &mut policy["configurations"][target];
+                let hash = approved["dependency_fingerprint"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                let expected = format!("rustc 1.99.1 ({series} {target})");
+                approved["compiler"] = json!(expected);
+                let mut config = ExecutionConfig {
+                    compiler: expected.clone(),
+                    target: target.into(),
+                    opt_level: "3".into(),
+                    target_features: serde_json::from_value(approved["target_features"].clone())
+                        .unwrap(),
+                    rustflags: vec![],
+                    application_features: vec![],
+                    compiler_wrapper: false,
+                };
+                let ok = assess(policy, &config, &hash);
+                assert!(ok.is_ok());
+                assert_eq!(build_warning(series, &ok, Some(policy), &config), None);
+                for actual in [
+                    "rustc 1.101.0 (4fe83d837 2026-12-22)",
+                    "rustc 1.99.1 (other build)",
+                ] {
+                    config.compiler = actual.into();
+                    let result = assess(policy, &config, &hash);
+                    let reason = "コンパイラの構成が未認定です。";
+                    assert_eq!(result.as_ref().unwrap_err(), reason);
+                    assert_eq!(
+                        build_warning(series, &result, Some(policy), &config).unwrap(),
+                        format!(
+                            "{series}の新規生成は未認定構成のため停止します: {reason}対象={target}、認定値={expected}、使用値={actual}"
+                        )
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compiler_warning_handles_missing_values_and_stays_on_one_line() {
+        let mut policy = manifest("deps", &[]);
+        let mut config = ExecutionConfig {
+            compiler: String::new(),
+            target: "target".into(),
+            opt_level: "3".into(),
+            target_features: vec![],
+            rustflags: vec![],
+            application_features: vec![],
+            compiler_wrapper: false,
+        };
+        let warn = |cfg: &ExecutionConfig, policy: &Value| {
+            build_warning("道路地図", &assess(policy, cfg, "deps"), Some(policy), cfg).unwrap()
+        };
+        policy["configurations"]["target"]["compiler"] = Value::Null;
+        assert!(warn(&config, &policy).ends_with("対象=target、認定値=未登録、使用値=取得不可"));
+        policy["configurations"]["target"]["compiler"] = json!("old\r\nversion");
+        config.compiler = "new\nversion\u{2028}\0".into();
+        assert!(
+            warn(&config, &policy).ends_with("対象=target、認定値=oldversion、使用値=newversion")
+        );
+    }
+
+    #[test]
+    fn unrelated_failures_keep_the_original_warning() {
+        let policy = manifest("deps", &[]);
+        let mut config = ExecutionConfig {
+            compiler: "different".into(),
+            target: "target".into(),
+            opt_level: "3".into(),
+            target_features: vec![],
+            rustflags: vec!["-Ctarget-cpu=native".into()],
+            application_features: vec![],
+            compiler_wrapper: false,
+        };
+        let check = |cfg: &ExecutionConfig, result: Result<(), String>| {
+            let reason = result.as_ref().unwrap_err();
+            assert_ne!(reason, "コンパイラの構成が未認定です。");
+            assert_eq!(
+                build_warning("標準地図", &result, Some(&policy), cfg).unwrap(),
+                format!("標準地図の新規生成は未認定構成のため停止します: {reason}")
+            );
+        };
+        check(&config, assess(&policy, &config, "other-deps"));
+        check(&config, assess_osm(&policy, &config, "deps", b"other-font"));
+        config.target = "unknown".into();
+        check(&config, assess(&policy, &config, "deps"));
+        config.target = "target".into();
+        config.compiler = "compiler".into();
+        check(&config, assess(&policy, &config, "deps"));
+    }
+
+    #[test]
+    fn verify_each_platform_as_a_unit_and_keep_font_checks_local_to_labels() {
+        let policies: Value =
+            serde_json::from_str(include_str!("../res/tile-render-execution.json")).unwrap();
+        let windows = "x86_64-pc-windows-msvc";
+        let linux = "x86_64-unknown-linux-gnu";
+        let mut config = ExecutionConfig {
+            compiler: "rustc 1.99.1 (58cf8f9c3 2026-10-13)".into(),
+            target: windows.into(),
+            opt_level: "0".into(),
+            target_features: vec![],
+            rustflags: vec![],
+            application_features: vec![],
+            compiler_wrapper: false,
+        };
+        let windows_features = ["cmpxchg16b", "fxsr", "sse", "sse2", "sse3"].map(String::from);
+        let linux_features = ["fxsr", "sse", "sse2"].map(String::from);
+        for policy in [&policies, &policies["standard"], &policies["osm"]] {
+            for (target, features, other) in [
+                (windows, windows_features.as_slice(), linux),
+                (linux, linux_features.as_slice(), windows),
+            ] {
+                let hash = policy["configurations"][target]["dependency_fingerprint"]
+                    .as_str()
+                    .unwrap();
+                config.target = target.into();
+                config.target_features = features.to_vec();
+                for level in ["0", "3"] {
+                    config.opt_level = level.into();
+                    assert!(assess(policy, &config, hash).is_ok(), "{target} {level}");
+                }
+                let other_hash = policy["configurations"][other]["dependency_fingerprint"]
+                    .as_str()
+                    .unwrap();
+                assert!(assess(policy, &config, other_hash).is_err());
+                config.target = other.into();
+                assert!(assess(policy, &config, other_hash).is_err());
+            }
+        }
+        config.target = linux.into();
+        config.target_features = linux_features.to_vec();
+        let mut osm = policies["osm"].clone();
+        let hash = policies["osm"]["configurations"][linux]["dependency_fingerprint"]
+            .as_str()
+            .unwrap();
+        osm["font_sha256"] = json!(format!("{:x}", Sha256::digest(b"original")));
+        assert!(assess_osm(&osm, &config, hash, b"original").is_ok());
+        assert!(assess_osm(&osm, &config, hash, b"replacement").is_err());
     }
 }

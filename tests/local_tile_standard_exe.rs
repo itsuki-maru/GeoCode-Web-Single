@@ -3,6 +3,9 @@
 #[path = "standard_tile_fixture/mod.rs"]
 mod fixture;
 
+#[path = "support/tile_upgrade.rs"]
+mod tile_upgrade;
+
 use std::{
     cell::Cell,
     collections::BTreeMap,
@@ -226,6 +229,12 @@ fn assert_pixels_with_options(
         sdk.image.rgba(),
         "実exeと試験用SDKの画素が異なります: {tile:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "旧版をGEOCODE_TEST_BASELINE_EXE、新版をGEOCODE_TEST_CLI_EXEに指定して実行する"]
+async fn preserve_local_map_across_binary_upgrade() {
+    tile_upgrade::verify().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

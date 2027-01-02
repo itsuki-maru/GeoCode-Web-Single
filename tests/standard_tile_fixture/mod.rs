@@ -7,6 +7,10 @@ use geocode_web_single::tilegen::pbf::{Node, Way};
 use std::{collections::BTreeMap, path::Path};
 
 pub fn write_inputs(pbf: &Path, dem: &Path) {
+    write_inputs_with_landmark(pbf, dem, None);
+}
+
+pub fn write_inputs_with_landmark(pbf: &Path, dem: &Path, name: Option<&str>) {
     let mut fixture = support::Fixture::sample();
     fixture.dense = true;
     fixture.ways_first = true;
@@ -33,10 +37,15 @@ pub fn write_inputs(pbf: &Path, dem: &Path) {
             lat: 35.7002,
         },
     ]);
+    let mut tags = BTreeMap::from([("building".into(), "yes".into())]);
+    if let Some(name) = name {
+        tags.insert("amenity".into(), "school".into());
+        tags.insert("name:ja".into(), name.into());
+    }
     fixture.ways.push(Way {
         id: 20,
         nodes: vec![20, 21, 22, 23, 20],
-        tags: BTreeMap::from([("building".into(), "yes".into())]),
+        tags,
     });
     fixture.write(pbf);
     let cells = (0..8)

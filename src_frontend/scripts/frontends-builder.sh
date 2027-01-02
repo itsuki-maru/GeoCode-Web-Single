@@ -19,3 +19,4 @@ for name in frontend frontend-mobile frontend-admin template-scripts; do
     npm run build
 done
 bash "$script_dir/assemble-frontends.sh"
+node "$frontend_root/frontend/scripts/verify-auth-css.mjs" "$frontend_root/../dist"

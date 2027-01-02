@@ -127,6 +127,8 @@ try {
     $assets = Assert-OutputPath (Join-Path $output 'assets')
     $null = New-Item -ItemType Directory -Path $scratch, $assets -Force
     $projects = @('frontend', 'frontend-mobile', 'frontend-admin', 'template-scripts')
+    # PC版の型検査は隣接する template-scripts の依存も参照する。
+    # クリーンな環境でも4構成すべての依存を揃えてからビルドを開始する。
     foreach ($name in $projects) {
         $directory = Assert-WorkspacePath (Join-Path $workspaceRoot "src_frontend/$name")
         $modules = Assert-WorkspacePath (Join-Path $directory 'node_modules')
@@ -134,6 +136,9 @@ try {
         if ($InstallDependencies -or -not (Test-Path -LiteralPath $modules -PathType Container)) {
             Invoke-BuildCommand 'npm' @('ci')
         }
+    }
+    foreach ($name in $projects) {
+        Set-Location -LiteralPath (Assert-WorkspacePath (Join-Path $workspaceRoot "src_frontend/$name"))
         Invoke-BuildCommand 'npm' @('run', 'type-check')
         $projectOutput = Assert-OutputPath (Join-Path $scratch $name)
         # Viteに既存の各project/distではなく、選択領域内の出力先を明示する。
@@ -175,6 +180,7 @@ try {
         Copy-Item -LiteralPath $template.FullName -Destination $templates -Force
     }
     Assert-ViewerAssets $output
+    Invoke-BuildCommand 'node' @((Join-Path $workspaceRoot 'src_frontend/frontend/scripts/verify-auth-css.mjs'), $output)
     # 中間資材を埋込対象に含めず、古い専用画面chunkも残さない。
     Remove-OwnedOutput $scratch
     Write-Output "フロント埋込資材を生成しました: $output"

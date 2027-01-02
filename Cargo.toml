@@ -51,7 +51,7 @@ sha1 = "0.10"
 base64 = "0.22"
 ring = "0.17"
 pulldown-cmark = "0.13"
-ammonia = "4.2.7"
+ammonia = "4.2.9"
 flate2 = "1"
 zstd = "0.13"
 quick-xml = "=0.41.0"
@@ -67,6 +67,9 @@ harfrust = { version = "=0.16.0", default-features = false, features = ["libm"] 
 skrifa = { version = "=0.50.0", default-features = false, features = ["libm"] }
 unicode-segmentation = "=1.13.3"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 sha2 = "0.10"
@@ -74,3 +77,6 @@ serde_json = "1.0"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = "0.2"

@@ -1,0 +1,45 @@
+{
+  "source_ref": "31fca72",
+  "target": "x86_64-pc-windows-msvc",
+  "cases": [
+    {
+      "dataset_id": "05b8c44f398113cf041b76ced6039a521575f6af8578d55ff1bc2cb3d99ff9b3",
+      "dem": "3ff7f48411cd48f6a49b0b1536c280db3f7713bf1bfc31d29e7c02ee3638a92d",
+      "feature_count": 1,
+      "features": "roads-v1",
+      "pbf": "70cf4f4ef9dc062788d3e5144a1832d6869c1de3a36a80ea213fa2b6f418751f",
+      "prj": "e2f5d8fe0d76e3e69b724afe4859e9d6f928cf04354788a288ac5e1757bd68b1",
+      "render_id": "80dd9c7bcbd501650de373565202ea5e7f6fbeaa0524b1524948ff4600eff437",
+      "sdk": "0222d4fcfc4d0f07714415f275ee02bd13484e8def114393fcda79ab5c91e9b7",
+      "shp": "52a3fc6612d701b16119d6e48e5a94de60fe9bc8f69f61335371012db065a10b",
+      "z17_rgba": "78bea72859d18a742f2713c1d5b72f605f6651c1d822f5adc05391eec053d906",
+      "z18_rgba": "d693c3931c086ef0cb5736c3452aad830d19dcd7284d6697454aad2df06ce517"
+    },
+    {
+      "dataset_id": "ab80aa2d04a1edc322ac56b39dfb3a890b2bb9610037aeff7f57c8355d71a578",
+      "dem": "3ff7f48411cd48f6a49b0b1536c280db3f7713bf1bfc31d29e7c02ee3638a92d",
+      "feature_count": 13,
+      "features": "standard-v1",
+      "pbf": "70cf4f4ef9dc062788d3e5144a1832d6869c1de3a36a80ea213fa2b6f418751f",
+      "prj": "e2f5d8fe0d76e3e69b724afe4859e9d6f928cf04354788a288ac5e1757bd68b1",
+      "render_id": "c49c2ba4cdda6510e03f348928b5b0e900e404a47adde3a3ef1ab43446b85a4b",
+      "sdk": "ab50f34a19a58599652321723f6486b1147bb4af03dab46aa5cddd4bc85f47c9",
+      "shp": "52a3fc6612d701b16119d6e48e5a94de60fe9bc8f69f61335371012db065a10b",
+      "z17_rgba": "ff76d9b37eb90c771817ee17e12827914559f0ae1708522d1ee44eeb04da41a0",
+      "z18_rgba": "90b83c54b160019933e6ed277b8324e22415f2722b496da21b07ce360cf423c7"
+    },
+    {
+      "dataset_id": "95647b5a5c35c1ab32abde04b420a49584d479e63e78a6864775284b2d344b7c",
+      "dem": "3ff7f48411cd48f6a49b0b1536c280db3f7713bf1bfc31d29e7c02ee3638a92d",
+      "feature_count": 14,
+      "features": "standard-v2",
+      "pbf": "70cf4f4ef9dc062788d3e5144a1832d6869c1de3a36a80ea213fa2b6f418751f",
+      "prj": "e2f5d8fe0d76e3e69b724afe4859e9d6f928cf04354788a288ac5e1757bd68b1",
+      "render_id": "4b2cfc551befe8121bbbe54633f84f41ab4c20305c4f3ddf1c09fbfc485bfcda",
+      "sdk": "76c17d28a6a55dd4028f53bb801dba8c66eb2c272de696126c8efba16b97e368",
+      "shp": "52a3fc6612d701b16119d6e48e5a94de60fe9bc8f69f61335371012db065a10b",
+      "z17_rgba": "f7dfd64ae6ebced2d003fc9ef2ec534713739b2b7778ddbd235a44a1341a0ff3",
+      "z18_rgba": "eb570336745a3e2ef59889f256cc3285dd63d0ec021373c48598f436968685b4"
+    }
+  ]
+}

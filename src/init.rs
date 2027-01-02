@@ -219,15 +219,42 @@ fn env_defaults(setup_dir: &std::path::Path) -> EnvDefaults {
     }
 }
 
+/// 新規の設定・画像ディレクトリだけを所有者用に作成し、既存の保存先の権限は変更しない。
+pub(crate) fn setup_directory_builder(recursive: bool) -> fs::DirBuilder {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(recursive);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+}
+
+/// Unix ではドライブ名や区切り文字が通常の相対ファイル名として通ってしまう。
+/// 明示的に選んだ Unix の絶対パスには、正当な名前として含まれる場合がある。
+#[cfg(unix)]
+pub(crate) fn looks_like_windows_path(path: &std::path::Path) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    !path.is_absolute()
+        && (bytes.contains(&b'\\')
+            || matches!(bytes, [letter, b':', ..] if letter.is_ascii_alphabetic()))
+}
+
 /// アプリケーションのユーザー設定ディレクトリを取得し、存在しなければ作成する。
 /// 設定JSONの作成は行わない。
 pub fn get_application_user_setup_path() -> PathBuf {
     let home_dir = home_dir().expect("User home directory get error.");
     let setup_file_dir = home_dir.join(".geocode-web-single");
     if !setup_file_dir.exists() {
-        fs::create_dir(&setup_file_dir).expect("Directory `~/.geocode-web-single` create error.");
+        let directories = setup_directory_builder(false);
+        directories
+            .create(&setup_file_dir)
+            .expect("Directory `~/.geocode-web-single` create error.");
         let images_dir = &setup_file_dir.join("images");
-        fs::create_dir(images_dir).expect("Directory `~/.geocode-web-single/images` create error.");
+        directories
+            .create(images_dir)
+            .expect("Directory `~/.geocode-web-single/images` create error.");
     }
     setup_file_dir
 }
@@ -304,6 +331,19 @@ fn read_env_json_at(
     })?;
 
     if persist_defaults {
+        // 配備鍵の有無を調べるために別の DB を開いたり、移行前の設定を補完したりしない。
+        // 保存先変更用の読取経路は残し、利用者がファイルを選び直せるようにする。
+        #[cfg(unix)]
+        if looks_like_windows_path(&env.sqlite_database_path)
+            || env
+                .database_url
+                .parse::<sqlx::sqlite::SqliteConnectOptions>()
+                .is_ok_and(|options| looks_like_windows_path(options.get_filename()))
+        {
+            return Err(EnvJsonReadError::InvalidJson(
+                "本体DBがWindows形式のパスです。「データの保存先」で選び直してください。".into(),
+            ));
+        }
         env.ai_encryption_key = Some(deployment_key::AI.complete(
             env.ai_encryption_key.take(),
             inherited(deployment_key::AI.environment).as_deref(),
@@ -880,6 +920,30 @@ mod tests {
             "next_challenge_minutes": "10",
             "challenge_limit_time_failed_count": "3"
         })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reject_windows_database_paths_before_settings_migration() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().to_path_buf();
+        let config = root.join("geocode-web-single.env.json");
+        for (field, path) in [
+            ("sqlite_database_path", r"C:\Maps\App.sqlite"),
+            ("sqlite_database_path", "D:/Maps/App.sqlite"),
+            ("database_url", r"sqlite:E:\Maps\App.sqlite"),
+            ("database_url", "sqlite:F%3A/Maps/App.sqlite"),
+        ] {
+            let mut settings = minimum_required_env_json();
+            settings[field] = json!(path);
+            write_env_json(&root, settings);
+            let original = fs::read(&config).unwrap();
+            let error = read_env_json_at(&root, &config, true, |_| None).unwrap_err();
+            assert!(error.to_string().contains("Windows"), "{error}");
+            assert_eq!(fs::read(&config).unwrap(), original);
+            assert!(!root.join("geocode-web.sqlite").exists());
+            assert!(!root.join("geocode-web-single.env.json.bak").exists());
+        }
     }
 
     #[test]

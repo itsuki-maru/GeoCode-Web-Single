@@ -1,5 +1,6 @@
-use super::apply_env_vars;
+use super::initialize_settings;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use geocode_web_single::config::runtime::value as setting;
 use geocode_web_single::init::read_env_json_readonly;
 use serde_json::json;
 use std::{env, fs, process::Command};
@@ -45,17 +46,15 @@ fn startup_applies_google_maps_key_precedence() {
     }
     fs::write(&path, config.to_string()).unwrap();
     let settings = read_env_json_readonly(&path).unwrap();
-    // 環境変数の変更は単独の子プロセスに閉じ込める。
-    unsafe { apply_env_vars(&settings, "127.0.0.1:3000") };
+    // 起動時に読み込んだ値と、元の環境変数を区別して確認する。
+    initialize_settings(&settings, "127.0.0.1:3000").unwrap();
+    assert_eq!(env::var(GOOGLE).is_ok(), case == "environment");
     let expected = match case.as_str() {
         "environment" => Some(external_key),
         "json" => Some(json_key),
         "shared" => None,
         _ => panic!("unknown test case"),
     };
-    assert_eq!(env::var(GOOGLE).ok(), expected);
-    assert_eq!(
-        env::var("TILE_SETTINGS_ENCRYPTION_KEY").unwrap(),
-        shared_key
-    );
+    assert_eq!(setting(GOOGLE).ok(), expected);
+    assert_eq!(setting("TILE_SETTINGS_ENCRYPTION_KEY").unwrap(), shared_key);
 }

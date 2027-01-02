@@ -137,8 +137,6 @@ const signupInfo = ref(signupInfoInit);
 </template>
 
 <style scoped>
-@import url(https://fonts.googleapis.com/css?family=Open+Sans);
-
 .btn {
   display: inline-block;
   padding: 4px 10px 4px;

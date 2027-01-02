@@ -255,3 +255,25 @@ jobs:
 
       - name: Test Rust
         run: cargo test --locked
+
+  rust-ubuntu:
+    name: Ubuntu Desktop 24.04 (x86_64)
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-ubuntu
+
+      - name: Check and test all Rust targets
+        run: |
+          cargo fmt --check
+          cargo check --locked --all-targets -j 2
+          cargo test --locked -j 2 --no-fail-fast -- --test-threads=1
+
+      - name: Verify release binary
+        run: |
+          cargo build --locked --release -j 2
+          bash scripts/verify-ubuntu-binary.sh target/release/geocode_web_single

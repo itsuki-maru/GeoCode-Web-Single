@@ -73,8 +73,8 @@ struct Session {
 
 impl Default for GoogleMaps {
     fn default() -> Self {
-        let encryption_key = std::env::var("GOOGLE_MAPS_ENCRYPTION_KEY")
-            .or_else(|_| std::env::var("TILE_SETTINGS_ENCRYPTION_KEY"))
+        let encryption_key = crate::config::runtime::value("GOOGLE_MAPS_ENCRYPTION_KEY")
+            .or_else(|_| crate::config::runtime::value("TILE_SETTINGS_ENCRYPTION_KEY"))
             .ok();
         Self::new(
             "https://tile.googleapis.com".into(),

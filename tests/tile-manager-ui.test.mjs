@@ -543,6 +543,30 @@ test('個別地図の照会中に別のカタログを選んだ場合、古い�
     assert.equal($('storage-catalog').value,'D:/他のカタログ.sqlite');
   } finally { dom.window.close(); }
 });
+test('Unix の保存先確認結果は同じ DB を適用するときだけ使用する', {skip:!JSDOM}, async () => {
+  const current = storagePaths('/home/test/元.sqlite', '/home/test/tiles');
+  const applied = [];
+  const fixture = browserFixture(configuredSnapshot(), async (command, {request} = {}) => {
+    if (command !== 'tile_manager_storage') return {};
+    if (request.action === 'current') return {current, expected:'現在のDB'};
+    if (request.action === 'check') return {maps:[], expected:'確認したDB', checked_against:'現在のDB'};
+    applied.push(request.expected);
+    return {state:'succeeded', current};
+  });
+  const {dom, $} = fixture;
+  try {
+    await openStorage(fixture);
+    for (const changed of [false, true]) {
+      typeStorage(fixture, 'database', '/media/選択.sqlite');
+      $('storage-show-files').click();
+      await waitFor(() => $('storage-status').textContent.includes('登録された地図はありません'), '確認結果待ち');
+      if (changed) typeStorage(fixture, 'database', '/media/別の選択.sqlite');
+      $('storage-apply').click();
+      await waitFor(() => $('storage-status').textContent.includes('更新しました'), '適用待ち');
+    }
+    assert.deepEqual(applied, ['確認したDB', '現在のDB']);
+  } finally { dom.window.close(); }
+});
 test('保存中断時は再開操作を表示し、旧設定でカタログが未作成の場合は明示操作で作成する', {skip:!JSDOM}, async () => {
   const snapshot = {...configuredSnapshot(),error:'中断',relocation_pending:true};
   let fresh = true;

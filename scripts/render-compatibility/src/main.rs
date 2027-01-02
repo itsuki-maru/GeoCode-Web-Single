@@ -16,7 +16,9 @@ use sha2::{Digest, Sha256};
 #[allow(dead_code)]
 mod execution;
 
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
+const WINDOWS: &str = "x86_64-pc-windows-msvc";
+const LINUX: &str = "x86_64-unknown-linux-gnu";
 const NORMALIZATION: &str = "syn-rust-tokens-without-doc-v1";
 const RECORD: &str = "tests/fixtures/render-compatibility-review.json";
 const GOLDEN: &str = "tests/fixtures/render-golden/manifest.json";
@@ -216,7 +218,7 @@ fn golden_fingerprint(root: &Path) -> Result<String, String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn metadata(root: &Path, offline: bool) -> Result<Value, String> {
+fn metadata(root: &Path, target: &str, offline: bool) -> Result<Value, String> {
     let mut command = Command::new("cargo");
     command.current_dir(root).args([
         "metadata",
@@ -224,7 +226,7 @@ fn metadata(root: &Path, offline: bool) -> Result<Value, String> {
         "--format-version",
         "1",
         "--filter-platform",
-        "x86_64-pc-windows-msvc",
+        target,
     ]);
     if offline {
         command.arg("--offline");
@@ -251,8 +253,110 @@ fn compare_files(expected: &Value, actual: &BTreeMap<String, String>) -> Vec<Str
         .collect()
 }
 
+fn common_review(sources: &BTreeMap<String, String>, golden: &str) -> Value {
+    json!({
+        "format": FORMAT,
+        "normalization": NORMALIZATION,
+        "source_scope": "src/tilegen/**/*.rs + render-profile-policy + execution-certification + fixed-golden-inputs + font-assets",
+        "files": sources,
+        "dependency_roots": execution::DEPENDENCY_ROOTS,
+        "standard_dependency_roots": execution::STANDARD_DEPENDENCY_ROOTS,
+        "osm_dependency_roots": execution::OSM_DEPENDENCY_ROOTS,
+        "golden_fingerprint": golden,
+        "review": {
+            "baseline_ref": "9c30ae1",
+            "required_validation": "render_golden、standard_tile_render、carto_tile_render、取り込み・SDK・世代管理の回帰試験"
+        }
+    })
+}
+
+// 片方だけを記録しても、共通ソースや固定画像の変更を他方が承認済みにならないようにする。
+fn update_review(
+    previous: Option<Value>,
+    mut common: Value,
+    target: &str,
+    dependencies: &Value,
+    reason: &str,
+) -> Result<Value, String> {
+    if reason.trim().chars().count() < 20 {
+        return Err(
+            "記録の更新には20文字以上の互換性判断理由を--reasonで指定してください。".into(),
+        );
+    }
+    let mut targets = match previous {
+        None => json!({}),
+        Some(mut old) if old["format"] == FORMAT && old["targets"].is_object() => {
+            old["targets"].take()
+        },
+        // 旧形式の確認対象は Windows のみ。依存指紋と判断理由を保持し、新形式で再確認を求める。
+        Some(old) if old["format"] == 1 && old.get("targets").is_none() => json!({
+            (WINDOWS): {
+                "common_fingerprint": digest(old.to_string()),
+                "dependency_fingerprints": {
+                    "roads": old["dependency_fingerprint"],
+                    "standard": old["standard_dependency_fingerprint"],
+                    "osm": old["osm_dependency_fingerprint"]
+                },
+                "reason": old["review"]["reason"]
+            }
+        }),
+        _ => return Err("確認記録の形式が不正なため上書きできません。".into()),
+    };
+    targets[target] = json!({
+        "common_fingerprint": digest(common.to_string()),
+        "dependency_fingerprints": dependencies,
+        "reason": reason
+    });
+    common["targets"] = targets;
+    Ok(common)
+}
+
+fn verify_review(
+    mut saved: Value,
+    common: &Value,
+    target: &str,
+    dependencies: &Value,
+    sources: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let targets = saved
+        .as_object_mut()
+        .and_then(|record| record.remove("targets"))
+        .ok_or("対象別の描画互換性の確認記録がありません。")?;
+    let entry = &targets[target];
+    if entry["reason"]
+        .as_str()
+        .is_none_or(|reason| reason.trim().chars().count() < 20)
+    {
+        return Err(format!("{target} の互換性判断理由が未記録または不正です。"));
+    }
+    let mut differences = compare_files(&saved["files"], sources);
+    if saved["golden_fingerprint"] != common["golden_fingerprint"] {
+        differences.push("固定した基準画像・来歴".into());
+    }
+    if &saved != common || entry["common_fingerprint"] != digest(common.to_string()) {
+        differences.push(format!("共通の確認内容（{target} で再確認が必要）"));
+    }
+    for (key, label) in [
+        ("roads", "道路"),
+        ("standard", "標準地図"),
+        ("osm", "名称付き地図"),
+    ] {
+        if entry["dependency_fingerprints"][key] != dependencies[key] {
+            differences.push(format!("{label}の描画・取り込み依存グラフ（{target}）"));
+        }
+    }
+    if !differences.is_empty() {
+        return Err(format!(
+            "描画関連の変更に互換性判断が必要です:\n{}\n結果が変わる場合は契約版を更新し、同じ場合は理由と固定画像の比較結果を記録してください。",
+            differences.join("\n")
+        ));
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut target = None;
     let mut record = false;
     let mut reason = None;
     let mut offline = false;
@@ -266,6 +370,12 @@ fn run() -> Result<(), String> {
                     .map(PathBuf::from)
                     .ok_or("--rootの値がありません。")?
             },
+            "--target" => {
+                if target.is_some() {
+                    return Err("--targetは1回だけ指定してください。".into());
+                }
+                target = Some(args.next().ok_or("--targetの値がありません。")?);
+            },
             "--record" => record = true,
             "--reason" => reason = args.next(),
             "--offline" => offline = true,
@@ -273,77 +383,56 @@ fn run() -> Result<(), String> {
             _ => return Err(format!("未対応の引数: {argument}")),
         }
     }
+    let target = target.as_deref().unwrap_or(WINDOWS);
+    if !matches!(target, WINDOWS | LINUX) {
+        return Err(format!("未対応の対象です: {target}"));
+    }
     let root = root.canonicalize().map_err(|error| error.to_string())?;
-    let sources = collect_sources(&root)?;
-    let resolved = metadata(&root, offline)?;
-    let dependencies = execution::dependency_fingerprint(&resolved)?;
-    let standard_dependencies = execution::standard_dependency_fingerprint(&resolved)?;
-    let osm_dependencies = execution::osm_dependency_fingerprint(&resolved)?;
+    let resolved = metadata(&root, target, offline)?;
+    let dependencies = json!({
+        "roads": execution::dependency_fingerprint(&resolved)?,
+        "standard": execution::standard_dependency_fingerprint(&resolved)?,
+        "osm": execution::osm_dependency_fingerprint(&resolved)?
+    });
     if fingerprints_only {
-        println!(
-            "{}",
-            json!({"roads": dependencies, "standard": standard_dependencies, "osm": osm_dependencies})
-        );
+        println!("{dependencies}");
         return Ok(());
     }
-    let golden = golden_fingerprint(&root)?;
+    let sources = collect_sources(&root)?;
+    let common = common_review(&sources, &golden_fingerprint(&root)?);
+    let path = root.join(RECORD);
+    let saved = match fs::read(&path) {
+        Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(|error| error.to_string())?),
+        Err(error) if record && error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.to_string()),
+    };
     if record {
-        let reason = reason
-            .filter(|value| value.trim().chars().count() >= 20)
-            .ok_or("記録の更新には20文字以上の互換性判断理由を--reasonで指定してください。")?;
-        let value = json!({"format":FORMAT,"normalization":NORMALIZATION,"source_scope":"src/tilegen/**/*.rs + render-profile-policy + execution-certification + fixed-golden-inputs + font-assets",
-            "files":sources,"dependency_roots":execution::DEPENDENCY_ROOTS,"dependency_fingerprint":dependencies,
-            "standard_dependency_roots":execution::STANDARD_DEPENDENCY_ROOTS,"standard_dependency_fingerprint":standard_dependencies,
-            "osm_dependency_roots":execution::OSM_DEPENDENCY_ROOTS,"osm_dependency_fingerprint":osm_dependencies,
-            "golden_fingerprint":golden,"review":{"reason":reason,"baseline_ref":"9c30ae1","required_validation":"render_golden、standard_tile_render、carto_tile_render、取り込み・SDK・世代管理の回帰試験"}});
+        let value = update_review(
+            saved,
+            common,
+            target,
+            &dependencies,
+            reason.as_deref().unwrap_or_default(),
+        )?;
         fs::write(
-            root.join(RECORD),
+            path,
             serde_json::to_string_pretty(&value).map_err(|error| error.to_string())? + "\n",
         )
         .map_err(|error| error.to_string())?;
-        println!("描画互換性の判断を記録しました。固定画像と回帰試験の結果も確認してください。");
+        println!(
+            "{target} の描画互換性の判断を記録しました。共通部分の変更時は両環境の検証結果を記録してください。"
+        );
         return Ok(());
     }
-    let value: Value =
-        serde_json::from_slice(&fs::read(root.join(RECORD)).map_err(|error| error.to_string())?)
-            .map_err(|error| error.to_string())?;
-    if value["format"].as_u64() != Some(FORMAT.into())
-        || value["normalization"].as_str() != Some(NORMALIZATION)
-        || value["review"]["reason"]
-            .as_str()
-            .is_none_or(|reason| reason.trim().chars().count() < 20)
-    {
-        return Err("描画互換性の確認記録が不正です。".into());
-    }
-    let mut differences = compare_files(&value["files"], &sources);
-    if value["dependency_fingerprint"].as_str() != Some(&dependencies) {
-        differences.push("描画・取り込みの依存グラフ".into());
-    }
-    if value["dependency_roots"] != json!(execution::DEPENDENCY_ROOTS) {
-        differences.push("確認対象の依存一覧".into());
-    }
-    if value["standard_dependency_fingerprint"].as_str() != Some(&standard_dependencies) {
-        differences.push("標準地図の描画・取り込み依存グラフ".into());
-    }
-    if value["standard_dependency_roots"] != json!(execution::STANDARD_DEPENDENCY_ROOTS) {
-        differences.push("標準地図で確認する依存一覧".into());
-    }
-    if value["osm_dependency_fingerprint"].as_str() != Some(&osm_dependencies)
-        || value["osm_dependency_roots"] != json!(execution::OSM_DEPENDENCY_ROOTS)
-    {
-        differences.push("名称付き地図の描画依存グラフ".into());
-    }
-    if value["golden_fingerprint"].as_str() != Some(&golden) {
-        differences.push("固定した基準画像・来歴".into());
-    }
-    if !differences.is_empty() {
-        return Err(format!(
-            "描画関連の変更に互換性判断が必要です:\n{}\n結果が変わる場合は契約版を更新し、同じ場合は理由と固定画像の比較結果を記録してください。",
-            differences.join("\n")
-        ));
-    }
+    verify_review(
+        saved.ok_or("描画互換性の確認記録がありません。")?,
+        &common,
+        target,
+        &dependencies,
+        &sources,
+    )?;
     println!(
-        "描画互換性の確認記録: OK（{}ソース、道路・標準・名称付き地図の固定画像、フォント、系列別の推移的依存を照合）",
+        "描画互換性の確認記録: OK（{target}、{}ソース、道路・標準・名称付き地図の固定画像、フォント、系列別の推移的依存を照合）",
         sources.len()
     );
     Ok(())
@@ -362,6 +451,62 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const REASON: &str = "道路・地形・名称付き地図の基準画像と取り込み結果が一致するため維持する。";
+
+    #[test]
+    fn preserve_platform_reviews_but_require_both_to_review_common_changes() {
+        let sources = BTreeMap::from([("code.rs".into(), "first".into())]);
+        let common = common_review(&sources, "golden");
+        let win = json!({"roads":"w1", "standard":"w2", "osm":"w3"});
+        let linux = json!({"roads":"l1", "standard":"l2", "osm":"l3"});
+        let first = update_review(None, common.clone(), WINDOWS, &win, REASON).unwrap();
+        assert!(verify_review(first.clone(), &common, LINUX, &linux, &sources).is_err());
+        let both =
+            update_review(Some(first.clone()), common.clone(), LINUX, &linux, REASON).unwrap();
+        assert_eq!(first["targets"][WINDOWS], both["targets"][WINDOWS]);
+        assert!(verify_review(both.clone(), &common, WINDOWS, &win, &sources).is_ok());
+        assert!(verify_review(both.clone(), &common, LINUX, &linux, &sources).is_ok());
+        assert!(verify_review(both.clone(), &common, LINUX, &win, &sources).is_err());
+        let mut new_linux = linux.clone();
+        new_linux["standard"] = json!("changed");
+        assert!(verify_review(both.clone(), &common, LINUX, &new_linux, &sources).is_err());
+
+        let changed = common_review(&sources, "updated-golden");
+        let one =
+            update_review(Some(both.clone()), changed.clone(), WINDOWS, &win, REASON).unwrap();
+        assert_eq!(both["targets"][LINUX], one["targets"][LINUX]);
+        assert!(verify_review(one.clone(), &changed, LINUX, &linux, &sources).is_err());
+        assert!(verify_review(one.clone(), &changed, WINDOWS, &win, &sources).is_ok());
+        let updated = update_review(Some(one), changed.clone(), LINUX, &linux, REASON).unwrap();
+        assert!(verify_review(updated.clone(), &changed, LINUX, &linux, &sources).is_ok());
+        assert!(verify_review(updated, &changed, WINDOWS, &win, &sources).is_ok());
+    }
+
+    #[test]
+    fn retain_windows_history_when_recording_linux_first_and_refuse_invalid_updates() {
+        let sources = BTreeMap::new();
+        let common = common_review(&sources, "golden");
+        let previous = json!({"format":1,"review":{"reason":REASON},
+            "dependency_fingerprint":"w1", "standard_dependency_fingerprint":"w2",
+            "osm_dependency_fingerprint":"w3"});
+        let win = json!({"roads":"w1", "standard":"w2", "osm":"w3"});
+        let linux = json!({"roads":"l1", "standard":"l2", "osm":"l3"});
+        let migrated =
+            update_review(Some(previous), common.clone(), LINUX, &linux, REASON).unwrap();
+        assert_eq!(migrated["targets"][WINDOWS]["reason"], REASON);
+        assert_eq!(migrated["targets"][WINDOWS]["dependency_fingerprints"], win);
+        assert!(verify_review(migrated, &common, WINDOWS, &win, &sources).is_err());
+        for unsupported in [
+            json!({"format":3,"targets":{}}),
+            json!({"format":2,"targets":false}),
+        ] {
+            assert!(
+                update_review(Some(unsupported), common.clone(), LINUX, &linux, REASON).is_err()
+            );
+        }
+        assert!(update_review(None, common, LINUX, &linux, "短すぎる理由").is_err());
+    }
 
     #[test]
     fn keep_fingerprints_stable_for_comments_documentation_attributes_and_formatting() {

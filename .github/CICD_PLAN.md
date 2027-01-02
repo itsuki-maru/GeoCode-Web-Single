@@ -70,6 +70,14 @@ Node.jsは全ジョブで24系を使用し、テンプレートのMapLibre依存
 
 `cargo clippy` は既存警告の整理後に必須化する。導入時は `continue-on-error` ではなく、警告を解消してから必須チェックへ追加する。
 
+### Ubuntu Desktop の検証
+
+CI の `rust-ubuntu` は Ubuntu 24.04 amd64 を対象とする。[共通準備](actions/prepare-ubuntu/action.yml)で試験用 SQLite、埋め込み資材、ターゲット別の描画認定を確認し、全体テストと実行ファイルの検証を行う。Windows の Rust ジョブと出力先を分ける。
+
+タグ push では従来どおり Windows 版を配布する。手動の `include_ubuntu` は既定で無効。選択すると同一タグで `.deb` を作成し、導入後の CLI・管理ワーカー・Xvfb 試験に合格したパッケージだけを `ubuntu-amd64` として収集する。Ubuntu 側でビルドや取得に失敗しても Windows 版のドラフト作成を続ける。チェックサムは収集した exe、msi、deb に対して作成する。
+
+正式対応の判断は[実機受入と更新試験](../docs/plans/UBUNTU_DESKTOP_SUPPORT_PROGRESS.md)の完了後に行う。配布候補に不具合があれば Ubuntu 版の添付を取りやめる。共通変更による Windows の回帰があれば両 OS の出荷を止め、該当変更を戻して再検証する。
+
 ## PR 前のローカル確認
 
 コントリビューターは PR を作成する前に、可能な範囲で以下をローカル実行する。環境差分などで実行できない項目がある場合は、PR 本文に未実施理由を書く。

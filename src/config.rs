@@ -1,5 +1,6 @@
 use once_cell::sync::Lazy;
-use std::env;
+pub mod runtime;
+use runtime::value as setting;
 use std::str::FromStr;
 
 const MIB: usize = 1024 * 1024;
@@ -118,112 +119,111 @@ pub struct Config {
 }
 
 pub static CONFIG: Lazy<Config> = Lazy::new(|| Config {
-    local_tiles: crate::local_tiles::config::LocalTileConfig::from_env()
+    local_tiles: runtime::local_tiles()
         .unwrap_or_else(|message| panic!("Invalid local tile configuration: {message}")),
     geocoder: crate::geocoding::GeocoderConfig::from_values(
-        env::var("GEOCODER_PROVIDER").ok().as_deref(),
-        env::var("GEOCODER_URL").ok().as_deref(),
-        env::var("GEOCODER_API_KEY").ok().as_deref(),
+        setting("GEOCODER_PROVIDER").ok().as_deref(),
+        setting("GEOCODER_URL").ok().as_deref(),
+        setting("GEOCODER_API_KEY").ok().as_deref(),
     )
     .unwrap_or_else(|message| panic!("Invalid geocoder configuration: {message}")),
-    app_title: env::var("APP_TITLE").expect("APP_TITLE must be set"),
-    database_path: env::var("CREATEDATABASE_PATH").expect("CREATEDATABASE_PATH must be set."),
-    database_url: env::var("DATABASE_URL").expect("DATABASE_URL must be set."),
-    access_token_exp_minutes: env::var("ACCESS_TOKEN_EXP_MINUTUES")
+    app_title: setting("APP_TITLE").expect("APP_TITLE must be set"),
+    database_path: setting("CREATEDATABASE_PATH").expect("CREATEDATABASE_PATH must be set."),
+    database_url: setting("DATABASE_URL").expect("DATABASE_URL must be set."),
+    access_token_exp_minutes: setting("ACCESS_TOKEN_EXP_MINUTUES")
         .expect("ACCESS_TOKEN_EXP_HOURS must be set.")
         .parse::<i64>()
         .expect("Failed Count Parse Error."),
-    refresh_token_exp_minutes: env::var("REFRESH_TOKEN_EXP_MINUTUES")
+    refresh_token_exp_minutes: setting("REFRESH_TOKEN_EXP_MINUTUES")
         .expect("REFRESH_TOKEN_EXP_MINUTUES must be set.")
         .parse::<i64>()
         .expect("Failed Count Parse Error."),
     secret_key: get_required_secret("SECRET_KEY", 32),
-    admin_user_name: env::var("ADMIN_USERNAME").expect("ADMIN_USERNAME must be set."),
+    admin_user_name: setting("ADMIN_USERNAME").expect("ADMIN_USERNAME must be set."),
     // デスクトップ版は導入容易性を優先し、初期値 `geocodeweb`（10文字）を許可する。
     admin_user_password: get_required_secret("ADMIN_PASSWORD", 8),
-    failed_count: env::var("FAILED_ACCOUNT_LOCK").expect("FAILED_ACCOUNT_LOCK must be set."),
-    next_challenge_minutes: env::var("NEXT_CHALLENGE_MINUTES")
+    failed_count: setting("FAILED_ACCOUNT_LOCK").expect("FAILED_ACCOUNT_LOCK must be set."),
+    next_challenge_minutes: setting("NEXT_CHALLENGE_MINUTES")
         .expect("NEXT_CHALLENGE_MINUTES must be set."),
-    challenge_limit_start: env::var("CHALLENGE_LIMIT_TIME_FAILEDCOUNT")
+    challenge_limit_start: setting("CHALLENGE_LIMIT_TIME_FAILEDCOUNT")
         .expect("CHALLENGE_LIMIT_TIME_FAILEDCOUNT must be set."),
-    images_path: env::var("IMAGE_FILES_PATH").expect("IMAGE_FILES_PATH must be set"),
-    upload_file_path: env::var("UPLOAD_FILE_PATH").expect("UPLOAD_FILE_PATH must be set"),
-    upload_limits: env::var("MAX_UPLOAD_FILE_SIZE_MB")
+    images_path: setting("IMAGE_FILES_PATH").expect("IMAGE_FILES_PATH must be set"),
+    upload_file_path: setting("UPLOAD_FILE_PATH").expect("UPLOAD_FILE_PATH must be set"),
+    upload_limits: setting("MAX_UPLOAD_FILE_SIZE_MB")
         .map(|raw| UploadLimits::parse(&raw))
         .unwrap_or_default(),
     cache_control: get_cache_control_from_env().to_header_value(),
-    secure_cookie: env::var("SECURE_COOKIE")
+    secure_cookie: setting("SECURE_COOKIE")
         .expect("SECURE_COOKIE must be set")
         .parse::<bool>()
         .expect("SECURE_COOKIE Parse Error."),
-    service_name: env::var("SERVICE_NAME").expect("SERVICE_NAME must be set"),
-    allow_user_create_account: env::var("ALLOW_USER_CREATE_ACCOUNT")
+    service_name: setting("SERVICE_NAME").expect("SERVICE_NAME must be set"),
+    allow_user_create_account: setting("ALLOW_USER_CREATE_ACCOUNT")
         .expect("ALLOW_USER_CREATE_ACCOUNT must be set")
         .parse::<bool>()
         .expect("ALLOW_USER_CREATE_ACCOUNT Parse Error."),
-    allow_user_update_password: env::var("ALLOW_USER_UPDATE_PASSWORD")
+    allow_user_update_password: setting("ALLOW_USER_UPDATE_PASSWORD")
         .expect("ALLOW_USER_UPDATE_PASSWORD must be set")
         .parse::<bool>()
         .expect("Failed Parse Error."),
-    allow_origins: env::var("ALLOW_ORIGINS").expect("ALLOW_ORIGINS must be set"),
+    allow_origins: setting("ALLOW_ORIGINS").expect("ALLOW_ORIGINS must be set"),
     http_image_allowed_origins: parse_http_image_allowed_origins(
-        env::var("HTTP_IMAGE_ALLOWED_ORIGINS").ok().as_deref(),
+        setting("HTTP_IMAGE_ALLOWED_ORIGINS").ok().as_deref(),
     )
     .unwrap_or_else(|message| panic!("Invalid HTTP_IMAGE_ALLOWED_ORIGINS: {message}")),
     vector_tile_allowed_origins: parse_vector_tile_allowed_origins(
-        env::var("VECTOR_TILE_ALLOWED_ORIGINS").ok().as_deref(),
+        setting("VECTOR_TILE_ALLOWED_ORIGINS").ok().as_deref(),
     )
     .unwrap_or_else(|message| panic!("Invalid VECTOR_TILE_ALLOWED_ORIGINS: {message}")),
-    redis_url: env::var("REDIS_URL").ok(),
-    redis_connect_timeout_seconds: env::var("REDIS_CONNECT_TIMEOUT_SECONDS")
+    redis_url: setting("REDIS_URL").ok(),
+    redis_connect_timeout_seconds: setting("REDIS_CONNECT_TIMEOUT_SECONDS")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(3),
-    tile_cache_ttl_seconds: env::var("TILE_CACHE_TTL_SECONDS")
+    tile_cache_ttl_seconds: setting("TILE_CACHE_TTL_SECONDS")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(604800),
-    tile_cache_namespace: env::var("TILE_CACHE_NAMESPACE")
-        .unwrap_or_else(|_| "default".to_string()),
-    marker_form_storage_quota_bytes: env::var("MARKER_FORM_STORAGE_QUOTA_BYTES")
+    tile_cache_namespace: setting("TILE_CACHE_NAMESPACE").unwrap_or_else(|_| "default".to_string()),
+    marker_form_storage_quota_bytes: setting("MARKER_FORM_STORAGE_QUOTA_BYTES")
         .ok()
         .and_then(|value| value.parse::<i64>().ok())
         .filter(|value| *value > 0)
         .unwrap_or(1024 * 1024 * 1024),
     live_location_history_enabled: parse_history_enabled(
-        env::var("LIVE_LOCATION_HISTORY_ENABLED").ok().as_deref(),
+        setting("LIVE_LOCATION_HISTORY_ENABLED").ok().as_deref(),
     )
     .expect("LIVE_LOCATION_HISTORY_ENABLED must be true or false"),
-    live_location_upload_interval_seconds: env::var("LIVE_LOCATION_UPLOAD_INTERVAL_SECONDS")
+    live_location_upload_interval_seconds: setting("LIVE_LOCATION_UPLOAD_INTERVAL_SECONDS")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .filter(|value| *value > 0)
         .unwrap_or(5),
-    live_location_stale_seconds: env::var("LIVE_LOCATION_STALE_SECONDS")
+    live_location_stale_seconds: setting("LIVE_LOCATION_STALE_SECONDS")
         .ok()
         .and_then(|value| value.parse::<i64>().ok())
         .filter(|value| *value > 0)
         .unwrap_or(20),
-    live_location_offline_seconds: env::var("LIVE_LOCATION_OFFLINE_SECONDS")
+    live_location_offline_seconds: setting("LIVE_LOCATION_OFFLINE_SECONDS")
         .ok()
         .and_then(|value| value.parse::<i64>().ok())
         .filter(|value| *value > 0)
         .unwrap_or(120),
-    live_map_snapshot_cache_seconds: env::var("LIVE_MAP_SNAPSHOT_CACHE_SECONDS")
+    live_map_snapshot_cache_seconds: setting("LIVE_MAP_SNAPSHOT_CACHE_SECONDS")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(2),
-    live_map_viewer_session_minutes: env::var("LIVE_MAP_VIEWER_SESSION_MINUTES")
+    live_map_viewer_session_minutes: setting("LIVE_MAP_VIEWER_SESSION_MINUTES")
         .ok()
         .and_then(|value| value.parse::<i64>().ok())
         .filter(|value| *value > 0)
         .unwrap_or(720),
-    live_map_password_attempt_limit: env::var("LIVE_MAP_PASSWORD_ATTEMPT_LIMIT")
+    live_map_password_attempt_limit: setting("LIVE_MAP_PASSWORD_ATTEMPT_LIMIT")
         .ok()
         .and_then(|value| value.parse::<i32>().ok())
         .filter(|value| *value > 0)
         .unwrap_or(5),
-    live_map_password_window_minutes: env::var("LIVE_MAP_PASSWORD_WINDOW_MINUTES")
+    live_map_password_window_minutes: setting("LIVE_MAP_PASSWORD_WINDOW_MINUTES")
         .ok()
         .and_then(|value| value.parse::<i64>().ok())
         .filter(|value| *value > 0)
@@ -231,7 +231,7 @@ pub static CONFIG: Lazy<Config> = Lazy::new(|| Config {
 });
 
 fn get_required_secret(name: &str, minimum_length: usize) -> String {
-    let value = env::var(name).unwrap_or_else(|_| panic!("{name} must be set."));
+    let value = setting(name).unwrap_or_else(|_| panic!("{name} must be set."));
     if !cfg!(debug_assertions)
         && (value.chars().count() < minimum_length
             || value.starts_with("CHANGE_ME_")
@@ -291,7 +291,7 @@ impl CacheControl {
 
 fn get_cache_control_from_env() -> CacheControl {
     let default = "no-store".to_string();
-    let value = env::var("CACHE_CONTROL").unwrap_or(default);
+    let value = setting("CACHE_CONTROL").unwrap_or(default);
     CacheControl::from_str(&value).unwrap_or(CacheControl::NoStore)
 }
 

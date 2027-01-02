@@ -1,4 +1,5 @@
-use super::apply_env_vars;
+use super::initialize_settings;
+use geocode_web_single::config::runtime::value as setting;
 use geocode_web_single::{handler::live_camera, init::read_env_json};
 use serde_json::json;
 
@@ -85,16 +86,18 @@ fn json_is_only_camera_configuration_source() {
     std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
     let settings = read_env_json(&directory).unwrap();
     // 専用プロセスの単独テスト内、非同期ランタイムなどの開始前に適用する。
-    unsafe {
-        apply_env_vars(&settings, "127.0.0.1:3000");
-    }
+    initialize_settings(&settings, "127.0.0.1:3000").unwrap();
     assert_eq!(
         std::env::var("HTTP_IMAGE_ALLOWED_ORIGINS").unwrap(),
+        "http://203.0.113.1"
+    );
+    assert_eq!(
+        setting("HTTP_IMAGE_ALLOWED_ORIGINS").unwrap(),
         settings.http_image_allowed_origins
     );
     for key in keys {
         assert_eq!(
-            std::env::var(key.to_ascii_uppercase()).ok().as_deref(),
+            setting(&key.to_ascii_uppercase()).ok().as_deref(),
             value[key].as_str(),
             "{key}"
         );

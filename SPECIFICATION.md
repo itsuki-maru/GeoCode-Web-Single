@@ -100,7 +100,7 @@ PostgreSQL から SQLite を使用することによる差分吸収は **全て�
 
 ### 5.1 主な設定値
 
-実装上、以下の環境変数相当を設定 JSON から起動時に注入する。
+起動時に設定 JSON と起動元の環境変数から次の実効設定を決定する。
 
 - `APP_TITLE`
 - `DATABASE_URL`
@@ -147,7 +147,7 @@ OSRMの暗号鍵は32バイトをBase64で表した値とし、設定JSONの `os
 
 OSRMの接続例外は、設定JSONの `osrm_allowed_origins` を通常起動・サーバー単体起動時に反映する。新規セットアップ時は空文字列とする。既存の設定JSONに項目が欠けている場合のみ、初回の通常起動またはサーバー単体起動で、起動元の `OSRM_ALLOWED_ORIGINS` に含まれる有効なオリジンをJSONへ移行する。JSONの空文字列と明示的な `null` は接続例外0件を意味する。ローカル経路を配信するSingle版の受信用キーは、配信プロセスの環境変数 `LOCAL_ROUTING_HTTP_API_KEY` に指定する。[OSRMの接続設定](docs/OSRM.md#接続設定)
 
-設定 JSON は `src/model/common.rs` の `ApplicationInitSetup` に対応する。起動時の読み込みは `src/init.rs` の `read_env_json` が行い、環境変数への注入は `src/main.rs` の `apply_env_vars` が行う。
+設定 JSON は `src/model/common.rs` の `ApplicationInitSetup` に対応する。起動時の読み込みは `src/init.rs` の `read_env_json` が行う。初回設定後・通常起動・サーバー単体起動では `src/config/runtime.rs` が実効設定を保持し、プロセス全体の環境変数は変更しない。
 
 Redisは現在位置共有機能の必須構成ではない。接続がない場合はSQLiteを直接参照し、接続できる場合だけ公開位置スナップショットの短時間キャッシュに使用する。`LIVE_MAP_SNAPSHOT_CACHE_SECONDS=0` では新規キャッシュ保存を無効化する。
 
@@ -221,10 +221,10 @@ JSON として不正な場合、または必須項目が欠落している場合
   - `complete_env` で既存値優先、欠落時は既定値を使うように追加する
   - `build_env_from_form` で初回セットアップ時の値を設定する
   - `read_env_json` 系のテストに、欠落時補完または既存値維持の確認を追加する
-- `src/main.rs`
-  - `apply_env_vars` で対応する環境変数へ注入する
+- `src/config/runtime.rs`
+  - 設定 JSON の値、未指定時の扱い、起動元の環境変数との優先順位を定義する
 - `src/config.rs`
-  - `Config` にフィールドを追加し、環境変数から読み込む
+  - `Config` にフィールドを追加し、実効設定から読み込む
   - 任意機能の場合は `ok()` や `unwrap_or` などで安全な既定値を持たせる
 - `SPECIFICATION.md`
   - `5.1 主な設定値` と `5.2 設定 JSON の必須項目と任意項目` を更新する

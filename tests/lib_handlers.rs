@@ -18,9 +18,9 @@ fn init_test_env() {
         std::env::set_var("APP_TITLE", "GeoCode Test");
         std::env::set_var("CREATEDATABASE_PATH", ":memory:");
         std::env::set_var("DATABASE_URL", "sqlite::memory:");
-        std::env::set_var("SECRET_KEY", "test-secret-key");
-        std::env::set_var("IMAGE_FILES_PATH", "target\\lib-handler-tests");
-        std::env::set_var("UPLOAD_FILE_PATH", "target\\lib-handler-tests");
+        std::env::set_var("SECRET_KEY", "test-secret-key-at-least-32-characters");
+        std::env::set_var("IMAGE_FILES_PATH", "target/lib-handler-tests");
+        std::env::set_var("UPLOAD_FILE_PATH", "target/lib-handler-tests");
         std::env::set_var("MAX_UPLOAD_FILE_SIZE_MB", "500");
         std::env::set_var("FAILED_ACCOUNT_LOCK", "5");
         std::env::set_var("NEXT_CHALLENGE_MINUTES", "5");
