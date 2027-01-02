@@ -370,3 +370,22 @@ ZIP の CRC を検査した。初回は Ubuntu の `unzip` で PBF の日本語�
 
 - [ ] Ubuntu Desktop 24.04 amd64 実機で、既定の `stable` が 1.101.0 のまま[実機手順 A3](UBUNTU_DESKTOP_MANUAL_VERIFICATION.md#L52)を実施し、上書き指定なしで 1.99.1 が選択されること、3警告が出ず認定5項目が真になることを確認する。
 - [ ] [実機手順 A～F](UBUNTU_DESKTOP_MANUAL_VERIFICATION.md)で ZIP 同梱版の導入、通常セッションでのログイン、管理画面からの取り込み・生成、再起動後の表示を確認する。実機で確認した項目だけを記録する。
+
+## Ubuntu のアプリ一覧と直接起動で既定ブラウザが開く事象の調査（2027-01-02）
+
+**実機で解消済み。** 利用者から、古いバイナリを削除した後、正常に Tauri ウィンドウが開くようになったとの報告を受けた。アプリ本体やパッケージの変更は行っていない。
+
+実機は自前ビルドの `.deb` を使用。削除前は `cargo run` で Tauri が表示され、アプリ一覧と `/usr/bin/geocode_web_single` の直接起動では既定ブラウザだけが開いていた。端末の `type -a` は `/usr/local/bin`、`/usr/bin`、`/bin` の順だった。メニューから旧版が優先された可能性が高い。絶対パスでの直接起動は `PATH` を検索しないため、同じ症状が出た理由までは特定できていない。
+
+- [引数なしの起動](../../src/launch.rs#L14-L18)はデスクトップモード。[初回設定後](../../src/main.rs#L215-L227)と[通常起動](../../src/main.rs#L491-L503)は `http://localhost:3000/index` を Tauri の WebView に読み込む。[外部リンク処理](../../src/main.rs#L85-L105)はクリック時に動き、通常の `localhost` は対象外。リリース版で既定ブラウザへ切り替える処理は確認できなかった。
+- R4 の `.deb` は `/usr/bin/geocode_web_single` と `/usr/share/applications/GeoCode-Web-SingleBin.desktop` を収録。起動指定は `Exec=geocode_web_single`。絶対パスを含まないため、[Desktop Entry 仕様](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html)に従いデスクトップ環境の `PATH` で検索される。削除前の実機でアプリ一覧から起動したプロセスの実行元は未確認。
+- Ubuntu 24.04.5・WebKitGTK 2.52.6 の通信を遮断した検証環境で、HTTP の既定ハンドラーを記録用に差し替え、GIO と `xdg-open` の要求を検出できることを先に確認した。実機で作成したパッケージは手元にないため R4 の検証版で比較した。
+
+| 検証条件 | 結果 |
+| --- | --- |
+| Xvfb、同名コマンドなし | GIO から desktop ID を指定した初回・通常起動、`/usr/bin` 直接起動、比較用 debug 版のすべてで本体 PID のウィンドウを確認。外部ブラウザ要求0件 |
+| Weston の仮想 Wayland | 導入版と debug 版の直接起動でタイトルと描画用バッファの割り当て、HTTP 200 を確認。外部ブラウザ要求0件 |
+| `/usr/local/bin` に旧検証版 1.20.0、`/usr/bin` に R4 版 1.21.0 を配置し前者を優先 | メニュー経由は旧版、絶対パス指定は R4 版が TCP 3000 を待ち受けた。両方とも Tauri が開いた |
+| `/usr/local/bin` にブラウザを開く模擬コマンドを配置 | GIO と `gtk-launch` でブラウザ要求を検出。検証用に `Exec=/usr/bin/geocode_web_single` とした desktop 項目と直接起動では Tauri が開いた |
+
+再発時は、現象が出ている間に `ss -ltnp 'sport = :3000'` で待受 PID を調べ、`readlink /proc/<PID>/exe` で起動元を確認する。両パスの `readlink -f`、`sha256sum`、`dpkg-query -S` と自前の `.deb` に含まれる実行ファイルを照合する。実体と用途を確認するまで既存ファイルを削除しない。
