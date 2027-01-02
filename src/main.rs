@@ -325,6 +325,19 @@ fn run_server_mode(bind_addr: String) {
     });
 }
 
+fn desktop_context() -> tauri::Context<tauri::Wry> {
+    // 画面は Axum と app-setup から配信するため、Tauri に dist を再度埋め込まない。
+    use tauri::utils::assets::EmbeddedAssets;
+    tauri::generate_context!(
+        assets = EmbeddedAssets::new(Default::default(), &[], Default::default())
+    )
+}
+
+#[test]
+fn desktop_context_has_no_embedded_frontend() {
+    assert!(desktop_context().assets().iter().next().is_none());
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match geocode_web_single::launch::parse(&args) {
@@ -516,7 +529,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![complete_setup, open_url])
-        .build(tauri::generate_context!())
+        .build(desktop_context())
         .expect("error while building tauri application")
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested { api, .. } = event {

@@ -445,6 +445,14 @@ fn asset(path: &str) -> Option<(&'static str, Cow<'static, [u8]>)> {
     Some((mime, Cow::Borrowed(bytes)))
 }
 
+fn desktop_context() -> tauri::Context<tauri::Wry> {
+    // tile-manager で許可した資材だけを配信し、Tauri に dist を再度埋め込まない。
+    use tauri::utils::assets::EmbeddedAssets;
+    tauri::generate_context!(
+        assets = EmbeddedAssets::new(Default::default(), &[], Default::default())
+    )
+}
+
 pub fn run(config_path: Option<PathBuf>) -> Result<(), String> {
     let config_path = config_path.unwrap_or_else(|| {
         dirs::home_dir()
@@ -525,7 +533,7 @@ pub fn run(config_path: Option<PathBuf>) -> Result<(), String> {
             tile_manager_save_route_http,
             tile_manager_pick_path
         ])
-        .build(tauri::generate_context!())
+        .build(desktop_context())
         .map_err(|e| e.to_string())?
         // 終了時にワーカーの取消やshutdownを呼ばない。処理の所有者は別プロセス。
         .run(|_, _| {});
@@ -535,6 +543,12 @@ pub fn run(config_path: Option<PathBuf>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_context_has_no_embedded_frontend() {
+        assert!(desktop_context().assets().iter().next().is_none());
+    }
+
     #[test]
     fn preview_resolves_only_active_cached_tiles_in_the_last_snapshot() {
         let dataset = "a".repeat(64);
