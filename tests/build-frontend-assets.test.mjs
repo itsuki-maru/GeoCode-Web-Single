@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
@@ -10,6 +11,44 @@ const target = join(workspace, 'target');
 const wrapper = join(workspace, 'scripts', 'build-frontend-assets.ps1');
 const powershell = process.env.PWSH_PATH || 'pwsh';
 const available = !spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.Major'], { encoding: 'utf8' }).error;
+
+test("認証画面の CSS は PC・モバイル各2件を検査し、旧資材の混在や外部参照を拒否する", async t => {
+  await mkdir(resolve(workspace, "target"), { recursive: true });
+  const root = await mkdtemp(resolve(workspace, "target/auth-css-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const assets = resolve(root, "assets");
+  await mkdir(assets);
+  const script = resolve(workspace, "src_frontend/frontend/scripts/verify-auth-css.mjs");
+  const check = () => spawnSync(process.execPath, [script, root], { encoding: "utf8" });
+  const valid = '.login { font-family: "Open Sans", sans-serif; background: url(/assets/bg.svg) }';
+  const views = ["LoginView", "SignupView", "LoginViewMobile", "SignupViewMobile"];
+  for (const view of views) await writeFile(resolve(assets, view + "-hash.css"), valid);
+  await writeFile(resolve(assets, "LoginViewAdmin-admin.css"), "/* 管理画面は対象外 */");
+  assert.equal(check().status, 0);
+  const invalid = [
+    '@import"https://fonts.googleapis.com/css?family=Open+Sans";',
+    "@IMPORT \n '//example.test/style.css';",
+    '@import /**/url( \n "https://example.test/style.css" );',
+    "@font-face { src: URL( '//example.test/font.woff2' ) }",
+    "@font-face { src: url(http://example.test/font.woff) }",
+  ];
+  for (const [index, rule] of invalid.entries()) {
+    const name = views[index % views.length] + "-hash.css";
+    await writeFile(resolve(assets, name), valid + "\n" + rule);
+    const result = check();
+    assert.equal(result.status, 1);
+    assert.ok(result.stderr.includes(name) && result.stderr.includes("外部"), result.stderr);
+    await writeFile(resolve(assets, name), valid);
+  }
+  const file = resolve(assets, "SignupViewMobile-hash.css");
+  await writeFile(file, " \r\n");
+  assert.match(check().stderr, /SignupViewMobile-hash\.css.*空/);
+  await unlink(file);
+  assert.match(check().stderr, /SignupViewMobile-.*0 件/);
+  await writeFile(file, valid);
+  await writeFile(resolve(assets, "SignupViewMobile-old.css"), valid);
+  assert.match(check().stderr, /SignupViewMobile-.*2 件.*SignupViewMobile-old\.css/);
+});
 
 function fixture() {
   mkdirSync(target, { recursive: true });

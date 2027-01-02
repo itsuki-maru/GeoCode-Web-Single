@@ -37,17 +37,6 @@ pub async fn serve_static_file(Path(uri): Path<String>) -> Result<Response<Body>
     }
     // 対応ソースの大きな ZIP と Wasm を別々の RustEmbed に重複して埋め込まない。
     let content = Asset::get(&format!("assets/{uri}")).ok_or(AppError::NotFound)?;
-    // WebKitGTK ではオフライン時に外部フォントの @import が失敗すると、
-    // Vite がログイン画面の CSS 全体を読み込めない。内蔵画面だけ代替フォントを使う。
-    if uri.starts_with("LoginView-")
-        && uri.ends_with(".css")
-        && crate::config::runtime::is_webkitgtk_desktop()
-        && let Some(css) = content
-            .data
-            .strip_prefix(br#"@import"https://fonts.googleapis.com/css?family=Open+Sans";"#)
-    {
-        return Ok(static_asset_response(&uri, Body::from(css.to_vec())));
-    }
     // 埋め込みデータをそのまま返し、大きな Wasm をリクエストごとに複製しない。
     Ok(static_asset_response(&uri, Body::from(content.data)))
 }

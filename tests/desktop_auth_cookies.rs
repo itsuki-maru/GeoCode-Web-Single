@@ -87,10 +87,7 @@ fn desktop_auth_cookies() {
         .enable_all()
         .build()
         .unwrap()
-        .block_on(check_session(
-            configured && !desktop_exception,
-            desktop_exception,
-        ));
+        .block_on(check_session(configured && !desktop_exception));
     assert!(fs::read_to_string(path).unwrap() == settings.to_string());
     assert_eq!(env::var("SECURE_COOKIE").unwrap(), inherited);
 }
@@ -165,38 +162,62 @@ fn session(response: &Response, secure: bool, clear: bool) -> (String, String) {
     )
 }
 
-// 実際にビルドした CSS を使い、Vite のファイル名や圧縮形式の変化も検出する。
-async fn check_login_css(app: &Router, desktop_exception: bool) {
+// 実際にビルドした PC・モバイルの認証画面用 CSS を全モードで同じように配信する。
+async fn check_auth_css(app: &Router) {
     let assets =
         std::path::Path::new(option_env!("GEOCODE_FRONTEND_DIST").unwrap_or("dist")).join("assets");
-    let file = fs::read_dir(assets)
+    let names: Vec<_> = fs::read_dir(&assets)
         .unwrap()
-        .map(Result::unwrap)
-        .find(|entry| {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            name.starts_with("LoginView-") && name.ends_with(".css")
-        })
-        .expect("PC 版のログイン用 CSS がありません");
-    let url = format!("/assets/{}", file.file_name().to_string_lossy());
-    let response = app
-        .clone()
-        .oneshot(Request::get(url).body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-        .await
-        .unwrap();
-    if desktop_exception {
-        let css = std::str::from_utf8(&bytes).unwrap();
-        assert!(css.contains(".login") && !css.contains("fonts.googleapis.com"));
-    } else {
-        assert_eq!(bytes.as_ref(), fs::read(file.path()).unwrap());
+        .filter_map(|entry| entry.unwrap().file_name().into_string().ok())
+        .collect();
+    for prefix in [
+        "LoginView-",
+        "SignupView-",
+        "LoginViewMobile-",
+        "SignupViewMobile-",
+    ] {
+        let mut files = names
+            .iter()
+            .filter(|name| name.starts_with(prefix) && name.ends_with(".css"));
+        let name = files
+            .next()
+            .unwrap_or_else(|| panic!("{prefix}*.css がありません"));
+        assert!(files.next().is_none(), "{prefix}*.css が複数あります");
+
+        // 配信時の書き換えで旧資材の外部依存が隠れないよう、入力も検査する。
+        let css = fs::read_to_string(assets.join(name)).unwrap();
+        assert!(!css.trim().is_empty(), "{name} が空です");
+        let normalized = css.to_ascii_lowercase().replace(char::is_whitespace, "");
+        let external = normalized
+            .split("@import")
+            .skip(1)
+            .chain(normalized.split("url(").skip(1))
+            .any(|value| {
+                let url = value.trim_start_matches(['\'', '"']);
+                url.starts_with("//") || url.starts_with("http://") || url.starts_with("https://")
+            });
+        assert!(!external, "{name} に外部参照があります");
+
+        let url = format!("/assets/{name}");
+        let response = app
+            .clone()
+            .oneshot(Request::get(url.as_str()).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{url}");
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "text/css",
+            "{url}"
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(bytes.as_ref(), css.as_bytes(), "{url}");
     }
 }
 
-async fn check_session(secure: bool, desktop_exception: bool) {
+async fn check_session(secure: bool) {
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
         .connect("sqlite::memory:")
@@ -208,7 +229,7 @@ async fn check_session(secure: bool, desktop_exception: bool) {
         .await
         .unwrap();
     let app = router::build_router(pool.clone(), build_tera_extension().unwrap(), None);
-    check_login_css(&app, desktop_exception).await;
+    check_auth_css(&app).await;
     let failed = post(
         &app,
         "/account/token",

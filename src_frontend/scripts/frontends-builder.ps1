@@ -106,6 +106,7 @@ try {
     Get-ChildItem -LiteralPath (Join-Path $rootDir 'src/templates') -File -Filter '*.html' | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination $templates -Force
     }
+    Invoke-BuildCommand 'node' @((Join-Path $frontendRoot 'frontend/scripts/verify-auth-css.mjs'), $mainOutput)
     Remove-BuildOutput $distribution
     Copy-Item -LiteralPath $mainOutput -Destination $distribution -Recurse -Force
     Set-Location -LiteralPath $rootDir

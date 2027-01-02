@@ -520,7 +520,13 @@ cargo sqlx prepare
 
 ### 5. Tauri アプリのビルド
 
+`cargo tauri build` を直接実行しても Vue の変更は既存の資材に反映されません。古い資材にはログイン・新規登録画面の外部フォント参照が残り、オフラインで画面が開かない場合があります。ソース更新後は上記の隔離ビルドで資材を再生成し、Rust の `GEOCODE_FRONTEND_DIST` と Tauri の `build.frontendDist` に同じ絶対パスを指定してください。
+
+既存資材を確認する場合は、プロジェクトのルートから実際に埋め込むディレクトリを指定します。既定の `dist` を使う場合は `node src_frontend/frontend/scripts/verify-auth-css.mjs dist` を実行します。検査に失敗した場合はビルドを止め、資材を再生成してください。
+
 ```powershell
+node src_frontend/frontend/scripts/verify-auth-css.mjs "$env:GEOCODE_FRONTEND_DIST"
+if ($LASTEXITCODE -ne 0) { throw "認証画面の CSS を確認してください。" }
 @{ build = @{ frontendDist = $env:GEOCODE_FRONTEND_DIST } } |
     ConvertTo-Json | Set-Content target/tauri-frontend-config.json -Encoding utf8
 cargo tauri build --config target/tauri-frontend-config.json

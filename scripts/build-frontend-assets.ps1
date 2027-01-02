@@ -180,6 +180,7 @@ try {
         Copy-Item -LiteralPath $template.FullName -Destination $templates -Force
     }
     Assert-ViewerAssets $output
+    Invoke-BuildCommand 'node' @((Join-Path $workspaceRoot 'src_frontend/frontend/scripts/verify-auth-css.mjs'), $output)
     # 中間資材を埋込対象に含めず、古い専用画面chunkも残さない。
     Remove-OwnedOutput $scratch
     Write-Output "フロント埋込資材を生成しました: $output"
