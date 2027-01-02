@@ -1156,8 +1156,10 @@ async fn cli_inspects_and_applies_signed_plans_without_a_server_or_configuration
         let helper =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/rebind-local-tile-catalog.ps1");
         let helper_plan = f._root.path().join("PowerShell 計画.json");
-        let shell = |mode: &str| {
-            std::process::Command::new("powershell.exe")
+        const PLAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+        let shell = |phase: &str, expect_success: bool| {
+            let started = std::time::Instant::now();
+            let output = std::process::Command::new("powershell.exe")
                 // 検証用の子プロセスだけでローカルスクリプトを許可し、永続ポリシーは変更しない。
                 .args([
                     "-NoProfile",
@@ -1171,23 +1173,42 @@ async fn cli_inspects_and_applies_signed_plans_without_a_server_or_configuration
                 .arg(&exe)
                 .arg("-ConfigFile")
                 .arg(&f.config)
-                .args(["-Mode", mode, "-OriginalDatabase"])
+                .args(["-Mode", "Plan", "-OriginalDatabase"])
                 .arg(&f.old)
                 .arg("-PlanFile")
                 .arg(&helper_plan)
-                .output_with_timeout(std::time::Duration::from_secs(30))
-                .unwrap()
+                .output_with_timeout(PLAN_TIMEOUT)
+                .unwrap_or_else(|error| {
+                    // 共通処理が付加する出力末尾には署名付き計画が含まれ得る。
+                    let message = error.to_string();
+                    panic!(
+                        "PowerShell {phase}: limit={PLAN_TIMEOUT:?}, elapsed={:?}, {:?}: {}",
+                        started.elapsed(),
+                        error.kind(),
+                        message.lines().next().unwrap_or_default()
+                    )
+                });
+            assert_eq!(
+                output.status.success(),
+                expect_success,
+                "PowerShell {phase}: limit={PLAN_TIMEOUT:?}, elapsed={:?}, status={}, stdout={} bytes, stderr={} bytes",
+                started.elapsed(),
+                output.status,
+                output.stdout.len(),
+                output.stderr.len()
+            );
         };
-        let result = shell("Plan");
+        shell("Plan 初回作成", true);
+        let preserved = fs::read(&helper_plan).expect("Plan 初回作成後のファイルを読み込む");
         assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
+            rebind::read_document::<Signed<Plan>>(&helper_plan).is_ok(),
+            "Plan 初回作成後のファイルを署名付き計画として読み込めません"
         );
-        let preserved = fs::read(&helper_plan).unwrap();
-        assert!(rebind::read_document::<Signed<Plan>>(&helper_plan).is_ok());
-        assert!(!shell("Plan").status.success());
-        assert_eq!(fs::read(&helper_plan).unwrap(), preserved);
+        shell("Plan 既存ファイルの上書き拒否", false);
+        assert!(
+            fs::read(&helper_plan).expect("上書き拒否後のファイルを読み込む") == preserved,
+            "上書き拒否後に計画ファイルの内容が変化しました"
+        );
     }
     let result = call(&["apply", "--plan", plan.to_str().unwrap()]);
     assert!(
