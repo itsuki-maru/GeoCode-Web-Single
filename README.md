@@ -419,6 +419,17 @@ Ctrl+C でグレースフルシャットダウンする。
 - `tauri-cli`
 - Windows では WebView2 が利用可能であること
 
+リポジトリのルートで rustup 経由の Cargo を使うと、[rust-toolchain.toml](rust-toolchain.toml) により Rust 1.99.1 が選ばれる。Windows・Ubuntu ともに同じ版を使い、PC 全体の既定版は変更しない。オフラインで作業する場合は接続できるうちにツールチェーンと開発用の整形ツールを用意する。
+
+```sh
+rustup toolchain install 1.99.1 --profile minimal
+rustup component add rustfmt --toolchain 1.99.1
+rustup show active-toolchain
+rustc --version
+```
+
+ローカル地図のビルド警告に「コンパイラの構成が未認定」と表示されたら、警告の認定値と使用値を比較する。[Rust の選択と認定結果の確認](CONTRIBUTING.md#rust-の選択と認定結果の確認)に従い、ビルドした実行ファイルを `local-tiles build-info --json` で確認する。配布済みアプリの利用に Rust は不要。
+
 開発ツール用に `.env.example` を `.env` としてコピーする。配布アプリの実行時設定は `~/.geocode-web-single/geocode-web-single.env.json` を使用する。OSRMの接続例外はこのJSONの `osrm_allowed_origins` に、AIの接続例外は起動プロセスの環境変数 `AI_ALLOWED_ORIGINS` に指定する。[AIの導入](docs/AI_ASSISTANT.md#管理者による導入)・[OSRMの接続設定](docs/OSRM.md#接続設定)
 
 ```powershell

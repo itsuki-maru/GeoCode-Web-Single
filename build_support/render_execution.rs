@@ -195,6 +195,44 @@ pub fn dependency_fingerprint_for_roots(
     Ok(format!("{:x}", hash.finalize()))
 }
 
+const COMPILER_MISMATCH: &str = "コンパイラの構成が未認定です。";
+
+/// CLI・HTTP にも使う認定理由をそのまま保ち、ビルド警告にだけ比較値を添える。
+pub fn build_warning(
+    series: &str,
+    result: &Result<(), String>,
+    policy: Option<&Value>,
+    config: &ExecutionConfig,
+) -> Option<String> {
+    let reason = result.as_ref().err()?;
+    let message = format!("{series}の新規生成は未認定構成のため停止します: {reason}");
+    if reason != COMPILER_MISMATCH {
+        return Some(message);
+    }
+
+    // ビルドスクリプトの出力は行単位で Cargo に解釈される。
+    let single_line = |value: &str, fallback: &str| {
+        let value: String = value
+            .chars()
+            .filter(|c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
+            .collect();
+        if value.trim().is_empty() {
+            fallback.to_owned()
+        } else {
+            value
+        }
+    };
+    let expected = policy
+        .and_then(|p| p["configurations"][&config.target]["compiler"].as_str())
+        .unwrap_or_default();
+    Some(format!(
+        "{message}対象={}、認定値={}、使用値={}",
+        single_line(&config.target, "取得不可"),
+        single_line(expected, "未登録"),
+        single_line(&config.compiler, "取得不可"),
+    ))
+}
+
 /// 未認定構成は世代を増やさず、公開PNGの新規生成を停止する。
 pub fn assess(
     manifest: &Value,
@@ -212,7 +250,7 @@ pub fn assess(
         return Err("描画・取り込み依存の構成が未認定です。".into());
     }
     if approved["compiler"].as_str() != Some(&config.compiler) {
-        return Err("コンパイラの構成が未認定です。".into());
+        return Err(COMPILER_MISMATCH.into());
     }
     if !approved["opt_levels"].as_array().is_some_and(|levels| {
         levels
@@ -474,6 +512,113 @@ mod tests {
                 .remove(key);
             assert!(assess(&incomplete, &config, "deps").is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn compiler_warning_uses_the_current_series_and_target_only() {
+        let mut policies: Value =
+            serde_json::from_str(include_str!("../res/tile-render-execution.json")).unwrap();
+        for (series, policy) in [
+            ("道路地図", ""),
+            ("標準地図", "standard"),
+            ("名称付き地図", "osm"),
+        ] {
+            let policy = if policy.is_empty() {
+                &mut policies
+            } else {
+                &mut policies[policy]
+            };
+            for target in ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"] {
+                let approved = &mut policy["configurations"][target];
+                let hash = approved["dependency_fingerprint"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                let expected = format!("rustc 1.99.1 ({series} {target})");
+                approved["compiler"] = json!(expected);
+                let mut config = ExecutionConfig {
+                    compiler: expected.clone(),
+                    target: target.into(),
+                    opt_level: "3".into(),
+                    target_features: serde_json::from_value(approved["target_features"].clone())
+                        .unwrap(),
+                    rustflags: vec![],
+                    application_features: vec![],
+                    compiler_wrapper: false,
+                };
+                let ok = assess(policy, &config, &hash);
+                assert!(ok.is_ok());
+                assert_eq!(build_warning(series, &ok, Some(policy), &config), None);
+                for actual in [
+                    "rustc 1.101.0 (4fe83d837 2026-12-22)",
+                    "rustc 1.99.1 (other build)",
+                ] {
+                    config.compiler = actual.into();
+                    let result = assess(policy, &config, &hash);
+                    let reason = "コンパイラの構成が未認定です。";
+                    assert_eq!(result.as_ref().unwrap_err(), reason);
+                    assert_eq!(
+                        build_warning(series, &result, Some(policy), &config).unwrap(),
+                        format!(
+                            "{series}の新規生成は未認定構成のため停止します: {reason}対象={target}、認定値={expected}、使用値={actual}"
+                        )
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compiler_warning_handles_missing_values_and_stays_on_one_line() {
+        let mut policy = manifest("deps", &[]);
+        let mut config = ExecutionConfig {
+            compiler: String::new(),
+            target: "target".into(),
+            opt_level: "3".into(),
+            target_features: vec![],
+            rustflags: vec![],
+            application_features: vec![],
+            compiler_wrapper: false,
+        };
+        let warn = |cfg: &ExecutionConfig, policy: &Value| {
+            build_warning("道路地図", &assess(policy, cfg, "deps"), Some(policy), cfg).unwrap()
+        };
+        policy["configurations"]["target"]["compiler"] = Value::Null;
+        assert!(warn(&config, &policy).ends_with("対象=target、認定値=未登録、使用値=取得不可"));
+        policy["configurations"]["target"]["compiler"] = json!("old\r\nversion");
+        config.compiler = "new\nversion\u{2028}\0".into();
+        assert!(
+            warn(&config, &policy).ends_with("対象=target、認定値=oldversion、使用値=newversion")
+        );
+    }
+
+    #[test]
+    fn unrelated_failures_keep_the_original_warning() {
+        let policy = manifest("deps", &[]);
+        let mut config = ExecutionConfig {
+            compiler: "different".into(),
+            target: "target".into(),
+            opt_level: "3".into(),
+            target_features: vec![],
+            rustflags: vec!["-Ctarget-cpu=native".into()],
+            application_features: vec![],
+            compiler_wrapper: false,
+        };
+        let check = |cfg: &ExecutionConfig, result: Result<(), String>| {
+            let reason = result.as_ref().unwrap_err();
+            assert_ne!(reason, "コンパイラの構成が未認定です。");
+            assert_eq!(
+                build_warning("標準地図", &result, Some(&policy), cfg).unwrap(),
+                format!("標準地図の新規生成は未認定構成のため停止します: {reason}")
+            );
+        };
+        check(&config, assess(&policy, &config, "other-deps"));
+        check(&config, assess_osm(&policy, &config, "deps", b"other-font"));
+        config.target = "unknown".into();
+        check(&config, assess(&policy, &config, "deps"));
+        config.target = "target".into();
+        config.compiler = "compiler".into();
+        check(&config, assess(&policy, &config, "deps"));
     }
 
     #[test]

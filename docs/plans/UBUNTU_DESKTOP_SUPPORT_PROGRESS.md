@@ -246,3 +246,127 @@ Windows の Rust ジョブを残し、Ubuntu 24.04 用にビルド環境と組�
 ZIP の CRC と展開結果を確認し、WSL でも `unzip` 後に `sha256sum -c checksums.txt` で手順書・パッケージ・PBF の3件がすべて一致した。`dpkg-deb` で `geo-code-web-single-bin 1.21.0 amd64` を確認した。ビルド時に Tauri がパッケージ情報を反映するため、実機照合には導入後の実行ファイルの値を使う。
 
 **残る受入は Ubuntu Desktop 24.04 amd64 実機。** [手順書](UBUNTU_DESKTOP_MANUAL_VERIFICATION.md)の A2・B1・B2 で更新と既定設定での認証を確認する。暫定回避で変更した場合だけ、アプリと `-s` を終了して現行設定を退避し、`secure_cookie` だけを文字列 `"true"` に戻す。自動での設定変更は行わない。新規ユーザーでの初回設定、実時間での認証更新、実機の画面操作による取り込み・生成・表示と目視確認も残る。
+
+## Ubuntu 実機の自前ビルドで3系列が未認定となる警告（v1.21.0）
+
+[版の固定と警告改善の実装計画](RUST_TOOLCHAIN_PIN_AND_WARNING_PLAN.md)を作成した。以下は変更前の調査結果と手動での対処方法。R0 以降の結果は本節の後に記載した。
+
+**実機の3警告の原因は、ビルドに使われた Rust 1.101.0 と認定済みの Rust 1.99.1 の不一致と確定した。** 実機でビルドしたバイナリの `build-info` とシェルの `rustc --version` はともに `rustc 1.101.0 (4fe83d837 2026-12-22)`。ターゲットは認定対象の `x86_64-unknown-linux-gnu` で、`rustup show active-toolchain` は `stable-x86_64-unknown-linux-gnu (default)` だった。実機で 1.99.1 を指定した再ビルドと認定結果の確認は未実施。
+
+[ビルド処理](../../build.rs#L76-L82)は Cargo の `RUSTC` でバージョンを取得し、前後の空白を除いた全文を[認定記録](../../res/tile-render-execution.json)と比較する。`x86_64-unknown-linux-gnu` の3系列とも `rustc 1.99.1 (58cf8f9c3 2026-10-13)` が必要。同じ版番号でも末尾の表記などが違えば不一致になる。[判定順](../../build_support/render_execution.rs#L237-L289)から、この警告では対象ターゲットと依存関係の照合、名称付き系列の固定フォント照合は通過している。最適化・ラッパー・CPU 機能・追加フラグ等は後続の判定なので、再ビルド後の確認が必要。ログイン修正 `680467c` でこれらの判定、認定記録、Cargo の依存関係に変更はない。
+
+### 影響と再現結果
+
+[実行時の判定](../../src/tilegen/execution.rs)はビルド時の結果を使う。ビルドが完了しても3系列すべてが未認定なら、新規取り込み、描画世代の準備、背景の追加、事前生成、未生成タイルの作成が停止する。[保存済み PNG](../../src/local_tiles/service.rs#L627-L640)と照会は利用でき、現行世代の未生成タイルへの要求は HTTP 503 になる。導入先で Rust を入れ替えても、既存バイナリの判定は変わらない。
+
+WSL Ubuntu 22.04.5 の一時プロジェクトで、`build.rs` の `certify_render_execution` と `build_support/render_execution.rs` をそのまま使い、同じ本体の Cargo メタデータ、認定記録、フォントで比較した。差分確認のための判定処理だけをビルドした。
+
+| 照合対象 | 道路・標準・名称付きの結果 |
+| --- | --- |
+| 手元の既定 `stable`、`rustc 1.100.0 (0ef1bc386 2026-11-09)` | 報告と同じ3警告。すべて `false` |
+| 同環境で `RUSTUP_TOOLCHAIN=1.99.1` を指定 | 3警告なし。すべて `true` |
+| 前回の実機検証用 v1.21.0 バイナリ | `build-info` で認定済みの1.99.1、3系列と追加の生成確認2項目がすべて `true` |
+
+### 実機での切り分けと再ビルド
+
+リポジトリ直下で、今回ビルドしたファイルを直接指定する。インストール済みの `/usr/bin/geocode_web_single` と区別し、出力先を変更している場合はパスを読み替える。
+
+```bash
+rustc --version
+rustup show active-toolchain
+./target/release/geocode_web_single local-tiles build-info --json | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+e = d["execution"]
+print(e["compiler"], e["target"])
+for name, result in [("roads", e), ("standard", e["standard"]), ("osm", e["osm"])]:
+    print(name, result["verified"], result["reason"])
+print(d["standard_generation_verified"], d["osm_generation_verified"])'
+```
+
+[Ubuntu CI](../../.github/actions/prepare-ubuntu/action.yml#L20-L23) は 1.99.1 を指定する。調査時点ではリポジトリ直下に `rust-toolchain.toml` がなかった。現在は通常のビルドで [1.99.1 が選択される](../../rust-toolchain.toml)。rustup 管理の Cargo を使い、通常の `dist` が準備済みなら次のように[今回のコマンドだけ指定](https://rust-lang.github.io/rustup/overrides.html)できる。既にインストール済みなら1行目は不要。[開発手順](../../CONTRIBUTING.md#ubuntu-desktop-2404-x86_64-での検証)の隔離資材を使っている場合は `--config "$run/tauri-assets.json"` も引き続き指定する。
+
+```bash
+rustup toolchain install 1.99.1 --profile minimal
+RUSTUP_TOOLCHAIN=1.99.1 rustc --version
+RUSTUP_TOOLCHAIN=1.99.1 cargo tauri build --bundles deb -- --locked
+```
+
+再度 `build-info` を実行し、期待するコンパイラ・ターゲット、3系列の `true` と理由なし、最後の2項目の `true` を確認する。シェルとバイナリのコンパイラが異なる場合は `type -a cargo rustc`、[Cargo の `RUSTC` と `build.rustc`](https://doc.rust-lang.org/cargo/reference/environment-variables.html)、確認したファイルの出力先を点検する。今回の調査ではアプリ本体や認定条件、Windows を含む既定ツールチェーンは変更していない。
+
+## Rust 版固定とビルド警告の改善（v1.21.0）
+
+[実装計画](RUST_TOOLCHAIN_PIN_AND_WARNING_PLAN.md)の記録。比較元は `680467c`。以降の自動試験は Windows x64 MSVC と WSL Ubuntu 22.04.5 x86_64 GNU で行い、Ubuntu Desktop 24.04 実機と区別する。
+
+### R0　変更前の比較基準
+
+- リポジトリ直下で `rustup show active-toolchain`、`rustc -Vv` と Cargo の参照先を確認。両 OS とも `~/.cargo/bin` 配下の rustup 経由、既定は `stable`、ツールチェーンとコンパイラの環境変数による上書きなし。Windows の既定は 1.99.1、WSL は 1.100.0。WSL の比較基準に限りプロセスで 1.99.1 を指定した。未認定の比較例は上記実機の 1.101.0。
+- `git archive 680467c` の隔離コピーを用意。前回の検証用資材を複製し、比較元と変更後の Cargo 出力先を分離。`local-tiles build-info --json` を `target/r-check/R0-{win,linux}-build.json` に保存。Windows の debug 版と WSL の release 版で両方とも `rustc 1.99.1 (58cf8f9c3 2026-10-13)`、3系列の理由なし、認定5項目すべて真。WSL の出力は L4 の比較用ファイルと一致した。Ubuntu の `-s` の認証とモナコ配信の基準は同じバイナリの L4 の記録を使用。
+- 両 OS の `node scripts/check-render-compatibility.mjs --offline --target <対象>` は各40ソース・固定画像・フォント・依存の照合に合格。変更前の全体試験で使用した debug 試験バイナリ4群（`render_golden`、`standard_tile_render`、`carto_tile_render`、`tilegen_core_import_store`）を `--test-threads=1` で再実行。両 OS とも20件成功、基準画像を更新する2件は既定どおり除外。
+- Windows の比較は L4 の隔離 WebView2 ランチャーと対象ライブラリの一致を確認した。変更前 exe の CLI は `--config` で隔離し、モナコ58枚生成・58枚再利用。隔離した `-s 127.0.0.1:3000` で `/health-check` 200、保存済み PNG の HIT と未生成の MISS → HIT がすべて 200、Ctrl+C 終了を確認した。
+
+### R1　Rust 1.99.1 の固定
+
+- ルートの [rust-toolchain.toml](../../rust-toolchain.toml) に `channel = "1.99.1"` と `profile = "minimal"` を追加。CI・リリース・Ubuntu 準備手順の3か所、Docker のベースイメージ、両ターゲット × 3系列の認定値と一致した。
+- 上書き指定を外し、Windows と WSL のリポジトリ直下および `scripts/render-compatibility` で `rustup show active-toolchain` がルートのファイルを指すことを確認。`rustc -Vv` と `cargo -V` は両方とも 1.99.1。ホストは従来の MSVC / GNU を維持し、親ディレクトリではいずれも既定の `stable`。`cargo tauri --version` は Windows 2.1.0、WSL 2.13.1。
+- 両 OS で `cargo fmt --check`、`cargo test --locked --offline --manifest-path scripts/render-compatibility/Cargo.toml --target-dir target/render-identity-verification/tools`（各13件）、対象別の互換性検査に合格。
+- Docker は指定の公式 `rust:1.99.1-bookworm`、`WORKDIR /web`、`COPY . .` とプロジェクトの `.dockerignore` を使って確認。イメージ取得後は外部通信を遮断し、ローカルのクレートを読み取り専用で参照した。`rustup show active-toolchain` は `/web/rust-toolchain.toml`、Rust・Cargo は 1.99.1。R2 反映後の互換性検査ツールが追加取得なしでビルドでき、16件成功。アプリ全体の開発用 Docker イメージ作成までは行っていない。
+
+### R2　コンパイラ警告の改善
+
+- [共通判定と表示の試験](../../build_support/render_execution.rs)を先に追加した。未実装時は `build_warning` が見つからずコンパイルできないことを確認。実装後、Windows と WSL で R1 と同じ互換性検査ツールの試験が各16件成功した。対象別・系列別の認定値、実機の 1.101.0 の文字列、同じ版で末尾違い、欠損・改行・制御文字、他の不一致理由の優先を検査した。
+- [ビルド処理](../../build.rs)で従来の理由を保存した後、コンパイラ不一致の警告に限ってターゲット・認定値・使用値を追記した。認定値は対応する系列の対象設定から参照。理由の定数を共用し、認定条件・生成する定数の形式・実行時のコードは変更していない。
+- 別の WSL コピーで `cargo +stable build --locked --offline -j 4` が成功。検証環境の `stable` は 1.100.0。3系列の警告に各1回ずつ `対象=x86_64-unknown-linux-gnu、認定値=rustc 1.99.1 (58cf8f9c3 2026-10-13)、使用値=rustc 1.100.0 (0ef1bc386 2026-11-09)` を確認した。`local-tiles build-info --json` は認定5項目がすべて偽、3系列の理由は従来の「コンパイラの構成が未認定です。」のまま。コマンド後の `rustc --version` は 1.99.1 に戻った。実機の 1.101.0 そのものでのビルドは未実施。
+- Ubuntu 24.04 コンテナで外部通信を遮断し、同じ試験用モナコ DB を使って未認定版と R0 の認定版を順に `-s 127.0.0.1:3000` で起動。`/health-check` と両世代の保存済み PNG は 200、旧非互換世代の未生成分は 410。現行世代の未生成分は未認定版で 503（警告の詳細を含まず、PNG を作らない）、認定版では 200 MISS → HIT、再起動後も 200 HIT。
+
+### R3　全体回帰と描画互換性
+
+`cargo fmt --check`、`cargo check --locked --offline --all-targets` は両 OS とも成功。全体試験は `cargo test --locked --offline --no-fail-fast -j 4 -- --test-threads=1`。配布物の作成と試験には全体試験とは別の Cargo 出力先を使った。
+
+| 試験 | Windows x64 | WSL Ubuntu x86_64 |
+| --- | ---: | ---: |
+| 全体（成功 / 失敗 / 除外） | 1,032 / 0 / 16 | 1,010 / 0 / 14 |
+| `--release` 固定画像・取り込み4群（成功 / 失敗 / 除外） | 20 / 0 / 2 | 20 / 0 / 2 |
+| 互換性検査ツールの単体試験（R2 反映後） | 16 / 0 / 0 | 16 / 0 / 0 |
+
+- 全体は各73群の最終結果を集計し、子プロセスの出力を重複計上していない。`desktop_auth_cookies`、`local_tiles_routes`、`local_tile_cli`（Windows 14件、Ubuntu 11件）、`tilegen_core_sdk`（各13件成功、外部資料を要する1件は除外）、`serve_cached_tiles_and_queries_but_reject_generation_for_uncertified_builds` と既定待受の試験を確認した。L3 初回に失敗した回答削除・ワーカーの2件も初回から成功。
+- release は R0 と同じ4群を `--test-threads=1` で実行。基準画像を書き換える2件は実行していない。両 OS の通常ビルドで未認定の3警告が出ていないことを確認した。
+- 更新前の対象別照合では、両方とも `build.rs` と `build_support/render_execution.rs` の2ファイルと共通指紋の差だけを検出した。上記回帰とモナコの比較に合格後、`node scripts/check-render-compatibility.mjs --offline --target <対象> --record --reason ...` を Windows → Ubuntu の順に実行し、[同じ確認記録](../../tests/fixtures/render-compatibility-review.json)へ反映した。変更は2ファイルの指紋と対象別の共通指紋・判断理由のみ。
+- `--record`・`--reason` を外して各ホストで再照合し、両方とも40ソース、3系列の固定画像、フォント、推移的依存が一致した。認定 JSON、描画互換性版、基準画像、Cargo の依存関係は据え置いた。
+
+### R4　配布物、サーバー、デスクトップと開発手順
+
+**自動検証は合格。Ubuntu Desktop 24.04 amd64 実機での受入は未実施。** 既存のフロントエンド資材を隔離コピーし、Rust の上書き指定を外して `cargo tauri build --config <資材設定> --bundles <形式> -- --locked --offline` を実行した。Windows は `nsis,msi`、WSL は `deb`。配布用の `local-tiles build-info --json` は両 OS とも 1.99.1、各対象のターゲット、認定5項目 `true`、3系列の `reason` は `null`。R0 と同じ OS で比較した JSON の差は `app_build_id` のみ。
+
+#### Windows x64
+
+- exe・NSIS・日本語 MSI を `target/r-check/distro/release/` 配下に作成。インストーラーは実行していない。[配布時の検査](../../.github/workflows/release.yml#L161-L190)と同じ4件を、全体試験で作成済みの試験 exe に `--exact` を指定して個別実行。配布用 exe と R0 の比較用 exe を使い、道路地図 CLI、地形・背景登録と再開、元資料なしでの再描画、更新をまたぐ地図保持が各1件成功した。
+- 利用者の環境に触れないよう、変更後の debug ライブラリと本体の起動処理を使い、一時設定・専用 WebView2 プロファイル・非表示窓で検査した。デスクトップと `-s 127.0.0.1:3000` の両方で `secure_cookie` の真偽に応じて Secure と HSTS が切り替わり、ログイン・更新・ログアウト・失効後 401・終了コード 0・ポート解放を確認。WebView2 のフォームからログインし、モナコを選択、再起動前後ともズーム14～17で実画像を確認。
+- PowerShell 7.6.9 で release exe の `build-info --json > ファイル` がパイプ切断（OS エラー 232）となり、空ファイルができた。以前の 1.20.0 と今回の 1.21.0 で同じ現象を再現。両方とも CI と同じ `| ConvertFrom-Json` で成功。今回の exe は標準出力を親プロセスで読み取ると3回とも終了コード 0、内容も同一。`| Set-Content -Encoding utf8` でも同じ JSON を保存できた。既存の実行処理は変更していない。
+
+#### Ubuntu x86_64
+
+- WSL の既定 `stable` は 1.100.0 のまま、ルートから 1.99.1 で作成した。通信を遮断した Ubuntu 24.04 コンテナ内で、L4 の同一バージョンの候補から今回の `.deb` へ更新。設定の SHA-256 と本体 DB の inode が維持され、デスクトップエントリ、共有ライブラリ、初回設定、通常再起動、ファイル選択・取消、管理画面を確認した。
+- [配布物検査](../../scripts/verify-ubuntu-binary.sh)は導入前の release バイナリと、導入後に取り出した `/usr/bin/geocode_web_single` で各6件成功。導入後のバイナリは `dpkg-deb -x` の展開結果とも一致。CLI 4件に加え、経路・地図ワーカーの再接続、取消・再開を検証した。
+- 仮想画面上で Tauri のログインフォームから認証し地図画面まで到達。WebKitGTK 2.52.6 でデスクトップは Secure なし、サーバーは Secure あり、HSTS は両方あり。外部通信なしでモナコの「海外の地図も表示する」を有効にし、再起動前後の2回、Leaflet でズーム14～17のローカル画像とズーム17の色のある画素を確認した。
+
+#### モナコの出力とサーバーモード
+
+- 両 OS とも標準地図58枚を生成し、同条件の再実行で58枚すべてを再利用。元 PBF を退避後、`-s 127.0.0.1:3000` の `/health-check` と保存済み PNG は 200。未生成の1枚は 200 MISS → HIT、再起動後も 200 HIT。Ctrl+C で正常終了した。Ubuntu では未認定版も同じ DB で再検査し、R2 と同じ保存済み 200、現行未生成 503、旧非互換未生成 410 を確認した。
+- Windows の R0・R4、Ubuntu の旧・新 `.deb` の4条件でデータセット ID `c4580408f18e213b05ac4e382821a5caced3168798d25539100f4822a0ade035`、描画世代 ID `db270ddf6d5190728c208f0e806c77bd862fd503abed8e0afdfb6b57aef0f3ab`、59枚すべての PNG の SHA-256 が一致した。Windows の初回検証では一時フォルダー2件の後片付けが長いパスで失敗した。検証スクリプト側で長いパスに対応し、再試験は後片付けを含め成功。初回の一時フォルダー2件も検証後に削除した。
+
+#### 手順と実機の残確認
+
+[README](../../README.md#前提ツール) と [開発手順](../../CONTRIBUTING.md#rust-の選択と認定結果の確認)に、事前導入、上書き、実行ファイルの確認方法、将来の版更新時の検証範囲を記載した。実機用は旧 ZIP を残して `target/ubuntu-verification/v1.21.0-rust/` に別途作成した。ログと配布物を残し、検証用コピーと中間ファイルを整理した。以下の値は今回の同梱版専用。
+
+| 対象 | SHA-256 または識別子 |
+| --- | --- |
+| `GeoCode-Web-SingleBin_1.21.0_ubuntu-24.04_amd64_rust-verification.zip` | `62569b9c5f159227895a2745b4819a8aef28bfdfce7d4d8aff98789df76ceec8` |
+| `GeoCode-Web-SingleBin_1.21.0_amd64.deb` | `d3533e9b96b49d597b8438e4c25817d8b5cb2d6f0af89ea5785afadb1b4398ce` |
+| `/usr/bin/geocode_web_single` | `cd3ea55ada632ad3e116b32302a2ff4577127eef653e45949a6de77b82a7dffd` |
+| `app_build_id`（Ubuntu） | `d5b06efa3a53cd12be6d4342906d8a8384ecc633f1ee384ebafd393233ae1954` |
+
+ZIP の CRC を検査した。初回は Ubuntu の `unzip` で PBF の日本語のフォルダー名が変わり、チェックサム照合で検出した。Unicode パス情報を追加して再作成し、WSL の別ディレクトリで展開後、`sha256sum -c checksums.txt` で手順書・パッケージ・PBF の3件がすべて一致した。`.deb` は検査済みのファイルとバイト単位で一致し、`dpkg-deb` で `geo-code-web-single-bin 1.21.0 amd64` を確認。手順書の Bash 15ブロックは `bash -n` で構文確認した。
+
+- [ ] Ubuntu Desktop 24.04 amd64 実機で、既定の `stable` が 1.101.0 のまま[実機手順 A3](UBUNTU_DESKTOP_MANUAL_VERIFICATION.md#L52)を実施し、上書き指定なしで 1.99.1 が選択されること、3警告が出ず認定5項目が真になることを確認する。
+- [ ] [実機手順 A～F](UBUNTU_DESKTOP_MANUAL_VERIFICATION.md)で ZIP 同梱版の導入、通常セッションでのログイン、管理画面からの取り込み・生成、再起動後の表示を確認する。実機で確認した項目だけを記録する。

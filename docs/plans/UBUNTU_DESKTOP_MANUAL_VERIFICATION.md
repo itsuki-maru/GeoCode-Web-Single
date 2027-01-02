@@ -36,7 +36,7 @@ dpkg-query -W geo-code-web-single-bin
 
 ### A2　検証用パッケージの照合
 
-1. ビルドした PC の `target/ubuntu-verification/v1.21.0-login/` にある検証用 ZIP を Ubuntu のホームフォルダーへ展開する。旧試験フォルダーは上書きせず別の場所に保管する。ZIP と同名のフォルダーができた場合は、中の `geocode-u5` をホーム直下に置く。
+1. ビルドした PC の `target/ubuntu-verification/v1.21.0-rust/` にある検証用 ZIP を Ubuntu のホームフォルダーへ展開する。旧試験フォルダーは上書きせず別の場所に保管する。ZIP と同名のフォルダーができた場合は、中の `geocode-u5` をホーム直下に置く。
 2. `~/geocode-u5/` に手順書、`GeoCode-Web-SingleBin_1.21.0_amd64.deb`、`checksums.txt`、`検証 地図/monaco-latest.osm.pbf` の4ファイルがあることを確認する。手順書に記入する前に次を実行する。実機にソースや開発環境を用意する必要はない。
 
 ```bash
@@ -47,7 +47,23 @@ sha256sum "./$deb"
 dpkg-deb -f "./$deb" Package Version Architecture
 ```
 
-- [ ] 手順書・パッケージ・PBF の3点がすべて `OK`。パッケージ名は `geo-code-web-single-bin`、版は `1.21.0`、アーキテクチャは `amd64`。このログイン修正候補の SHA-256 は `f23f6c43b6add156c093e11b05c4a0ab0649de7b51651cedaf5d4d0d35275e23`。**不一致ならインストールを中止する。**
+- [ ] 手順書・パッケージ・PBF の3点がすべて `OK`。パッケージ名は `geo-code-web-single-bin`、版は `1.21.0`、アーキテクチャは `amd64`。この Rust 版固定・警告改善候補の SHA-256 は `d3533e9b96b49d597b8438e4c25817d8b5cb2d6f0af89ea5785afadb1b4398ce`。**不一致ならインストールを中止する。**
+
+### A3　自前ビルドで Rust の自動選択を確認する場合のみ
+
+ZIP の導入試験だけなら B1 に進む。開発環境と通常の `dist` を準備した検証用チェックアウトでは、リポジトリのルートで以下を実行する。初回は Rust 1.99.1 の取得に接続が必要な場合がある。`rustup default` は変更しない。
+
+```bash
+rustup show active-toolchain
+rustc --version
+cargo tauri build --bundles deb -- --locked
+./target/release/geocode_web_single local-tiles build-info --json
+```
+
+- [ ] `rustup show active-toolchain` がルートの `rust-toolchain.toml` を示し、`rustc 1.99.1 (58cf8f9c3 2026-10-13)` が選ばれた。道路・標準・名称付き地図の未認定警告がなく、B1 のターゲット、コンパイラ、理由、認定5項目が一致した。
+- [ ] 版が違う場合は `RUSTUP_TOOLCHAIN`、`rustup override list`、`type -a cargo rustc`、Cargo の `RUSTC` と `build.rustc` を確認し、警告の認定値・使用値を記録した。
+
+この確認では自前ビルドをインストールしない。A2・B1 のハッシュと `app_build_id` は ZIP 同梱版専用で、自前ビルドでは変わり得る。B1 は A2 の端末で続ける。
 
 ## B　インストールと初回起動
 
@@ -57,16 +73,22 @@ A2 と同じ端末で実行する。依存パッケージの取得にはイン�
 
 ```bash
 sudo apt update
-sudo apt install "./$deb" curl file
+sudo apt install curl file
+if [ "$(dpkg-query -W -f='${Version}' geo-code-web-single-bin 2>/dev/null)" = 1.21.0 ]; then
+  # 同じ版番号の旧候補も、照合したローカルファイルで更新する。
+  sudo dpkg -i "./$deb"
+else
+  sudo apt install "./$deb"
+fi
 dpkg-query -W geo-code-web-single-bin libgtk-3-0t64 libwebkit2gtk-4.1-0 libsoup-3.0-0
 sha256sum /usr/bin/geocode_web_single
 LC_ALL=C ldd /usr/bin/geocode_web_single | grep 'not found'
-geocode_web_single local-tiles build-info --json | tee build-info.json
+/usr/bin/geocode_web_single local-tiles build-info --json | tee build-info.json
 sha256sum "検証 地図/monaco-latest.osm.pbf"
 ```
 
-- [ ] `ldd` の `not found` は0行。導入後の実行ファイルの SHA-256 は `3ebdf23fe45b111585da75b85f8c929b7cfa3350c502467a1437dce075e3ccb4`。
-- [ ] `app_build_id` は `e77f644f10aa9c7b63a477cc7c0eb692552e391a0c6883d72ff4343263bf4eea`。`execution.target` は `x86_64-unknown-linux-gnu`。次の5項目がすべて `true`。違う場合は生成へ進まず、`build-info.json` とパッケージの照合結果を保存する。
+- [ ] `ldd` の `not found` は0行。導入後の実行ファイルの SHA-256 は `cd3ea55ada632ad3e116b32302a2ff4577127eef653e45949a6de77b82a7dffd`。
+- [ ] `app_build_id` は `d5b06efa3a53cd12be6d4342906d8a8384ecc633f1ee384ebafd393233ae1954`。`execution.target` は `x86_64-unknown-linux-gnu`、`execution.compiler` は `rustc 1.99.1 (58cf8f9c3 2026-10-13)`。3系列の `reason` はすべて `null`。次の5項目がすべて `true`。違う場合は生成へ進まず、`build-info.json` とパッケージの照合結果を保存する。
   - `execution.verified`、`execution.standard.verified`、`execution.osm.verified`
   - `standard_generation_verified`、`osm_generation_verified`
 - [ ] モナコ PBF の SHA-256 は `e43e2a4d0cddb9bf21794cb8f27e12bcc0941a3fa4d57d507b3dfd555cf10f80`。別の地域を使う場合は D・E・F の範囲、タイル座標、予定枚数、検索地点をその地域に合わせる。
